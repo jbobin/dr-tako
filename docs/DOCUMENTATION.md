@@ -20,7 +20,7 @@ Agent Lab runs coding agents (Claude Code, Codex, OpenCode, Copilot, Cursor) or 
 ## 1. Concepts
 
 ```
-                 Your Mac                                  Sandbox VMs
+              Your computer                                Sandbox VMs
  ┌─────────────────────────────────────────┐        ┌──────────────────────┐
  │ agentlab run terminal ─ approve         │        │ Claude Code          │
  │        │                                │  MCP   │ Codex                │
@@ -37,14 +37,14 @@ Agent Lab runs coding agents (Claude Code, Codex, OpenCode, Copilot, Cursor) or 
 | Sandbox | A virtual machine created by `sbx`, one per agent |
 | Tool | An action an agent can request over MCP |
 | Policy | Which tools are allowed, need approval, or are denied |
-| Gateway server | Any MCP server you plug in; it runs on your Mac |
+| Gateway server | Any MCP server you plug in; it runs on your computer |
 | Session | Everything between `agentlab run` and `agentlab stop` |
 
 **What is supervised:** MCP tool calls. **What is not:** whatever an agent does inside its own VM, including changes to folders you share with it.
 
 ## 2. Installation
 
-Built and run on an Apple Silicon Mac with `sbx` 0.57.0.
+Built and run on an Apple Silicon Mac with `sbx` 0.57.0. **Linux:** the code handles it and the unit tests pass there, but no sandbox, Grafana stack or terminal window has been tried on it. `sbx` currently needs Ubuntu 24.04 or later with KVM, and your user in the `kvm` group (`sudo usermod -aG kvm $USER`, then sign in again); see [Docker's page](https://docs.docker.com/sandboxes-cli/install/). The agent window opens in the first of `x-terminal-emulator`, `gnome-terminal`, `konsole`, `xfce4-terminal`, `alacritty` or `xterm`; with no display or none of these, `run` prints the `agentlab attach` command.
 
 | Requirement | Notes |
 |---|---|
@@ -71,7 +71,7 @@ sbx daemon restart
 
 ### Host settings the lab changes
 
-For local models, `agentlab run` sets `feature.model`, `model.server.enabled` and an entry in `model.providers`. These affect all of `sbx` on your Mac, not only the lab. It then restarts the `sbx` daemon, unless a sandbox is active, in which case it changes nothing and says so. [Section 13](#13-uninstalling) shows how to undo this.
+For local models, `agentlab run` sets `feature.model`, `model.server.enabled` and an entry in `model.providers`. These affect all of `sbx` on your computer, not only the lab. It then restarts the `sbx` daemon, unless a sandbox is active, in which case it changes nothing and says so. [Section 13](#13-uninstalling) shows how to undo this.
 
 ## 3. Running a session
 
@@ -148,14 +148,14 @@ A sandbox's name is derived from the data folder and that agent's settings, incl
 | `memory_mb` | 512–32768 | VM memory |
 | `context_tokens` | 2048–131072 | Context size recorded for the model |
 | `egress` | up to 20 `host:port` | Extra hosts to open |
-| `host_services` | `[]` or `["localhost:17434"]` | The model service on your Mac: listed (and allowed when `sbx` asks) or blocked |
+| `host_services` | `[]` or `["localhost:17434"]` | The model service on your computer: listed (and allowed when `sbx` asks) or blocked |
 | `kit_hosts` | `keep`, `block` | Keep or deny the hosts built into the agent |
 | `block` | up to 50 hosts | Hosts to deny |
 | `folders` | up to 8 `/path:ro` or `/path:rw` | Folders of yours to share |
 
 `context_tokens` does not resize your model server; set the server's own context to match.
 
-Hosted engines and the LLM gateway, their credentials and the `--model` and `--network` flags are described in the [README](../README.md#use-your-own-account-or-gateway). They send your prompts off your Mac and may cost money.
+Hosted engines and the LLM gateway, their credentials and the `--model` and `--network` flags are described in the [guide](GUIDE.md#use-your-own-account-or-gateway). They send your prompts off your computer and may cost money.
 
 ### `policy`
 
@@ -256,17 +256,17 @@ Inspect the rules with `sbx policy ls <sandbox>`, and the traffic with `sbx poli
 
 ### Shared folders
 
-Besides the current folder, `folders` entries share more: absolute paths ending in `:ro` or `:rw`. The [README](../README.md#share-a-folder) shows how to share one, what is refused and the risk of `:rw`. The scratch folder that `sbx` needs when every share is `:ro` is in `~/.agentlab/run/workspaces/` and is not deleted by `agentlab stop --remove`.
+Besides the current folder, `folders` entries share more: absolute paths ending in `:ro` or `:rw`. The [guide](GUIDE.md#share-a-folder) shows how to share one, what is refused and the risk of `:rw`. The scratch folder that `sbx` needs when every share is `:ro` is in `~/.agentlab/run/workspaces/` and is not deleted by `agentlab stop --remove`.
 
 ## 7. Gateway servers
 
 The gateway puts any stdio MCP server under the lab's policy, approval and audit.
 
-> **Gateway servers run on your Mac with your permissions, outside the sandbox.** An allowed or approved tool can do whatever that server can. Add only servers you trust.
+> **Gateway servers run on your computer with your permissions, outside the sandbox.** An allowed or approved tool can do whatever that server can. Add only servers you trust.
 
 ### Adding one
 
-The [README](../README.md#mcp-servers) describes the OpenAlex example server, the steps to add another, and a GitHub example. Tools are named `<server>__<tool>`, and an agent only sees tools that are not denied for it.
+The [guide](GUIDE.md#mcp-servers) describes the OpenAlex example server, the steps to add another, and a GitHub example. Tools are named `<server>__<tool>`, and an agent only sees tools that are not denied for it.
 
 ### Secrets
 
@@ -274,7 +274,7 @@ The [README](../README.md#mcp-servers) describes the OpenAlex example server, th
 
 ### What the gateway does and does not do
 
-- A remote server is spoken to over streamable HTTP, from your Mac. Its `MCP_TOKEN` secret is sent as a bearer token; redirects are not followed; a proxy set in your environment applies to `https` servers. OAuth sign-in and the older SSE transport are not supported.
+- A remote server is spoken to over streamable HTTP, from your computer. Its `MCP_TOKEN` secret is sent as a bearer token; redirects are not followed; a proxy set in your environment applies to `https` servers. OAuth sign-in and the older SSE transport are not supported.
 - Forwards `tools/list` and `tools/call` only; no resources, prompts, sampling or elicitation.
 - Each sandbox starts its own copy of each server it uses, and keeps it while connected.
 - A server has 60 seconds to answer; one response may be at most 1 MiB.
@@ -305,7 +305,7 @@ It prints each change, marking those that alter access with `ACCESS`, and **save
 
 | Backend | Sends your request, settings and host facts to |
 |---|---|
-| Local model (default) | llama.cpp on your Mac (not Ollama) |
+| Local model (default) | llama.cpp on your computer (not Ollama) |
 | `--claude` | Anthropic, through your `claude` login, with all tools disabled |
 
 The assistant cannot see or set server commands or folder paths. Proposals are recorded in the audit log, whether or not you accept them.
@@ -379,7 +379,7 @@ To reset the audit history, stop the lab and delete `~/.agentlab/state/`. Sessio
 
 - Each agent runs in its own VM, with no host folder unless you share one.
 - Tools are denied unless listed; refusals are recorded.
-- Approvals are typed in a terminal on your Mac. There is no network approval interface, and agents have no approval tool.
+- Approvals are typed in a terminal on your computer. There is no network approval interface, and agents have no approval tool.
 - Agents cannot reach Grafana through `egress`, which refuses local addresses.
 - Server commands can be changed only by editing `lab.json`.
 - Child processes get a minimal environment, so API keys in your shell are not passed on.
@@ -389,7 +389,7 @@ To reset the audit history, stop the lab and delete `~/.agentlab/state/`. Sessio
 
 - Docker Sandboxes to enforce the VM, network and folder boundaries.
 - Every gateway server, fully.
-- Every program running as you on your Mac: it can approve requests and edit the lab.
+- Every program running as you on your computer: it can approve requests and edit the lab.
 
 **Limits**
 
@@ -451,13 +451,14 @@ Then run `pip uninstall agentlab`, and delete `~/.agentlab/` (your settings, log
 | `agentlab/session.py` | Start, stop, attach |
 | `agentlab/configure.py` | Apply changes; assistant command |
 | `agentlab/sessionlog.py` | Collects and writes the session log |
-| `agentlab/netwatch.py` | Ports and traffic of the sandbox, for Grafana |
+| `agentlab/netwatch.py` | Ports and traffic of each sandbox, for Grafana |
 | `agentlab/settings.py` | `lab.json` schema, validation, diff |
 | `agentlab/sandboxes.py` | All `sbx` commands: routing, creation, network, folders |
 | `agentlab/lab.py` | Policy, approvals, audit database, MCP server |
 | `agentlab/gateway.py` | MCP client for upstream servers |
 | `agentlab/assistant.py` | LLM proposals |
 | `agentlab/paths.py` | Code and data locations, first-run setup |
+| `agentlab/desktop.py` | Opening a terminal window and the browser, on macOS and Linux |
 | `agentlab/wizard.py` | `agentlab setup`: choosing the model |
 | `agentlab/doctor.py` | `agentlab doctor` |
 | `agentlab/default-lab.json` | Settings of a new data folder |
@@ -470,6 +471,8 @@ python3 -m unittest discover tests
 ```
 
 `python3 tests/live_smoke.py` runs a live check in a temporary `shell` sandbox: network refusal, tool reload and approvals. It uses a copy of the lab and removes the sandbox afterwards.
+
+`.github/workflows/tests.yml` runs the unit tests on Ubuntu and macOS once the repository is on GitHub. The version number is in `agentlab/__init__.py` only.
 
 **Changing things**
 

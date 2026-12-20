@@ -13,7 +13,7 @@ import urllib.parse
 from agentlab import paths
 
 PATH = paths.CONFIG
-# sbx's model service on your Mac: the only host service a sandbox can use. sbx asks you before allowing it.
+# sbx's model service on your computer: the only host service a sandbox can use. sbx asks you before allowing it.
 MODEL_SERVICE = "localhost:17434"
 DASHBOARD = paths.PACKAGE / "monitoring" / "dashboards" / "agentlab.json"
 
@@ -45,11 +45,16 @@ CHOICES = {
     "kit_hosts": ("keep", "block"),
     **{tool: ("allow", "deny") for tool in BUILTIN_TOOLS},
 }
-# Never shared, nor anything inside: the system and the programs you run from it.
-SYSTEM_TREES = ("/System", "/Library", "/Applications", "/usr", "/bin", "/sbin", "/opt", "/private/etc", "/private/var/db",
-                "/private/var/root")
+# Never shared, nor anything inside: the system and the programs you run from it. One list for macOS and Linux;
+# a folder that does not exist on this system is ignored.
+SYSTEM_TREES = ("/System", "/Library", "/Applications", "/private/etc", "/private/var/db", "/private/var/root",
+                "/usr", "/bin", "/sbin", "/opt", "/dev",
+                "/boot", "/etc", "/proc", "/sys", "/root", "/lib", "/lib32", "/lib64", "/snap",
+                "/var/lib", "/var/log", "/var/cache", "/var/spool",
+                "/run/user", "/run/systemd", "/run/dbus", "/run/docker", "/run/containerd", "/run/podman")
 # Not shared as a whole, though a folder inside one may be: other programs keep their files there.
-SHARED_PARENTS = ("/private/tmp", "/private/var", "/private/var/tmp", "/private/var/folders", "/Volumes")
+SHARED_PARENTS = ("/private/tmp", "/private/var", "/private/var/tmp", "/private/var/folders", "/Volumes",
+                  "/tmp", "/var", "/var/tmp", "/run", "/run/media", "/media", "/mnt", "/srv", "/home")
 PRIVATE_SUFFIXES = (".localhost", ".local", ".internal", ".home.arpa")
 
 def _exact(value, keys, where):
@@ -147,9 +152,10 @@ def shared_folder(entry, servers):
     for depth, parent in enumerate((path, *path.parents)):
         if os.path.samefile(parent, home):
             inner = path.parts[len(path.parts) - depth:]
-            if any(part.startswith(".") for part in inner) or inner[0].lower() == "library":
+            if (any(part.startswith(".") for part in inner)
+                    or (sys.platform == "darwin" and inner[0].lower() == "library")):
                 raise ValueError(refuse + " (hidden folders and ~/Library hold credentials).")
-    # The lab's code and data, the Python that runs it, and server code all run or are trusted on your Mac.
+    # The lab's code and data, the Python that runs it, and server code all run or are trusted on your computer.
     for protected in (paths.code(), paths.HOME, Path(sys.prefix), *server_paths(servers)):
         if _inside(path, protected) or _inside(protected, path):
             raise ValueError(refuse + " (it overlaps the lab, its Python or a gateway server).")
@@ -269,7 +275,7 @@ def validate_grafana(grafana):
     _integer(alerts["window_minutes"], 1, 60, "grafana.alerts.window_minutes")
 
 def validate_gateway(gateway):
-    """A company LLM gateway. It is reached from your Mac, so a private address is fine."""
+    """A company LLM gateway. It is reached from your computer, so a private address is fine."""
     if gateway is None:
         return
     _exact(gateway, {"url", "wire", "model"}, "gateway")

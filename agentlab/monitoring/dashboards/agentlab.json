@@ -89,7 +89,7 @@
       "id": 2,
       "type": "stat",
       "title": "Published ports",
-      "description": "Ports on your Mac that lead into the sandbox.",
+      "description": "Ports on your computer that lead into the sandbox.",
       "datasource": {
         "type": "prometheus",
         "uid": "agentlab-prometheus"
@@ -306,7 +306,7 @@
       "id": 6,
       "type": "timeseries",
       "title": "Requests per destination",
-      "description": "Recorded by the sandbox's proxy, on your Mac's side.",
+      "description": "Recorded by the sandbox's proxy, on your computer's side.",
       "datasource": {
         "type": "prometheus",
         "uid": "agentlab-prometheus"
@@ -519,7 +519,7 @@
       "id": 10,
       "type": "table",
       "title": "Published ports (into the sandbox)",
-      "description": "Empty means nothing on your Mac or network can connect in.",
+      "description": "Empty means nothing on your computer or network can connect in.",
       "datasource": {
         "type": "prometheus",
         "uid": "agentlab-prometheus"
@@ -563,8 +563,8 @@
               "Value": true
             },
             "renameByName": {
-              "host_ip": "Mac address",
-              "host_port": "Mac port",
+              "host_ip": "Host address",
+              "host_port": "Host port",
               "sandbox_port": "Sandbox port",
               "protocol": "Protocol",
               "where": "Sandbox"
@@ -689,7 +689,7 @@
               "Value": true
             },
             "renameByName": {
-              "path": "Folder on your Mac",
+              "path": "Folder on your computer",
               "access": "Access",
               "where": "Sandbox"
             },

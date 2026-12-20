@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 
+from agentlab import __version__
 from agentlab import configure
 from agentlab import doctor
 from agentlab import lab
@@ -15,6 +16,7 @@ from agentlab import wizard
 
 def parser():
     top = argparse.ArgumentParser(prog="agentlab", description=__doc__)
+    top.add_argument("--version", action="version", version=f"agentlab {__version__}")
     commands = top.add_subparsers(dest="command", metavar="command")
 
     def command(group, name, help):

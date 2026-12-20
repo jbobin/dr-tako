@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sys
 
 from agentlab import gateway
 from agentlab import sandboxes
@@ -13,6 +14,8 @@ def sbx_checks():
     if not shutil.which("sbx"):
         yield "fail", "Docker Sandboxes (sbx) is not installed: https://docs.docker.com/sandboxes-cli/install/"
         return
+    if sys.platform == "linux" and not os.access("/dev/kvm", os.R_OK | os.W_OK):
+        yield "fail", "KVM is not usable: sudo usermod -aG kvm $USER, then sign out and back in"
     report = sandboxes.cli("sbx", "diagnose", "--json", capture=True, check=False, timeout=120)
     checks = json.loads(report.stdout)["checks"]
     bad = [check for check in checks if check["status"] in ("fail", "warn")]

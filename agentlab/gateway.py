@@ -13,6 +13,7 @@ import time
 import urllib.parse
 import urllib.request
 
+from agentlab import __version__
 from agentlab import paths
 from agentlab import sandboxes
 from agentlab import settings
@@ -35,7 +36,7 @@ class Upstream:
     """What the lab asks of any server."""
     def initialize(self):
         self.request("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
-                                    "clientInfo": {"name": "agent-lab-gateway", "version": "0.5.0"}})
+                                    "clientInfo": {"name": "agent-lab-gateway", "version": __version__}})
         self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
     def tools(self):
@@ -64,7 +65,7 @@ class Upstream:
         return message["result"]
 
 class Server(Upstream):
-    """A program on your Mac, spoken to over stdio."""
+    """A program on your computer, spoken to over stdio."""
     def __init__(self, name, command):
         self.index, self.lines = 0, queue.Queue(16)
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,

@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from agentlab import desktop
 from agentlab import assistant, cli, configure, doctor, gateway, lab, netwatch, paths, sandboxes, session, settings, wizard
 from agentlab.monitoring import exporter, render
 from agentlab.servers import openalex
@@ -448,7 +449,7 @@ class Session(LabCase):
         self.assertEqual(session.known_sandboxes(), [])
 
     def test_start_opens_grafana_and_the_agent_window(self):
-        with patch.object(session.subprocess, "run") as run:
+        with patch.object(desktop.sys, "platform", "darwin"), patch.object(desktop.subprocess, "run") as run:
             session.start(terminals=True, browser=True)
         opened = [c.args[0] for c in run.call_args_list]
         self.assertEqual(opened[0], ["open", "http://127.0.0.1:3001/d/agentlab-supervision"])
@@ -614,6 +615,42 @@ class SeveralSessions(Session):
 for name in [n for n in vars(Session) if n.startswith("test_")]:
     setattr(SeveralSessions, name, None)
 
+class Platforms(LabCase):
+    def run_as(self, platform, display, programs=()):
+        with patch.object(desktop.sys, "platform", platform), patch.dict(os.environ, {"DISPLAY": display}), \
+                patch.dict(os.environ, {"WAYLAND_DISPLAY": ""}), \
+                patch.object(desktop.shutil, "which", lambda name: f"/bin/{name}" if name in programs else None), \
+                patch.object(desktop.subprocess, "Popen") as popen, patch.object(desktop.subprocess, "run") as run:
+            opened = desktop.open_terminal("/x.command")
+            desktop.open_browser("http://here")
+        return opened, [list(c.args[0]) for c in popen.call_args_list + run.call_args_list]
+
+    def test_linux_uses_the_first_terminal_found(self):
+        opened, commands = self.run_as("linux", ":0", ("gnome-terminal", "xterm", "xdg-open"))
+        self.assertTrue(opened)
+        self.assertEqual(commands, [["/bin/gnome-terminal", "--", "/x.command"], ["xdg-open", "http://here"]])
+
+    def test_without_a_display_or_a_terminal_nothing_is_opened(self):
+        self.assertEqual(self.run_as("linux", "", ("xterm", "xdg-open")), (False, []))
+        self.assertEqual(self.run_as("linux", ":0"), (False, []))
+
+    def test_system_folders_of_both_systems_are_refused(self):
+        for folder in ("/", "/etc", "/usr/local", "/var", "/dev", "/proc", "/sys", "/boot", "/var/lib", "/run", "/mnt",
+                       "/srv", "/home", "/run/user"):
+            if os.path.isdir(folder):
+                with self.assertRaisesRegex(ValueError, "may not be shared", msg=folder):
+                    settings.shared_folder(f"{folder}:ro", {})
+
+    def test_grafana_files_are_readable_whatever_the_umask(self):
+        previous = os.umask(0o077)
+        try:
+            render.stage(self.tmp / "stack")
+            render.render(self.document["grafana"], self.tmp / "stack")
+        finally:
+            os.umask(previous)
+        for path in (self.tmp / "stack").rglob("*"):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o755 if path.is_dir() else 0o644, path)
+
 class Approvals(LabCase):
     """The terminal view where requests are approved."""
     def watch(self, *answers):
@@ -710,11 +747,18 @@ class Access(LabCase):
         with patch.object(Path, "home", return_value=home):
             self.assertEqual(settings.shared_folder(f"{home}/work:ro", servers), (str((home / "work").resolve()), "ro"))
             for bad in (f"{home}:ro", "/:ro", f"{self.tmp}:ro", f"{home}/.ssh:ro", f"{home}/link:rw",
-                        f"{home}/Library/x:ro", f"{home}/tools:rw", f"{ROOT}:ro", f"{ROOT}/web:rw",
+                        f"{home}/tools:rw", f"{ROOT}:ro", f"{ROOT}/web:rw",
                         f"{ROOT.parent}:ro", f"{home}/work", "work:ro", f"{home}/missing:ro", "/private/tmp:ro",
                         "/tmp:rw", f"{tempfile.gettempdir()}:ro", "/usr/local:rw", "/etc:ro", "/Applications:ro"):
                 with self.assertRaises(ValueError, msg=bad):
                     settings.shared_folder(bad, servers)
+            for system in ("darwin", "linux"):  # ~/Library holds credentials on macOS only
+                with patch.object(settings.sys, "platform", system):
+                    if system == "linux":
+                        settings.shared_folder(f"{home}/Library/x:ro", servers)
+                    else:
+                        with self.assertRaises(ValueError):
+                            settings.shared_folder(f"{home}/Library/x:ro", servers)
 
     def test_folder_arguments_and_assistant_cannot_set_paths(self):
         with tempfile.TemporaryDirectory(dir="/private/tmp" if sys.platform == "darwin" else None) as folder:
@@ -790,6 +834,7 @@ class Gateway(LabCase):
         secrets = self.tmp / "secrets"
         secrets.mkdir()
         (secrets / "x.env").write_text("TOKEN=1\n")
+        (secrets / "x.env").chmod(0o644)  # whatever your umask
         with patch.object(gateway, "SECRETS", secrets):
             with self.assertRaises(ValueError):
                 gateway.secrets_for("x")

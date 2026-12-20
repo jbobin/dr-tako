@@ -23,7 +23,9 @@ CLOUD_DOMAINS = {
 def environment():
     """Child processes get only these variables, so no API key leaks into them."""
     keys = {"PATH", "HOME", "USER", "LOGNAME", "LANG", "TERM", "TMPDIR", "DOCKER_HOST", "DOCKER_CONTEXT", "AGENTLAB_HOME",
-            "DOCKER_CONFIG", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR"}
+            "DOCKER_CONFIG", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR",
+            # Linux: where sbx and Docker keep their data, and the bus of the desktop's keyring.
+            "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "DBUS_SESSION_BUS_ADDRESS"}
     return {name: value for name, value in os.environ.items() if name in keys or name.startswith("LC_")}
 
 def executable(name):
@@ -243,7 +245,7 @@ CURSOR_SETUP = """test -n "$MCP_GATEWAY_URL" && mkdir -p ~/.cursor && test ! -e 
 END"""
 
 def register_tools(name, agent):
-    """The sandbox's MCP server: the lab itself, run on your Mac by sbx."""
+    """The sandbox's MCP server: the lab itself, run on your computer by sbx."""
     cli("sbx", "mcp", "add", name, "--command", sys.executable, "--dir", str(paths.HOME),
         f"--args=-I,-m,agentlab.lab,mcp,--home,{paths.HOME},--agent,{agent},--agent-label,{name}")
 

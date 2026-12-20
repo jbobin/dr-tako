@@ -12,6 +12,12 @@ def replace_once(text, old, new):
         raise ValueError(f"Template no longer contains: {old}")
     return text.replace(old, new, 1)
 
+def readable(output):
+    """The containers run as their own users. Linux enforces file modes, whatever your umask; the folder above
+    stays yours alone. None of these files holds a secret."""
+    for path in (output, *output.rglob("*")):
+        path.chmod(0o755 if path.is_dir() else 0o644)
+
 def stage(output):
     """Copy the fixed files of the stack next to the rendered ones, so Docker mounts them from the data folder."""
     output = Path(output)
@@ -22,6 +28,7 @@ def stage(output):
                 target = output / file.relative_to(HERE)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(file, target)  # in place, like render(), for running mounts
+    readable(output)
 
 def render(grafana, output):
     """Write files in place (same inode) so running bind mounts see the change."""
@@ -43,5 +50,6 @@ def render(grafana, output):
     rules = replace_once(rules, AGE, f"* {alerts['approval_age_fraction']})")
     rules = replace_once(rules, DENIED, f"{window})) > {alerts['denied_calls']}")
     (output / "alerts.yml").write_text(rules, encoding="utf-8")
+    readable(output)
     return {"DASHBOARD_DIR": str(output / "dashboards"), "ALERTS_FILE": str(output / "alerts.yml"),
             "RETENTION_DAYS": str(grafana["retention_days"]), "GRAFANA_PORT": str(grafana["port"])}

@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 
+from agentlab import desktop
 from agentlab import lab
 from agentlab import paths
 from agentlab.monitoring import render
@@ -203,13 +204,13 @@ def create_sandbox(agent, box, servers, manifest, origin):
     print(f"{agent}: created sandbox {name}")
 
 def open_terminal(title, *command):
-    """Run a lab script in a new Terminal window."""
+    """Run a lab script in a new terminal window. False if none can be opened."""
     script = RUN / f"{title}.command"
-    sessionlog.private_write(script, "#!/bin/zsh\ncd " + shlex.quote(str(paths.SOURCE))
+    sessionlog.private_write(script, "#!/bin/sh\ncd " + shlex.quote(str(paths.SOURCE))
                              + " && AGENTLAB_HOME=" + shlex.quote(str(paths.HOME)) + " exec "
                              + shlex.join([sys.executable, *command]) + "\n")
     script.chmod(0o700)
-    subprocess.run(["open", "-a", "Terminal", str(script)], check=True)
+    return desktop.open_terminal(script)
 
 MODELS = ("local", *settings.REMOTE_ENGINES, "gateway")
 NETWORKS = {"provider": "block", "all": "keep"}  # --network -> kit_hosts
@@ -281,7 +282,7 @@ def _start(agent, terminals, browser, model, network, project, share):
             url = f"http://{monitoring_up(grafana)}/d/agentlab-supervision"
             print(f"Grafana: {url}  (user admin, password in {paths.HOME / 'grafana-password'})")
             if browser and not shown:
-                subprocess.run(["open", url], check=False)
+                desktop.open_browser(url)
         if project and share:
             print(f"Sharing {project} ({'read and write' if share == 'rw' else 'read only'}) with {agent}.")
             if share == "rw":
@@ -294,9 +295,8 @@ def _start(agent, terminals, browser, model, network, project, share):
                         "model": model, "network": network})
         if manifest["monitoring"]:
             start_netwatch(manifest["id"])
-        if terminals:
-            open_terminal(f"attach-{name}", "-m", "agentlab.cli", "attach", agent, "--session", manifest["id"])
-        else:
+        if not (terminals and open_terminal(f"attach-{name}", "-m", "agentlab.cli", "attach", agent,
+                                             "--session", manifest["id"])):
             print(f"Attach {agent}: agentlab attach {agent}")
         print("On first attach sbx asks to let a sandbox reach its model service. Review and answer it in that terminal.")
     except BaseException as error:

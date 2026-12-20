@@ -14,6 +14,7 @@ import time
 # sbx starts `python -I -m agentlab.lab mcp --home DIR`, without your environment: set it before paths is read.
 if __name__ == "__main__" and "--home" in sys.argv[:-1]:
     os.environ["AGENTLAB_HOME"] = sys.argv[sys.argv.index("--home") + 1]
+from agentlab import __version__
 from agentlab import gateway
 from agentlab import paths
 from agentlab import settings
@@ -355,7 +356,7 @@ def rpc(message, session):
     if method == "initialize":
         version = params.get("protocolVersion")
         return {"protocolVersion": version if version in PROTOCOLS else PROTOCOLS[-1], "capabilities": {"tools": {}},
-                "serverInfo": {"name": "agent-lab", "version": "0.5.0"},
+                "serverInfo": {"name": "agent-lab", "version": __version__},
                 "instructions": INSTRUCTIONS}
     if method == "ping":
         return {}
@@ -425,7 +426,7 @@ def watch(confirm=input, interval=1.0, only=None):
             print(f"\n{row['agent'] or 'unknown agent'}{f' in {folder}' if folder else ''} asks for {row['tool']}  (id {row['id']}, "
                   f"expires in {max(0, int(row['expires_at'] - time.time()))}s)")
             print(json.dumps(row["args"], indent=2))
-            print("This call runs on your Mac.")
+            print("This call runs on your computer.")
             if sys.stdin.isatty():
                 termios.tcflush(sys.stdin, termios.TCIFLUSH)  # keys typed earlier must not decide this
             answer = confirm("Approve? [y = approve, n = deny, Enter = skip] ").strip().lower()
