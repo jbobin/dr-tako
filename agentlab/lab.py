@@ -4,7 +4,6 @@ import argparse
 import contextlib
 import json
 import os
-from pathlib import Path
 import secrets
 import sqlite3
 import sys
@@ -12,12 +11,14 @@ import termios
 import threading
 import time
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))  # sbx runs this file with `python -I`
+# sbx starts `python -I -m agentlab.lab mcp --home DIR`, without your environment: set it before paths is read.
+if __name__ == "__main__" and "--home" in sys.argv[:-1]:
+    os.environ["AGENTLAB_HOME"] = sys.argv[sys.argv.index("--home") + 1]
 from agentlab import gateway
+from agentlab import paths
 from agentlab import settings
 
-STATE = ROOT / ".state"
+STATE = paths.STATE
 DB = STATE / "lab.sqlite"
 PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 MAX_PENDING = 5            # gateway approvals waiting, per agent
@@ -38,7 +39,7 @@ TOOLS = [_tool("request_status", "Check a request that is still pending; an appr
 
 @contextlib.contextmanager
 def database():
-    STATE.mkdir(mode=0o700, exist_ok=True)
+    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.close(os.open(DB, os.O_CREAT | os.O_RDWR, 0o600))
     conn = sqlite3.connect(DB, timeout=10)
     conn.row_factory = sqlite3.Row
@@ -385,7 +386,7 @@ def mcp(label=None, agent=None):
 
 def watch(confirm=input, interval=1.0):
     """The approvals window: show each waiting request in full and ask. Only "y" approves."""
-    session_file = ROOT / "run" / "session.json"
+    session_file = paths.RUN / "session.json"
     in_session, skipped = session_file.exists(), set()
     print("APPROVALS. Requests from the agents appear here. Ctrl+C closes this view.")
     with database() as c:
@@ -449,6 +450,7 @@ def main():
     """sbx starts each sandbox's MCP server this way. Your commands are in `agentlab` (cli.py)."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["mcp"])
+    parser.add_argument("--home", help="the data folder (read above)")
     parser.add_argument("--agent", choices=settings.AGENTS)
     parser.add_argument("--agent-label")
     args = parser.parse_args()

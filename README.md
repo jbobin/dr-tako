@@ -3,7 +3,7 @@
 Claude Code, Codex and OpenCode in Docker Sandboxes, Grafana for supervision, configured by `lab.json`. The agents get supervised MCP tools from any MCP server you plug into the gateway.
 
 ```sh
-pip install -e .         # once, from the lab's folder: adds the `agentlab` command
+pip install .            # once, from the source folder: adds the `agentlab` command
 agentlab run             # OpenCode (default), Grafana (opened in your browser), an agent Terminal; approvals are asked here
 agentlab run claude      # Claude Code instead
 agentlab run codex       # Codex instead
@@ -11,7 +11,7 @@ agentlab stop            # stop everything and write logs/<session>/summary.md a
 agentlab stop --remove   # also delete the sandboxes, including any work inside them
 ```
 
-The commands work from any folder and use this folder's `lab.json`; `agentlab --help` lists them all. `agentlab run` stays open to ask for approvals, so run `agentlab stop` from another terminal. Ctrl+C there closes only the approvals view. It accepts `--no-terminals` (no agent window) and `--no-browser`. Full reference: [DOCUMENTATION.md](docs/DOCUMENTATION.md).
+The commands work from any folder; `agentlab --help` lists them all. Your settings and data are in `~/.agentlab/` (set `AGENTLAB_HOME` for another place), created at the first command. `lab.json` below means `~/.agentlab/lab.json`. To work on the code, install with `pip install -e .` instead. `agentlab run` stays open to ask for approvals, so run `agentlab stop` from another terminal. Ctrl+C there closes only the approvals view. It accepts `--no-terminals` (no agent window) and `--no-browser`. Full reference: [DOCUMENTATION.md](docs/DOCUMENTATION.md).
 
 ## Use your own account or gateway
 
@@ -178,7 +178,7 @@ agentlab config apply                   # after editing lab.json by hand, while 
 
 Engines `openai`, `anthropic` and `gateway` are covered in [Use your own account or gateway](#use-your-own-account-or-gateway). `gateway` in `lab.json` is edited by hand only.
 
-Grafana is at `http://127.0.0.1:3001`, user `admin`, password in `monitoring/.grafana-password`.
+Grafana is at `http://127.0.0.1:3001`, user `admin`, password in `~/.agentlab/grafana-password`.
 
 ## Permissions
 
@@ -225,9 +225,9 @@ An agent sees none of your files unless you list a folder for it.
    sbx exec <sandbox> touch /Users/you/project/test    # must fail for :ro
    ```
 
-**Refused:** `/`, your home folder or above, `/System`, hidden folders and `~/Library`, the lab's folder and gateway server folders.
+**Refused:** `/`, your home folder or above, `/System`, hidden folders and `~/Library`, the lab's code and `~/.agentlab/`, the Python that runs it, and gateway server folders.
 
-If every folder is `:ro`, the sandbox also gets an empty scratch folder (`run/workspaces/<sandbox>`), because `sbx` needs one writable folder.
+If every folder is `:ro`, the sandbox also gets an empty scratch folder (`~/.agentlab/run/workspaces/<sandbox>`), because `sbx` needs one writable folder.
 
 **With `:rw`, treat what the agent wrote as untrusted.** A changed script, `Makefile` or git hook runs with your permissions if you run it.
 
@@ -235,13 +235,13 @@ If every folder is `:ro`, the sandbox also gets an empty scratch folder (`run/wo
 
 ### Example: OpenAlex
 
-`lab.json` lists one example server, `servers/openalex.py` (written for this lab, not by OpenAlex), which searches research papers. Its two read-only tools, `openalex__search_works` and `openalex__get_work`, are set to `approval`. To drop it, delete its entry under `servers` and its two lines under `policy.tools`.
+`lab.json` lists one example server that ships with the lab (`agentlab/servers/openalex.py`, written for this lab, not by OpenAlex), which searches research papers. Its two read-only tools, `openalex__search_works` and `openalex__get_work`, are set to `approval`. To drop it, delete its entry under `servers` and its two lines under `policy.tools`.
 
-- **Key (optional):** without one you get a small daily allowance. For more, get a free key from [openalex.org/settings/api-key](https://openalex.org/settings/api-key), then from the lab's folder (`read` waits for you to paste it):
+- **Key (optional):** without one you get a small daily allowance. For more, get a free key from [openalex.org/settings/api-key](https://openalex.org/settings/api-key), then (`read` waits for you to paste it):
   ```sh
-  mkdir -p secrets
+  mkdir -p ~/.agentlab/secrets
   read -rs KEY
-  (umask 077; printf 'OPENALEX_API_KEY=%s\n' "$KEY" > secrets/openalex.env); unset KEY
+  (umask 077; printf 'OPENALEX_API_KEY=%s\n' "$KEY" > ~/.agentlab/secrets/openalex.env); unset KEY
   ```
 - **What leaves your Mac:** the agent's search text goes to OpenAlex, although its sandbox has no route there. You see each query before it is sent, unless you set the tools to `allow`.
 
@@ -249,8 +249,8 @@ If every folder is `:ro`, the sandbox also gets an empty scratch folder (`run/wo
 
 The gateway runs a stdio MCP server **on your Mac, with your permissions, outside the sandbox**, and puts its tools under the lab's permissions, approvals and log. Add only servers you trust.
 
-1. Add it under `servers` in `lab.json`, as a command. The program is a name found on `PATH` (`python3` is the Python running the lab), an absolute path, or a path starting with `./`, which is relative to the lab's folder. Arguments starting with `./` are relative to it too.
-2. Put its key in `secrets/<name>.env` (`KEY=value`, `chmod 600`).
+1. Add it under `servers` in `lab.json`, as a command. The program is a name found on `PATH` (`python3` is the Python running the lab), an absolute path, or a path starting with `./`, which is relative to `~/.agentlab/`. Arguments starting with `./` are relative to it too.
+2. Put its key in `~/.agentlab/secrets/<name>.env` (`KEY=value`, `chmod 600`).
 3. List its tools: `agentlab tools <name>`.
 4. Add the ones you want to `policy.tools` as `<name>__<tool>`, with `allow` or `approval`. Unlisted tools are denied.
 5. Restart: `agentlab stop`, then `agentlab run`.
@@ -265,11 +265,11 @@ Uses [GitHub's MCP server](https://github.com/github/github-mcp-server) in Docke
    ```sh
    docker pull ghcr.io/github/github-mcp-server
    ```
-2. Create a [fine-grained token](https://github.com/settings/personal-access-tokens) limited to the repositories you need, with read-only permissions. From the lab's folder (the second command waits for you to paste the token):
+2. Create a [fine-grained token](https://github.com/settings/personal-access-tokens) limited to the repositories you need, with read-only permissions. The second command waits for you to paste the token:
    ```sh
-   mkdir -p secrets
+   mkdir -p ~/.agentlab/secrets
    read -rs TOKEN
-   (umask 077; printf 'GITHUB_PERSONAL_ACCESS_TOKEN=%s\n' "$TOKEN" > secrets/github.env); unset TOKEN
+   (umask 077; printf 'GITHUB_PERSONAL_ACCESS_TOKEN=%s\n' "$TOKEN" > ~/.agentlab/secrets/github.env); unset TOKEN
    ```
 3. In `lab.json`:
    ```json
@@ -324,12 +324,17 @@ agentlab resume
 | `agentlab/netwatch.py` | ports and traffic of the sandbox, for Grafana |
 | `agentlab/configure.py`, `assistant.py` | LLM proposals and applying changes |
 | `agentlab/settings.py` | `lab.json` validation |
+| `agentlab/paths.py` | where your data lives; first-run setup |
 | `agentlab/sandboxes.py` | the `sbx` adapter |
 | `agentlab/lab.py` | policy, approvals, audit database, MCP server |
-| `agentlab/gateway.py`, `servers/` | upstream MCP servers, and the OpenAlex example |
-| `monitoring/` | Compose stack, exporter, dashboard and alert templates |
+| `agentlab/gateway.py`, `agentlab/servers/` | upstream MCP servers, and the OpenAlex example |
+| `agentlab/monitoring/` | Compose stack, exporter, dashboard and alert templates |
 | `docs/`, `tests/` | full documentation, offline tests |
 
-Your data is in `.state/` (audit database), `run/`, `logs/` and `secrets/`.
+Your data is in `~/.agentlab/`: `lab.json`, `state/` (audit database), `run/`, `logs/`, `secrets/`.
+
+`agentlab sandboxes ls` lists the lab's sandboxes and which settings use each; `agentlab sandboxes rm <name>` deletes one, with the work inside it.
+
+An earlier copy of the lab kept its data in the source folder. The first command copies it to `~/.agentlab/` and leaves the originals. Its sandboxes are not reused.
 
 Tests: `python3 -m unittest discover tests` (offline). `python3 tests/live_smoke.py` checks network refusal, tool reload and approvals in a real, temporary sandbox.

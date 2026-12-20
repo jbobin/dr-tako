@@ -82,7 +82,9 @@
     "openalex": {
       "command": [
         "python3",
-        "./servers/openalex.py"
+        "-I",
+        "-m",
+        "agentlab.servers.openalex"
       ]
     }
   }

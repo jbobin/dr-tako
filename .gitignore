@@ -7,3 +7,4 @@ secrets/
 monitoring/.grafana-password
 *.egg-info/
 build/
+/lab.json

@@ -4,24 +4,21 @@ import copy
 import fcntl
 import json
 import os
-from pathlib import Path
 import secrets
 import shlex
 import subprocess
 import sys
 import time
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "monitoring"))
 from agentlab import lab
-import render
+from agentlab import paths
+from agentlab.monitoring import render
 from agentlab import sandboxes
 from agentlab import sessionlog
 from agentlab import settings
 
-RUN = ROOT / "run"
-LOGS = ROOT / "logs"
-MONITORING = ROOT / "monitoring"
+RUN = paths.RUN
+LOGS = paths.LOGS
 
 # --- state files ------------------------------------------------------------
 
@@ -51,7 +48,7 @@ def save_known(names):
 @contextlib.contextmanager
 def netwatch_lock():
     """Held by the collector during each sample, and by stop to wait for the current one."""
-    RUN.mkdir(mode=0o700, exist_ok=True)
+    RUN.mkdir(mode=0o700, parents=True, exist_ok=True)
     with open(RUN / "netwatch.lock", "a") as file:
         fcntl.flock(file, fcntl.LOCK_EX)
         yield
@@ -59,15 +56,16 @@ def netwatch_lock():
 def start_netwatch(session_id):
     """It ends by itself when the session record says stopping, or is gone."""
     with open(RUN / "netwatch.log", "w") as log:
-        subprocess.Popen([sys.executable, "-m", "agentlab.netwatch", session_id], cwd=ROOT, env=sandboxes.environment(),
+        subprocess.Popen([sys.executable, "-m", "agentlab.netwatch", session_id], cwd=paths.SOURCE, env=sandboxes.environment(),
                          stdout=log, stderr=log, start_new_session=True)
 
 # --- monitoring -------------------------------------------------------------
 
 def monitoring_env(grafana):
-    password = MONITORING / ".grafana-password"
+    password = paths.HOME / "grafana-password"
     if not password.exists():
         sessionlog.private_write(password, secrets.token_urlsafe(24) + "\n")
+    render.stage(RUN / "monitoring")
     return {**sandboxes.environment(), **render.render(grafana, RUN / "monitoring"),
             "LAB_STATE_DIR": str(lab.STATE), "LAB_UID": str(os.getuid()), "LAB_GID": str(os.getgid()),
             "GRAFANA_ADMIN_PASSWORD": password.read_text().strip()}
@@ -75,7 +73,7 @@ def monitoring_env(grafana):
 def compose_runner(grafana):
     env = monitoring_env(grafana)
     def compose(*args, timeout=600):
-        result = subprocess.run([sandboxes.executable("docker"), "compose", "-f", str(MONITORING / "compose.yaml"), *args],
+        result = subprocess.run([sandboxes.executable("docker"), "compose", "-f", str(RUN / "monitoring" / "compose.yaml"), *args],
                                 env=env, capture_output=True, text=True, timeout=timeout)
         if result.returncode:
             raise ValueError(f"docker compose {args[0]} failed: {result.stderr.strip()[-400:]}")
@@ -145,7 +143,8 @@ def create_sandbox(agent, box, servers, manifest):
 def open_terminal(title, *command):
     """Run a lab script in a new Terminal window."""
     script = RUN / f"{title}.command"
-    sessionlog.private_write(script, "#!/bin/zsh\ncd " + shlex.quote(str(ROOT)) + " && exec "
+    sessionlog.private_write(script, "#!/bin/zsh\ncd " + shlex.quote(str(paths.SOURCE))
+                             + " && AGENTLAB_HOME=" + shlex.quote(str(paths.HOME)) + " exec "
                              + shlex.join([sys.executable, *command]) + "\n")
     script.chmod(0o700)
     subprocess.run(["open", "-a", "Terminal", str(script)], check=True)
@@ -178,7 +177,7 @@ def start(agent=DEFAULT_AGENT, terminals=True, browser=True, model=None, network
     grafana = document["grafana"]
     box = chosen_box(document, agent, model, network)
     preflight(document, agent, box)
-    RUN.mkdir(mode=0o700, exist_ok=True)
+    RUN.mkdir(mode=0o700, parents=True, exist_ok=True)
     resume_if_stop_halted()
     with lab.database() as c:
         start_event = c.execute("SELECT COALESCE(MAX(id),0) FROM events").fetchone()[0]
@@ -195,7 +194,7 @@ def start(agent=DEFAULT_AGENT, terminals=True, browser=True, model=None, network
             manifest["monitoring"] = True
             save_manifest(manifest)
             url = f"http://{monitoring_up(grafana)}/d/agentlab-supervision"
-            print(f"Grafana: {url}  (user admin, password in monitoring/.grafana-password)")
+            print(f"Grafana: {url}  (user admin, password in {paths.HOME / 'grafana-password'})")
             if browser:
                 subprocess.run(["open", url], check=False)
         create_sandbox(agent, box, document["servers"], manifest)
@@ -238,11 +237,52 @@ def attach(agent):
     finally:
         lab.runtime_event("native_detached", {"session": record["name"], "profile": agent})
 
+# --- sandboxes --------------------------------------------------------------
+
+def current_names():
+    """Sandbox name -> how the present lab.json would use it."""
+    document, names = settings.load(), {}
+    for agent in settings.AGENTS:
+        for model in (None, *MODELS):
+            for network in (None, *NETWORKS):
+                try:
+                    box = chosen_box(document, agent, model, network)
+                except ValueError:
+                    continue
+                flags = [f"--model {model}" if model else "", f"--network {network}" if network else ""]
+                names.setdefault(sandboxes.resource_name(agent, box), " ".join(["run", agent, *filter(None, flags)]))
+    return names
+
+def list_sandboxes():
+    known = known_sandboxes()
+    if not known:
+        print("The lab has no sandboxes.")
+        return
+    listing, current = sandboxes.listing(), current_names()
+    for name in known:
+        item = listing.get(name)
+        state = f"{item.get('agent', '?'):10} {item.get('status', item.get('state', '?')):10}" if item else f"{'?':10} {'gone':10}"
+        print(f"{name}  {state} {'used by `agentlab ' + current[name] + '`' if name in current else 'older settings'}")
+
+def remove_named(names):
+    """Delete some of the lab's sandboxes, never any other."""
+    known = known_sandboxes()
+    unknown = [name for name in names if name not in known]
+    if unknown:
+        raise ValueError(f"Not a sandbox of this lab: {', '.join(unknown)}")
+    busy = {r["name"] for r in (active() or {}).get("resources", [])} & set(names)
+    if busy:
+        raise ValueError(f"In use by the running session: {', '.join(busy)}. Run `agentlab stop` first.")
+    errors = []
+    remove_sandboxes(errors, names)
+    print("\n".join(errors) or f"Removed {len(names)} sandbox(es).")
+
 # --- stop -------------------------------------------------------------------
 
-def remove_sandboxes(errors):
-    remaining = []
-    for name in known_sandboxes():
+def remove_sandboxes(errors, names=None):
+    known = known_sandboxes()
+    remaining = [name for name in known if names is not None and name not in names]
+    for name in (known if names is None else names):
         result = sandboxes.cli("sbx", "rm", "--force", name, check=False, capture=True, timeout=120)
         sandboxes.cli("sbx", "mcp", "rm", "--force", name, check=False, capture=True, timeout=60)
         if result.returncode and "not found" not in result.stderr.lower():

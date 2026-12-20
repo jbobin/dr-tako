@@ -17,20 +17,17 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "monitoring"))
-sys.path.insert(0, str(ROOT / "servers"))
-from agentlab import assistant, cli, configure, gateway, lab, netwatch, sandboxes, session, settings
-import exporter
-import openalex
-import render
+from agentlab import assistant, cli, configure, gateway, lab, netwatch, paths, sandboxes, session, settings
+from agentlab.monitoring import exporter, render
+from agentlab.servers import openalex
 
 def baseline():
-    document = settings.load(ROOT / "lab.json")
+    document = settings.load(ROOT / "agentlab" / "default-lab.json")
     for box in document["sandboxes"].values():
         box.update(engine="llamacpp", model="devstral", cpus=2, memory_mb=4096,
                    context_tokens=65536, egress=[], host_services=["localhost:17434"],
                    kit_hosts="keep", block=[], folders=[])
-    document["servers"] = {"notes": {"command": ["python3", "./tests/notes_server.py", "unset"]}}
+    document["servers"] = {"notes": {"command": ["python3", str(ROOT / "tests" / "notes_server.py"), "unset"]}}
     document["policy"]["tools"] = {"request_status": "allow", "notes__read_note": "allow",
                                    "notes__write_note": "approval"}
     document["policy"]["agents"] = {a: {mode: [] for mode in settings.MODES} for a in settings.AGENTS}
@@ -88,6 +85,7 @@ class LabCase(unittest.TestCase):
         self.fake = Fake()
         self.fake.settings["ssh.agentForwardingEnabled"] = "false"
         for target, name, value in (
+                (paths, "HOME", self.tmp / "data"), (paths, "RUN", self.tmp / "run"),
                 (settings, "PATH", self.tmp / "lab.json"), (lab, "STATE", self.tmp / "state"),
                 (lab, "DB", self.tmp / "state" / "lab.sqlite"), (session, "RUN", self.tmp / "run"),
                 (session, "LOGS", self.tmp / "logs"), (sandboxes, "cli", self.fake.cli),
@@ -127,7 +125,7 @@ class Settings(LabCase):
 
     def test_server_commands_are_portable(self):
         self.assertEqual(settings.resolve_command(["python3", "./servers/openalex.py", "--flag"]),
-                         [sys.executable, str(ROOT / "servers" / "openalex.py"), "--flag"])
+                         [sys.executable, str(paths.HOME / "servers" / "openalex.py"), "--flag"])
         self.assertEqual(settings.resolve_command(["sh"])[0], shutil.which("sh"))
         with self.assertRaises(ValueError):
             settings.validate_servers({"x": {"command": ["bin/server"]}})
@@ -305,15 +303,20 @@ class Server(LabCase):
             lab.update_policy(policy, data["revision"])
 
     def test_mcp_round_trip_in_isolated_mode(self):
-        copy_root = self.tmp / "copy"
-        shutil.copytree(ROOT, copy_root, ignore=shutil.ignore_patterns(".state", "run", "logs", "__pycache__"))
+        """As sbx starts it: isolated, without your environment, told where the data is."""
+        home = self.tmp / "elsewhere"
+        home.mkdir()
+        shutil.copyfile(ROOT / "agentlab" / "default-lab.json", home / "lab.json")
         messages = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
                     {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                      "params": {"name": "request_status", "arguments": {"id": "none"}}}]
-        process = subprocess.run([sys.executable, "-I", "agentlab/lab.py", "mcp"], cwd=copy_root, capture_output=True,
-                                 input="".join(json.dumps(m) + "\n" for m in messages), text=True, timeout=30)
+        start = f"import runpy,sys; sys.path.insert(0, {str(ROOT)!r}); runpy.run_module('agentlab.lab', run_name='__main__')"
+        process = subprocess.run([sys.executable, "-I", "-c", start, "mcp", "--home", str(home)], capture_output=True,
+                                 input="".join(json.dumps(m) + "\n" for m in messages), text=True, timeout=30,
+                                 env={"HOME": str(self.tmp)})
         answers = [json.loads(line) for line in process.stdout.splitlines()]
         self.assertEqual(json.loads(answers[1]["result"]["content"][0]["text"]), {"error": "unknown request"})
+        self.assertTrue((home / "state" / "lab.sqlite").is_file())
 
     def test_pings_are_answered_while_a_call_waits_for_approval(self):
         read, write = os.pipe()
@@ -509,7 +512,7 @@ class Approvals(LabCase):
             return next(replies)
         def stop(_):
             raise KeyboardInterrupt
-        with patch.object(lab, "ROOT", self.tmp), patch.object(lab.time, "sleep", stop), patch.object(sys, "stdout", None):
+        with patch.object(lab.time, "sleep", stop), patch.object(sys, "stdout", None):
             with self.assertRaises(KeyboardInterrupt):
                 lab.watch(confirm)
         return asked
@@ -607,7 +610,7 @@ class Access(LabCase):
             sandboxes.configure_host(box)
             name = sandboxes.launch("claude", box, {})
             create = next(c for c in self.fake.calls if c[:2] == ("sbx", "create"))
-            scratch = str(sandboxes.ROOT / "run" / "workspaces" / name)
+            scratch = str(paths.RUN / "workspaces" / name)
             self.assertEqual(create[2:6], ("claude", scratch, str(Path(folder).resolve()) + ":ro", "--name"))
             self.addCleanup(shutil.rmtree, scratch)
         for path in ("sandboxes.claude.folders", "servers.x.command"):
@@ -701,6 +704,61 @@ class Gateway(LabCase):
         halted = self.answered(lambda request: lab.halt())
         self.assertIn("cancelled", halted["content"][0]["text"])
         self.assertFalse(note.exists())
+
+class DataFolder(LabCase):
+    def old_checkout(self):
+        source = self.tmp / "checkout"
+        for folder in (".state", "logs/one", "secrets", "run", "monitoring"):
+            (source / folder).mkdir(parents=True)
+        document = json.loads((ROOT / "agentlab" / "default-lab.json").read_text())
+        document["servers"] = {"openalex": {"command": ["python3", "./servers/openalex.py"]},
+                               "mine": {"command": ["python3", "./tools/mine.py"]}}
+        (source / "lab.json").write_text(json.dumps(document))
+        (source / "pyproject.toml").write_text("")
+        (source / ".state" / "lab.sqlite").write_text("db")
+        (source / "logs" / "one" / "summary.md").write_text("log")
+        (source / "run" / "resources.json").write_text('["agent-lab-old"]')
+        (source / "monitoring" / ".grafana-password").write_text("pw")
+        return source
+
+    def prepare(self, source):
+        config = paths.HOME / "lab.json"
+        with patch.object(paths, "SOURCE", source), patch.object(sys, "stdout", None):
+            paths.prepare(config)
+        return json.loads(config.read_text())
+
+    def test_first_run_copies_the_old_layout_and_keeps_it(self):
+        source = self.old_checkout()
+        document = self.prepare(source)
+        self.assertEqual(document["servers"]["openalex"]["command"][-1], "agentlab.servers.openalex")
+        self.assertEqual(document["servers"]["mine"]["command"], ["python3", str(source / "tools" / "mine.py")])
+        for name in ("state/lab.sqlite", "logs/one/summary.md", "run/resources.json", "grafana-password"):
+            self.assertTrue((paths.HOME / name).is_file(), name)
+        self.assertTrue((source / "lab.json").is_file())
+        self.assertEqual(self.prepare(source), document)  # only once
+
+    def test_first_run_without_an_old_layout_uses_the_defaults(self):
+        document = self.prepare(self.tmp / "site-packages")
+        settings.validate(document)
+        self.assertEqual(paths.HOME.stat().st_mode & 0o777, 0o700)
+
+    def test_sandboxes_are_listed_and_removed_by_name(self):
+        session.save_known(["agent-lab-old"])
+        current = sandboxes.resource_name("claude", self.document["sandboxes"]["claude"])
+        session.save_known(["agent-lab-old", current])
+        self.fake.states.update({"agent-lab-old": "stopped", current: "stopped", "someone-elses": "running"})
+        output = []
+        with patch.object(sys, "stdout", SimpleNamespace(write=output.append, flush=lambda: None)), \
+                patch.object(sys, "stderr", None):
+            cli.main(["sandboxes", "ls"])
+            with self.assertRaises(SystemExit):
+                cli.main(["sandboxes", "rm", "someone-elses"])
+            cli.main(["sandboxes", "rm", "agent-lab-old"])
+        text = "".join(output)
+        self.assertIn("older settings", text)
+        self.assertIn("used by `agentlab run claude`", text)
+        self.assertEqual(session.known_sandboxes(), [current])
+        self.assertEqual(set(self.fake.states), {current, "someone-elses"})
 
 class OpenAlex(unittest.TestCase):
     def test_tools_and_allowed_paths(self):

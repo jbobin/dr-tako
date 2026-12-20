@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Live check against real Docker Sandboxes, run by hand: python3 tests/live_smoke.py
 
-It works from a throwaway copy of the lab, so your settings, database and sandboxes are not touched. It creates one
+It uses a throwaway data folder (AGENTLAB_HOME), so your settings, database and sandboxes are not touched. It creates one
 `shell` sandbox (no agent, no model) and removes it at the end. The first run downloads Docker's shell kit."""
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -18,13 +19,15 @@ CLIENT = (ROOT / "tests" / "mcp_client.py").read_text(encoding="utf-8")
 
 def main():
     with tempfile.TemporaryDirectory() as temporary:
-        copy = Path(temporary).resolve() / "lab"
-        shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns(
-            ".git", ".state", "run", "logs", "secrets", "__pycache__", ".grafana-password"))
-        sys.path.insert(0, str(copy))
-        from agentlab import lab, sandboxes, settings
+        home = Path(temporary).resolve() / "home"
+        os.environ["AGENTLAB_HOME"] = str(home)  # before the lab is imported
+        from agentlab import lab, paths, sandboxes, settings
+        if paths.HOME != home:
+            raise SystemExit("The throwaway data folder is not in use; refusing to run.")
+        home.mkdir(mode=0o700)  # not paths.prepare: it would copy an earlier version's data in
+        shutil.copyfile(paths.PACKAGE / "default-lab.json", settings.PATH)
 
-        notes = copy / "notes"
+        notes = home / "notes"
         document = settings.load()
         document["servers"] = {}
         document["policy"]["tools"] = {"request_status": "allow"}
@@ -62,8 +65,7 @@ def main():
 
         try:
             sandboxes.check_sbx()
-            sandboxes.cli("sbx", "mcp", "add", NAME, "--command", sys.executable, "--dir", str(copy),
-                          f"--args=-I,agentlab/lab.py,mcp,--agent,opencode,--agent-label,{NAME}")
+            sandboxes.register_tools(NAME, "opencode")
             sandboxes.cli("sbx", "create", "shell", "--name", NAME, "--skills", "off", "--static-mcp", NAME,
                           "--cpus", "2", "--memory", "2048m", "--deny-network", settings.MODEL_SERVICE)
             sandboxes.apply_blocks(NAME, {"block": [], "host_services": [], "kit_hosts": "keep"})
@@ -72,7 +74,7 @@ def main():
             check("an unlisted host is refused", refused.stdout.strip() != "200")
             check("only the built-in tool at first", "notes__write_note" not in mcp("tools/list", {}))
 
-            document["servers"] = {"notes": {"command": ["python3", "./tests/notes_server.py", str(notes)]}}
+            document["servers"] = {"notes": {"command": ["python3", str(ROOT / "tests" / "notes_server.py"), str(notes)]}}
             document["policy"]["tools"]["notes__write_note"] = "approval"
             settings.save(document)
             with lab.database() as c:

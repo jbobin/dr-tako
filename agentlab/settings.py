@@ -9,11 +9,12 @@ import shutil
 import sys
 import urllib.parse
 
-ROOT = Path(__file__).resolve().parent.parent
-PATH = ROOT / "lab.json"
+from agentlab import paths
+
+PATH = paths.CONFIG
 # sbx's model service on your Mac: the only host service a sandbox can use. sbx asks you before allowing it.
 MODEL_SERVICE = "localhost:17434"
-DASHBOARD = ROOT / "monitoring" / "dashboards" / "agentlab.json"
+DASHBOARD = paths.PACKAGE / "monitoring" / "dashboards" / "agentlab.json"
 
 AGENTS = ("claude", "codex", "opencode")
 LOCAL_ENGINES = ("llamacpp", "ollama")
@@ -89,12 +90,12 @@ def block_rules(values):
 
 def _inside(path, parent):
     """samefile, not string comparison: macOS ignores case and has several names for one folder."""
-    return any(os.path.exists(p) and os.path.samefile(p, parent) for p in (path, *path.parents))
+    return os.path.exists(parent) and any(os.path.exists(p) and os.path.samefile(p, parent) for p in (path, *path.parents))
 
 def resolve_command(command):
-    """A server command as run here. "./x" is relative to the lab's folder, "python3" is the Python running
+    """A server command as run here. "./x" is relative to the data folder, "python3" is the Python running
     the lab, and another bare program name is found on PATH."""
-    local = lambda item: str(ROOT / item[2:]) if item.startswith("./") else item
+    local = lambda item: str(paths.HOME / item[2:]) if item.startswith("./") else item
     program = command[0]
     if program == "python3":
         program = sys.executable
@@ -132,9 +133,10 @@ def shared_folder(entry, servers):
             inner = path.parts[len(path.parts) - depth:]
             if any(part.startswith(".") for part in inner) or inner[0].lower() == "library":
                 raise ValueError(refuse + " (hidden folders and ~/Library hold credentials).")
-    for protected in (ROOT, *server_paths(servers)):
+    # The lab's code and data, the Python that runs it, and server code all run or are trusted on your Mac.
+    for protected in (paths.code(), paths.HOME, Path(sys.prefix), *server_paths(servers)):
         if _inside(path, protected) or _inside(protected, path):
-            raise ValueError(refuse + " (it overlaps the lab or a gateway server).")
+            raise ValueError(refuse + " (it overlaps the lab, its Python or a gateway server).")
     return str(path), access
 
 def validate_sandbox(agent, box, servers):

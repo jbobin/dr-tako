@@ -5,6 +5,7 @@ import sys
 
 from agentlab import configure
 from agentlab import lab
+from agentlab import paths
 from agentlab import session
 from agentlab import settings
 
@@ -38,6 +39,11 @@ def parser():
     command(commands, "resume", "Allow tool calls again")
     command(commands, "tools", "List what a server in lab.json offers").add_argument("server")
 
+    boxes = command(commands, "sandboxes", "List or delete the lab's sandboxes")
+    verbs = boxes.add_subparsers(dest="action", metavar="action", required=True)
+    command(verbs, "ls", "List them and say which settings use each")
+    command(verbs, "rm", "Delete some, with the work inside them").add_argument("names", nargs="+", metavar="name")
+
     config = command(commands, "config", "Change lab.json")
     actions = config.add_subparsers(dest="action", metavar="action", required=True)
     ask = command(actions, "ask", "Describe a change in plain language")
@@ -48,8 +54,14 @@ def parser():
     return top
 
 def dispatch(args):
+    paths.prepare(settings.PATH)
     name = args.command
-    if name == "run":
+    if name == "sandboxes":
+        if args.action == "ls":
+            session.list_sandboxes()
+        else:
+            session.remove_named(args.names)
+    elif name == "run":
         session.start(args.agent, terminals=not args.no_terminals, browser=not args.no_browser,
                       model=args.model, network=args.network)
         session.approvals_here()

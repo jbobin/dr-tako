@@ -2,17 +2,16 @@
 import hashlib
 import json
 import os
-from pathlib import Path
 import platform
 import shutil
 import subprocess
 import sys
 import urllib.request
 
+from agentlab import paths
 from agentlab import settings
 
-ROOT = Path(__file__).resolve().parent.parent
-REGISTRATION = 3  # bump when the MCP server's arguments change, so sandboxes are recreated
+REGISTRATION = 4  # bump when the MCP server's arguments change, so sandboxes are recreated
 ENDPOINTS = {"llamacpp": "http://127.0.0.1:8080/v1", "ollama": "http://127.0.0.1:11434/v1"}
 GATEWAY_PROVIDER = "agentlab-gateway"  # its key: `sbx secret set agentlab-gateway`
 # What a hosted engine needs for its API and sign-in; all that "kit_hosts": "block" leaves open for it.
@@ -23,7 +22,7 @@ CLOUD_DOMAINS = {
 
 def environment():
     """Child processes get only these variables, so no API key leaks into them."""
-    keys = {"PATH", "HOME", "USER", "LOGNAME", "LANG", "TERM", "TMPDIR", "DOCKER_HOST", "DOCKER_CONTEXT",
+    keys = {"PATH", "HOME", "USER", "LOGNAME", "LANG", "TERM", "TMPDIR", "DOCKER_HOST", "DOCKER_CONTEXT", "AGENTLAB_HOME",
             "DOCKER_CONFIG", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR"}
     return {name: value for name, value in os.environ.items() if name in keys or name.startswith("LC_")}
 
@@ -127,13 +126,17 @@ def providers():
         raise ValueError("Cannot safely read the existing sbx provider settings.")
     return existing
 
-def states():
+def listing():
+    """Every sandbox sbx knows, by name."""
     listing = json.loads(cli("sbx", "ls", "--json", capture=True, timeout=60).stdout or "[]")
     if isinstance(listing, dict):
         listing = listing.get("sandboxes", listing.get("data"))
     if not isinstance(listing, list) or any(not isinstance(item, dict) for item in listing):
         raise ValueError("Cannot verify sandbox state.")
-    return {item.get("name"): str(item.get("status", item.get("state", ""))).lower() for item in listing}
+    return {item.get("name"): item for item in listing}
+
+def states():
+    return {name: str(item.get("status", item.get("state", ""))).lower() for name, item in listing().items()}
 
 def configure_host(box):
     """Apply model routing, keeping other providers, and restart sbx only when no sandbox is active."""
@@ -172,7 +175,7 @@ def resource_name(agent, box):
     """Changing any setting yields a new sandbox."""
     # The default host_services is left out, so sandboxes made before the setting existed keep their name.
     named = {k: v for k, v in box.items() if (k, v) != ("host_services", [settings.MODEL_SERVICE])}
-    text = f"{ROOT}\n{REGISTRATION}\n{agent}\n{json.dumps(named, sort_keys=True)}"
+    text = f"{paths.HOME}\n{REGISTRATION}\n{agent}\n{json.dumps(named, sort_keys=True)}"
     return "agent-lab-" + hashlib.sha256(text.encode()).hexdigest()[:16]
 
 def network_rules_of(name):
@@ -227,18 +230,22 @@ def mounts(name, box, servers):
     # Checked again here: a folder may have become a link since lab.json was saved.
     folders = sorted((settings.shared_folder(entry, servers) for entry in box["folders"]), key=lambda f: f[1] == "ro")
     if folders and folders[0][1] == "ro":
-        scratch = ROOT / "run" / "workspaces" / name
+        scratch = paths.RUN / "workspaces" / name
         scratch.mkdir(mode=0o700, parents=True, exist_ok=True)
         folders.insert(0, (str(scratch), "rw"))
     return [path + (":ro" if access == "ro" else "") for path, access in folders]
+
+def register_tools(name, agent):
+    """The sandbox's MCP server: the lab itself, run on your Mac by sbx."""
+    cli("sbx", "mcp", "add", name, "--command", sys.executable, "--dir", str(paths.HOME),
+        f"--args=-I,-m,agentlab.lab,mcp,--home,{paths.HOME},--agent,{agent},--agent-label,{name}")
 
 def launch(agent, box, servers):
     check_sbx()
     check_host(box)
     name = resource_name(agent, box)
     folders = mounts(name, box, servers)
-    cli("sbx", "mcp", "add", name, "--command", sys.executable, "--dir", str(ROOT),
-        f"--args=-I,agentlab/lab.py,mcp,--agent,{agent},--agent-label,{name}")
+    register_tools(name, agent)
     # Denied from the first instant. The kit's own hosts are only known once the sandbox exists.
     denied = settings.block_rules(box["block"]) + ([] if box["host_services"] else [settings.MODEL_SERVICE])
     cli("sbx", "create", agent, *folders, "--name", name, "--skills", "off", "--static-mcp", name,

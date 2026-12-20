@@ -12,6 +12,9 @@ requires-python = ">=3.10"
 [project.scripts]
 agentlab = "agentlab.cli:main"
 
-# Install with `pip install -e .`: the lab still reads lab.json, monitoring/ and servers/ from this folder.
 [tool.setuptools]
-packages = ["agentlab"]
+packages = ["agentlab", "agentlab.monitoring", "agentlab.servers"]
+
+[tool.setuptools.package-data]
+agentlab = ["default-lab.json"]
+"agentlab.monitoring" = ["*.yaml", "*.yml", "dashboards/*.json", "provisioning/*/*.yml"]

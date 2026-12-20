@@ -1,6 +1,6 @@
 # Agent Lab documentation
 
-Agent Lab runs Claude Code, Codex and OpenCode in Docker Sandboxes, gives them supervised MCP tools, and records what happened. One file, `lab.json`, configures it. One script starts it and one stops it.
+Agent Lab runs Claude Code, Codex and OpenCode in Docker Sandboxes, gives them supervised MCP tools, and records what happened. One file, `lab.json`, configures it. One command, `agentlab`, starts and stops it.
 
 1. [Concepts](#1-concepts)
 2. [Installation](#2-installation)
@@ -54,13 +54,13 @@ Built and run on an Apple Silicon Mac with `sbx` 0.57.0.
 | llama.cpp on port 8080, or Ollama on port 11434 | Must serve the model named in `lab.json` |
 | Claude Code CLI (optional) | Only for the Claude assistant |
 
-Install the command once, from the lab's folder:
+Install the command once, from the source folder:
 
 ```sh
-pip install -e .
+pip install .        # or `pip install -e .` to work on the code
 ```
 
-This adds `agentlab` to that Python. It runs the code and reads the `lab.json` in this folder, so edits apply at once; if you move the folder, install again.
+This adds `agentlab` to that Python. At the first command it creates `~/.agentlab/` for your settings and data, or `AGENTLAB_HOME` if set; `lab.json` in this document is the one there. If the source folder holds data from an earlier version, it is copied there and the originals are left.
 
 Turn off SSH forwarding once. The lab refuses to start otherwise.
 
@@ -101,7 +101,7 @@ agentlab attach opencode   # the agent you started
 
 ### When a sandbox is reused
 
-A sandbox's name is derived from the lab's folder and that agent's `sandboxes` settings. The same settings reuse the same sandbox and its contents. Changing any setting, or moving the folder, creates a **new** sandbox, which asks the model question again. Old ones remain until `agentlab stop --remove`.
+A sandbox's name is derived from the data folder and that agent's `sandboxes` settings. The same settings reuse the same sandbox and its contents. Changing any setting, or using another `AGENTLAB_HOME`, creates a **new** sandbox, which asks the model question again. Old ones remain until you delete them: `agentlab sandboxes ls` lists them, `agentlab sandboxes rm <name>` deletes one, and `agentlab stop --remove` deletes all.
 
 ## 4. Configuration reference
 
@@ -146,7 +146,7 @@ Hosted engines and the LLM gateway, their credentials and the `--model` and `--n
 
 ### `servers`
 
-`{"<name>": {"command": ["program", "argument", "..."]}}`. The program is a name found on `PATH` (`python3` is the Python running the lab), an absolute path or a `./` path; items starting with `./` are relative to the lab's folder. Up to 16 servers. Names use lowercase letters, digits and hyphens. See [section 7](#7-gateway-servers).
+`{"<name>": {"command": ["program", "argument", "..."]}}`. The program is a name found on `PATH` (`python3` is the Python running the lab), an absolute path or a `./` path; items starting with `./` are relative to the data folder. Up to 16 servers. Names use lowercase letters, digits and hyphens. See [section 7](#7-gateway-servers).
 
 ### `gateway`
 
@@ -234,7 +234,7 @@ Inspect the rules with `sbx policy ls <sandbox>`, and the traffic with `sbx poli
 
 ### Shared folders
 
-`folders` entries are absolute paths ending in `:ro` or `:rw`. The [README](../README.md#share-a-folder) shows how to share one, what is refused and the risk of `:rw`. The scratch folder that `sbx` needs when every share is `:ro` is in `run/workspaces/` and is not deleted by `agentlab stop --remove`.
+`folders` entries are absolute paths ending in `:ro` or `:rw`. The [README](../README.md#share-a-folder) shows how to share one, what is refused and the risk of `:rw`. The scratch folder that `sbx` needs when every share is `:ro` is in `~/.agentlab/run/workspaces/` and is not deleted by `agentlab stop --remove`.
 
 ## 7. Gateway servers
 
@@ -248,7 +248,7 @@ The [README](../README.md#mcp-servers) describes the OpenAlex example server, th
 
 ### Secrets
 
-`secrets/<server>.env` holds `KEY=value` lines and must be readable only by you (`chmod 600`). The server gets these plus a minimal environment (`PATH`, `HOME` and the like). Your shell's other variables are not passed on.
+`~/.agentlab/secrets/<server>.env` holds `KEY=value` lines and must be readable only by you (`chmod 600`). The server gets these plus a minimal environment (`PATH`, `HOME` and the like). Your shell's other variables are not passed on.
 
 ### What the gateway does and does not do
 
@@ -291,11 +291,11 @@ The assistant cannot see or set server commands or folder paths. Proposals are r
 
 ## 9. Monitoring
 
-Grafana: `http://127.0.0.1:3001`, user `admin`, password in `monitoring/.grafana-password`. `agentlab run` opens the Agent Lab dashboard in your browser; sign in once and let the browser remember. Grafana only reads: it shows how many requests wait, and you answer in the approvals view. It shows no arguments or request IDs.
+Grafana: `http://127.0.0.1:3001`, user `admin`, password in `~/.agentlab/grafana-password`. `agentlab run` opens the Agent Lab dashboard in your browser; sign in once and let the browser remember. Grafana only reads: it shows how many requests wait, and you answer in the approvals view. It shows no arguments or request IDs.
 
 **Panels:** Sandbox, Published ports, Blocked destinations, Pending decisions, Data in and out, Requests per destination, Allowed destinations, Blocked attempts, Allowed outbound rules, Published ports (into the sandbox), Listening inside the sandbox, Shared folders, Tool calls by tool, Firing alerts.
 
-**Where the network data comes from.** While a session runs, `agentlab/netwatch.py` writes `.state/network.json` every 5 seconds, and the exporter reads it:
+**Where the network data comes from.** While a session runs, `agentlab/netwatch.py` writes `state/network.json` in the data folder every 5 seconds, and the exporter reads it:
 
 | Data | Source |
 |---|---|
@@ -335,18 +335,20 @@ Network records come from `sbx` and are cumulative for a reused sandbox. Logs co
 
 ### Where data lives
 
+All but the last two are in `~/.agentlab/`.
+
 | Location | Contents |
 |---|---|
 | `lab.json` | Configuration |
-| `.state/lab.sqlite` | Policy, halt state, requests, audit events |
+| `state/lab.sqlite` | Policy, halt state, requests, audit events |
 | `run/` | Current session, rendered Grafana files, known sandboxes, scratch folders |
 | `logs/` | Session logs |
 | `secrets/` | Gateway server secrets |
-| `monitoring/.grafana-password` | Grafana password |
+| `grafana-password` | Grafana password |
 | Docker volumes `agentlab-observability_*` | Grafana and Prometheus data |
 | `sbx` | Sandboxes, their rules, MCP registrations, model settings |
 
-To reset the audit history, stop the lab and delete `.state/`. Session logs are kept.
+To reset the audit history, stop the lab and delete `~/.agentlab/state/`. Session logs are kept.
 
 ## 11. Security model and limits
 
@@ -411,7 +413,7 @@ sbx settings unset model.providers   # removes ALL custom providers
 sbx daemon restart
 ```
 
-Then run `pip uninstall agentlab` and delete the lab's folder.
+Then run `pip uninstall agentlab`, and delete `~/.agentlab/` (your settings, logs and secrets) and the source folder.
 
 ## 14. Developer guide
 
@@ -427,8 +429,10 @@ Then run `pip uninstall agentlab` and delete the lab's folder.
 | `agentlab/lab.py` | Policy, approvals, audit database, MCP server |
 | `agentlab/gateway.py` | MCP client for upstream servers |
 | `agentlab/assistant.py` | LLM proposals |
-| `servers/openalex.py` | Example gateway server (OpenAlex) |
-| `monitoring/` | Compose stack, exporter, Grafana and alert templates |
+| `agentlab/paths.py` | Code and data locations, first-run setup |
+| `agentlab/default-lab.json` | Settings of a new data folder |
+| `agentlab/servers/openalex.py` | Example gateway server (OpenAlex) |
+| `agentlab/monitoring/` | Compose stack, exporter, Grafana and alert templates |
 | `tests/` | Offline tests and their read/write gateway server; no sandboxes, containers or models touched |
 
 ```sh
@@ -439,7 +443,7 @@ python3 -m unittest discover tests
 
 **Changing things**
 
-- **A setting:** add it to `agentlab/settings.py` validation and `lab.json`; add dropdown values to `CHOICES`. If it widens access, include it in `settings.sensitive()`.
+- **A setting:** add it to `agentlab/settings.py` validation and `agentlab/default-lab.json`; add dropdown values to `CHOICES`. If it widens access, include it in `settings.sensitive()`.
 - **A tool:** add it as a gateway server.
-- **A panel or alert:** edit the files in `monitoring/`. `render.py` expects the template values `[5m]`, `* 0.6)` and `[5m])) > 2`.
+- **A panel or alert:** edit the files in `agentlab/monitoring/`. `render.py` expects the template values `[5m]`, `* 0.6)` and `[5m])) > 2`.
 - **The MCP server's arguments:** raise `REGISTRATION` in `agentlab/sandboxes.py` so sandboxes are recreated.

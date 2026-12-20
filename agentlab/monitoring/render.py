@@ -1,6 +1,7 @@
 """Generate the Grafana dashboard and Prometheus rules from the grafana section of lab.json."""
 import json
 from pathlib import Path
+import shutil
 
 HERE = Path(__file__).resolve().parent
 # The templates are written with these values.
@@ -10,6 +11,17 @@ def replace_once(text, old, new):
     if old not in text:
         raise ValueError(f"Template no longer contains: {old}")
     return text.replace(old, new, 1)
+
+def stage(output):
+    """Copy the fixed files of the stack next to the rendered ones, so Docker mounts them from the data folder."""
+    output = Path(output)
+    for name in ("compose.yaml", "prometheus.yml", "exporter.py", "provisioning"):
+        source = HERE / name
+        for file in (source.rglob("*") if source.is_dir() else [source]):
+            if file.is_file():
+                target = output / file.relative_to(HERE)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(file, target)  # in place, like render(), for running mounts
 
 def render(grafana, output):
     """Write files in place (same inode) so running bind mounts see the change."""

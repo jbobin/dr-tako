@@ -3,18 +3,17 @@
 Upstream servers come from lab.json only and run on the host with the user's permissions.
 Their answers are untrusted data: size limited, never interpreted, server requests refused."""
 import json
-from pathlib import Path
 import queue
 import subprocess
 import tempfile
 import threading
 import time
 
+from agentlab import paths
 from agentlab import sandboxes
 from agentlab import settings
 
-ROOT = Path(__file__).resolve().parent.parent
-SECRETS = ROOT / "secrets"
+SECRETS = paths.SECRETS
 MAX_LINE = 1024 * 1024
 TIMEOUT = 60
 

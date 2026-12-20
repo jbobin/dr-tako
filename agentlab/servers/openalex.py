@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gateway server: search scholarly works in OpenAlex. Reads OPENALEX_API_KEY from secrets/openalex.env."""
+"""Gateway server: search scholarly works in OpenAlex. Reads OPENALEX_API_KEY from the data folder's secrets/openalex.env."""
 import json
 import os
 import re
