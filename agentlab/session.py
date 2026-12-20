@@ -135,6 +135,7 @@ def create_sandbox(agent, box, servers, manifest):
         save_known(known + [name])
     if exists:
         sandboxes.apply_blocks(name, box)
+        sandboxes.reload_tools(name)
         lab.runtime_event("native_reused", {"session": name, "profile": agent})
         print(f"{agent}: reusing sandbox {name}")
         return

@@ -81,7 +81,7 @@ For local models, `start.sh` sets `feature.model`, `model.server.enabled` and an
 
 **First attach:** `sbx` asks whether each new sandbox may reach `localhost:17434`, its model service. Read the question and answer it in that agent's terminal.
 
-**First test:** with the example server, ask an agent *"Search OpenAlex for papers on sparse blind source separation."* The request appears in the `./start.sh` terminal, and Grafana counts it as pending. After you answer `y`, the agent collects the result with `request_status`; tell it to if it does not.
+**First test:** with the example server, ask an agent *"Search OpenAlex for papers on sparse blind source separation."* The request appears in the `./start.sh` terminal, and Grafana counts it as pending. Answer `y` within 45 seconds and the agent gets the result directly; after that it collects it with `request_status`, and you may have to tell it to.
 
 To switch agents, run `./stop.sh`, then start the other one. To reopen the agent during a session:
 
@@ -189,7 +189,7 @@ python3 -m agentlab.lab status
 python3 -m agentlab.lab approve <id>    # or deny <id>
 ```
 
-An approved call runs when the same sandbox next calls `request_status` with its ID. It runs once. Up to 5 requests may be pending per agent.
+The agent's call waits up to 45 seconds for your answer; if you approve in time, it runs and returns its result. Otherwise the agent gets a request ID, and an approved call runs when the same sandbox next calls `request_status` with it. It runs once. Up to 5 requests may be pending per agent.
 
 A request not answered within `approval_ttl_seconds` expires. So does an approved gateway call that the agent does not collect in that time. Any policy change cancels waiting requests.
 
@@ -366,7 +366,7 @@ To reset the audit history, stop the lab and delete `.state/`. Session logs are 
 - The audit log is not tamper-proof.
 - Single user.
 
-**Partly verified:** OpenCode has called the OpenAlex tool from inside its sandbox through a local model. Claude Code and Codex have not been checked, nor has an agent collecting an approved call with `request_status`. Approvals and the gateway were tested with calls sent from the host.
+**Partly verified:** OpenCode has called the OpenAlex tool from inside its sandbox through a local model. Claude Code and Codex have not been checked, nor how long each agent waits for a tool call. `tests/live_smoke.py` checks approvals, quick and late, through sbx's gateway with a test client.
 
 ## 12. Troubleshooting
 
@@ -385,7 +385,7 @@ To reset the audit history, stop the lab and delete `.state/`. Session logs are 
 | Codex or OpenCode warns about missing OpenAI credentials | Shown at creation. Whether it matters with a local model is not verified |
 | A gateway tool is missing | Check it is in `policy.tools` and not denied; look for `server_failed` in `python3 -m agentlab.lab status` |
 | Grafana did not open | Open `http://127.0.0.1:3001/d/agentlab-supervision` yourself |
-| An approved call never ran | The agent has to call `request_status` with its ID |
+| An approved call never ran | You answered after the 45 seconds it waits: the agent has to call `request_status` with its ID |
 
 ## 13. Uninstalling
 
@@ -425,6 +425,8 @@ Then delete the lab's folder.
 ```sh
 python3 -m unittest discover tests
 ```
+
+`python3 tests/live_smoke.py` runs a live check in a temporary `shell` sandbox: network refusal, tool reload and approvals. It uses a copy of the lab and removes the sandbox afterwards.
 
 **Changing things**
 

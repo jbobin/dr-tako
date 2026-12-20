@@ -2,12 +2,14 @@
 """Offline checks. No sandboxes, containers or models are touched."""
 import copy
 import json
+import os
 from pathlib import Path
 import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from types import SimpleNamespace
 import unittest
@@ -88,7 +90,8 @@ class LabCase(unittest.TestCase):
         for target, name, value in (
                 (settings, "PATH", self.tmp / "lab.json"), (lab, "STATE", self.tmp / "state"),
                 (lab, "DB", self.tmp / "state" / "lab.sqlite"), (session, "RUN", self.tmp / "run"),
-                (session, "LOGS", self.tmp / "logs"), (sandboxes, "cli", self.fake.cli)):
+                (session, "LOGS", self.tmp / "logs"), (sandboxes, "cli", self.fake.cli),
+                (lab, "APPROVAL_WAIT", 0)):
             patcher = patch.object(target, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -312,6 +315,37 @@ class Server(LabCase):
         answers = [json.loads(line) for line in process.stdout.splitlines()]
         self.assertEqual(json.loads(answers[1]["result"]["content"][0]["text"]), {"error": "unknown request"})
 
+    def test_pings_are_answered_while_a_call_waits_for_approval(self):
+        read, write = os.pipe()
+        lines, output = os.fdopen(write, "wb", buffering=0), []
+        def send(ident, method, **params):
+            lines.write((json.dumps({"jsonrpc": "2.0", "id": ident, "method": method, "params": params}) + "\n").encode())
+        def until(condition):
+            deadline = time.time() + 10
+            while not (found := condition()):
+                self.assertLess(time.time(), deadline)
+                time.sleep(0.05)
+            return found
+        with os.fdopen(read, "rb") as incoming, patch.object(lab, "APPROVAL_WAIT", 30), \
+                patch.object(sys, "stdin", SimpleNamespace(buffer=incoming)), \
+                patch.object(sys, "stdout", SimpleNamespace(write=output.append, flush=lambda: None)):
+            server = threading.Thread(target=lab.mcp, args=("claude-box", "claude"))
+            server.start()
+            answered = lambda: [json.loads(item)["id"] for item in output if item.startswith("{")]
+            send(1, "tools/call", name="notes__write_note", arguments={"name": "a", "text": "hello"})
+            request = until(lambda: lab.snapshot()["pending"])[0]["id"]
+            send(2, "ping")
+            until(lambda: 2 in answered())
+            self.assertNotIn(1, answered())
+            lab.decide(request, True)
+            until(lambda: 1 in answered())
+            send(3, "tools/call", name="notes__write_note", arguments={"name": "b", "text": "late"})
+            until(lambda: lab.snapshot()["pending"])
+            lines.close()  # sbx went away: the waiting call must end without running
+            server.join(10)
+        self.assertFalse(server.is_alive())
+        self.assertEqual(sorted(p.name for p in (self.tmp / "notes").iterdir()), ["a.txt"])
+
 class Sandboxes(LabCase):
     def test_host_settings_merge_once_and_keep_other_providers(self):
         box = self.document["sandboxes"]["codex"]
@@ -347,6 +381,14 @@ class Sandboxes(LabCase):
         self.assertEqual(self.fake.calls[-1],
                          ("sbx", "run", "--name", name, "--provider", sandboxes.provider_id(box), "--model", "devstral"))
         self.assertNotEqual(name, sandboxes.resource_name("claude", {**box, "memory_mb": 6144}))
+
+    def test_blocked_hosts_are_denied_at_creation(self):
+        box = {**self.document["sandboxes"]["claude"], "block": ["bad.example:443"], "host_services": []}
+        sandboxes.configure_host(box)
+        with patch.object(sandboxes, "apply_blocks"):
+            sandboxes.launch("claude", box, {})
+        create = next(c for c in self.fake.calls if c[:2] == ("sbx", "create"))
+        self.assertEqual(create[-4:], ("--deny-network", "bad.example:443", "--deny-network", "localhost:17434"))
 
     def test_hosted_default_model_gets_only_its_provider(self):
         box = {**self.document["sandboxes"]["claude"], "engine": "anthropic", "model": None}
@@ -389,6 +431,8 @@ class Session(LabCase):
         time.sleep(1)  # session IDs have one-second resolution
         self.start()   # resumes a halt made by stop, reusing the sandboxes
         self.assertFalse(lab.halted())
+        name = session.active()["resources"][0]["name"]
+        self.assertIn(("sbx", "mcp", "load", name, "--sandbox", name), self.fake.calls)  # fresh tool process
         session.stop(remove=True)
         self.assertFalse(self.fake.states)
         self.assertEqual(session.known_sandboxes(), [])
@@ -616,6 +660,27 @@ class Gateway(LabCase):
                 gateway.secrets_for("x")
             (secrets / "x.env").chmod(0o600)
             self.assertEqual(gateway.secrets_for("x"), {"TOKEN": "1"})
+
+    def answered(self, action):
+        """A write call during which the supervisor does `action` to the waiting request."""
+        def sleep(_):
+            for row in lab.snapshot()["pending"]:
+                action(row["id"])
+        with patch.object(lab, "APPROVAL_WAIT", 30), patch.object(lab.time, "sleep", sleep):
+            return self.claude.call("notes__write_note", {"name": "a", "text": "hello"})
+
+    def test_an_answer_while_the_call_waits_returns_in_one_step(self):
+        note = self.tmp / "notes" / "a.txt"
+        denied = self.answered(lambda request: lab.decide(request, False))
+        self.assertTrue(denied["isError"])
+        self.assertIn("denied", denied["content"][0]["text"])
+        self.assertFalse(note.exists())
+        self.assertEqual(self.answered(lambda request: lab.decide(request, True))["content"][0]["text"], "saved")
+        self.assertEqual(note.read_text(), "hello")
+        note.unlink()
+        halted = self.answered(lambda request: lab.halt())
+        self.assertIn("cancelled", halted["content"][0]["text"])
+        self.assertFalse(note.exists())
 
 class OpenAlex(unittest.TestCase):
     def test_tools_and_allowed_paths(self):

@@ -9,6 +9,7 @@ import secrets
 import sqlite3
 import sys
 import termios
+import threading
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -22,6 +23,8 @@ PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 MAX_PENDING = 5            # gateway approvals waiting, per agent
 MAX_APPROVAL_ARGS = 8000   # a supervisor must be able to read what they approve
 MAX_LOGGED_ARGS = 2000
+APPROVAL_WAIT = 45         # seconds a call waits for your answer before the agent gets a request id instead
+CLOSING = threading.Event()  # set when sbx closes the connection: nothing approved later may run
 NEW_COLUMNS = ("tool TEXT", "args TEXT", "agent TEXT", "decided REAL")
 
 def _tool(name, description, **properties):
@@ -30,7 +33,7 @@ def _tool(name, description, **properties):
         schema["required"] = list(properties)
     return {"name": name, "description": description, "inputSchema": schema}
 
-TOOLS = [_tool("request_status", "Check an approval request; an approved call runs now and its result is returned.",
+TOOLS = [_tool("request_status", "Check a request that is still pending; an approved call runs now and its result is returned.",
                id={"type": "string"})]
 
 @contextlib.contextmanager
@@ -181,31 +184,36 @@ def external(tool, args, pool, session, agent):
         if mode == "approval":
             request = _new_request(c, tool, args, session, agent)
             _record(c, tool, args, session, revision, status="pending", id=request)
-            return {"id": request, "status": "pending", "next": "Call request_status with this id after approval.",
-                    "expires_in_seconds": policy["approval_ttl_seconds"]}
+    if mode == "approval":
+        return _wait(request, pool, session, agent, policy["approval_ttl_seconds"])
     # Outside the transaction: an upstream call must not lock the database.
     result, outcome = _run(pool, tool, args)
     with database() as c:
         _record(c, tool, args, session, revision, **outcome)
     return result
 
-def request_status(args, pool, session, agent):
-    """Report on a request. An approved call runs here, exactly once, in the sandbox that asked."""
+def _wait(request, pool, session, agent, ttl):
+    """Hold the agent's call until you answer, so an approved call returns its result in one step."""
+    deadline = time.monotonic() + APPROVAL_WAIT
+    while time.monotonic() < deadline and not CLOSING.is_set():
+        time.sleep(0.5)
+        with database() as c:
+            _, policy = current_policy(c)
+            expire(c, policy)
+            status = c.execute("SELECT status FROM requests WHERE id=?", (request,)).fetchone()[0]
+        if status == "approved":
+            return _collect(request, pool, session, agent)
+        if status != "pending":
+            return {"id": request, "status": status, "error": f"the call was {status}"}
+    return {"id": request, "status": "pending", "next": "Call request_status with this id after approval.",
+            "expires_in_seconds": max(0, int(ttl - APPROVAL_WAIT))}
+
+def _collect(request, pool, session, agent):
+    """An approved call runs here, exactly once, in the sandbox that asked. Otherwise, report its status."""
     with database() as c:
         revision, policy = current_policy(c)
         expire(c, policy)
-        row = error = None
-        if effective_mode(policy, "request_status", agent) == "deny":
-            error = "denied by policy"
-        elif set(args) != {"id"} or not isinstance(args["id"], str):
-            error = "invalid tool arguments"
-        else:
-            row = c.execute("SELECT * FROM requests WHERE id=? AND session IS ?", (args["id"], session)).fetchone()
-            error = None if row else "unknown request"
-        if error:
-            _record(c, "request_status", args, session, revision, error=error)
-            return {"error": error}
-        request = row["id"]
+        row = c.execute("SELECT * FROM requests WHERE id=? AND session IS ?", (request, session)).fetchone()
         if row["status"] != "approved":
             return {"id": request, "tool": row["tool"], "status": row["status"]}
         if effective_mode(policy, row["tool"], agent) == "deny" or c.execute("SELECT halted FROM state").fetchone()[0]:
@@ -218,6 +226,22 @@ def request_status(args, pool, session, agent):
         c.execute("UPDATE requests SET status=? WHERE id=?", ("failed" if "error" in outcome else "done", request))
         _record(c, tool, args, session, revision, id=request, **outcome)
     return result
+
+def request_status(args, pool, session, agent):
+    """Report on a request the agent stopped waiting for, and collect it if approved."""
+    with database() as c:
+        revision, policy = current_policy(c)
+        error = None
+        if effective_mode(policy, "request_status", agent) == "deny":
+            error = "denied by policy"
+        elif set(args) != {"id"} or not isinstance(args["id"], str):
+            error = "invalid tool arguments"
+        elif not c.execute("SELECT 1 FROM requests WHERE id=? AND session IS ?", (args["id"], session)).fetchone():
+            error = "unknown request"
+        if error:
+            _record(c, "request_status", args, session, revision, error=error)
+            return {"error": error}
+    return _collect(args["id"], pool, session, agent)
 
 def refuse_unknown(args, session):
     with database() as c:
@@ -300,7 +324,8 @@ class Session:
         return {"content": [{"type": "text", "text": json.dumps(result)}], "isError": "error" in result}
 
 INSTRUCTIONS = ("These tools run outside the sandbox. To get data from a service they cover, call the tool "
-                "instead of fetching its URL: the sandbox has no route to it.")
+                "instead of fetching its URL: the sandbox has no route to it. A call that needs approval waits for "
+                "the user; if it returns a pending id instead, call request_status with it later.")
 
 def rpc(message, session):
     method, params = message.get("method"), message.get("params", {})
@@ -320,7 +345,22 @@ def rpc(message, session):
     raise LookupError("Method not found")
 
 def mcp(label=None, agent=None):
-    session = Session(label, agent)
+    """Tool requests run in their own threads: a call may wait for approval, and sbx closes a server that
+    stops answering its pings meanwhile."""
+    session, output, workers = Session(label, agent), threading.Lock(), []
+    CLOSING.clear()
+
+    def answer(message):
+        response = {"jsonrpc": "2.0", "id": message["id"]}
+        try:
+            response["result"] = rpc(message, session)
+        except LookupError:
+            response["error"] = {"code": -32601, "message": "Method not found"}
+        except Exception:
+            response["error"] = {"code": -32603, "message": "Request failed"}
+        with output:
+            print(json.dumps(response), flush=True)
+
     try:
         for line in sys.stdin.buffer:
             if len(line) > 65536:
@@ -331,15 +371,16 @@ def mcp(label=None, agent=None):
                 continue
             if not isinstance(message, dict) or "id" not in message:
                 continue
-            response = {"jsonrpc": "2.0", "id": message["id"]}
-            try:
-                response["result"] = rpc(message, session)
-            except LookupError:
-                response["error"] = {"code": -32601, "message": "Method not found"}
-            except Exception:
-                response["error"] = {"code": -32603, "message": "Request failed"}
-            print(json.dumps(response), flush=True)
+            if message.get("method") not in ("tools/list", "tools/call"):
+                answer(message)
+                continue
+            workers = [worker for worker in workers if worker.is_alive()]
+            workers.append(threading.Thread(target=answer, args=(message,)))
+            workers[-1].start()
     finally:
+        CLOSING.set()
+        for worker in workers:
+            worker.join()
         session.pool.close()
 
 def watch(confirm=input, interval=1.0):

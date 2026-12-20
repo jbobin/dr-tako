@@ -111,17 +111,20 @@ class Pool:
     """Servers started on first use and kept for the life of one sandbox's MCP process."""
     def __init__(self, commands):
         self.commands, self.running = commands, {}
+        self.lock = threading.Lock()  # one exchange with a server at a time
 
     def use(self, name, action):
-        try:
-            if name not in self.running:
-                self.running[name] = Server(name, settings.resolve_command(self.commands[name]["command"]))
-            return action(self.running[name])
-        except (OSError, ValueError, KeyError) as error:
-            if name in self.running:
-                self.running.pop(name).close()
-            raise ValueError(f"Server {name} failed: {error}") from None
+        with self.lock:
+            try:
+                if name not in self.running:
+                    self.running[name] = Server(name, settings.resolve_command(self.commands[name]["command"]))
+                return action(self.running[name])
+            except (OSError, ValueError, KeyError) as error:
+                if name in self.running:
+                    self.running.pop(name).close()
+                raise ValueError(f"Server {name} failed: {error}") from None
 
     def close(self):
-        while self.running:
-            self.running.popitem()[1].close()
+        with self.lock:
+            while self.running:
+                self.running.popitem()[1].close()

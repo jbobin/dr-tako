@@ -239,8 +239,11 @@ def launch(agent, box, servers):
     folders = mounts(name, box, servers)
     cli("sbx", "mcp", "add", name, "--command", sys.executable, "--dir", str(ROOT),
         f"--args=-I,agentlab/lab.py,mcp,--agent,{agent},--agent-label,{name}")
+    # Denied from the first instant. The kit's own hosts are only known once the sandbox exists.
+    denied = settings.block_rules(box["block"]) + ([] if box["host_services"] else [settings.MODEL_SERVICE])
     cli("sbx", "create", agent, *folders, "--name", name, "--skills", "off", "--static-mcp", name,
-        "--cpus", str(box["cpus"]), "--memory", f"{box['memory_mb']}m")
+        "--cpus", str(box["cpus"]), "--memory", f"{box['memory_mb']}m",
+        *(part for host in denied for part in ("--deny-network", host)))
     allowed = []
     if box["egress"]:
         allowed.append(",".join(settings.egress_rules(box["egress"])))
@@ -250,6 +253,12 @@ def launch(agent, box, servers):
         cli("sbx", "policy", "allow", "network", "--sandbox", name, rules)
     apply_blocks(name, box)
     return name
+
+def reload_tools(name):
+    """sbx keeps a sandbox's MCP process, and the tool list it gave, across sandbox restarts. Loading it again
+    starts a fresh one, so changes to lab.json's servers apply."""
+    cli("sbx", "mcp", "unload", name, "--sandbox", name, check=False, capture=True, timeout=60)
+    cli("sbx", "mcp", "load", name, "--sandbox", name, capture=True, timeout=120)
 
 def attach(agent, box):
     check_sbx()

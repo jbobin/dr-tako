@@ -57,7 +57,7 @@ Set up your credential once. The lab never reads it.
 
 **First attach:** sbx asks whether each new sandbox may reach `localhost:17434`, its model service. Review and answer in that agent's terminal. Changing a sandbox's settings creates a new sandbox, which asks again.
 
-Then try the example server: *"Search OpenAlex for papers on sparse blind source separation."* The call waits for your answer in the **`./start.sh` terminal**, and Grafana shows it waiting. After you answer `y`, tell the agent to call `request_status` if it does not do so itself.
+Then try the example server: *"Search OpenAlex for papers on sparse blind source separation."* The call waits for your answer in the **`./start.sh` terminal**, and Grafana shows it waiting. Answer `y` within 45 seconds and the agent gets the result directly. After that, it gets a request id; tell it to call `request_status` if it does not do so itself.
 
 ## Examples
 
@@ -82,7 +82,7 @@ This call runs on your Mac.
 Approve? [y = approve, n = deny, Enter = skip]
 ```
 
-Answer `y`, then tell the agent: *"Call request_status with that id."* The result comes back. From another terminal, `./stop.sh` ends the session.
+Answer `y` and the result comes back to the agent. If you answer after 45 seconds, tell it: *"Call request_status with that id."* From another terminal, `./stop.sh` ends the session.
 
 ### 2. Use Claude Code with your Claude account
 
@@ -291,7 +291,7 @@ Titles, abstracts, issues and file contents returned by these servers are writte
 
 **If the agent says a service is not reachable**, it probably fetched the URL itself, which the sandbox blocks. Ask it to use the tool by name, for example: *"Use the openalex__search_works tool to search for …; do not fetch URLs."* "Tool calls by tool" in Grafana shows whether a call arrived.
 
-For an `approval` tool the agent gets a request ID; after you approve, its next `request_status` runs the call once. Arguments are logged (first 2000 characters); results are not.
+A call to an `approval` tool waits up to 45 seconds for your answer and then returns its result. If you take longer, the agent gets a request ID, and its next `request_status` after you approve runs the call once. Arguments are logged (first 2000 characters); results are not.
 
 ## Supervising from a terminal
 
@@ -306,13 +306,13 @@ python3 -m agentlab.lab resume
 ## Limits
 
 - **Network:** with `kit_hosts: "keep"` sandboxes are not offline: Docker's agent kits allow their own internet hosts. Grafana and the session log list what was reached.
-- `block` and `kit_hosts: "block"` take effect just after a sandbox is created. For a few seconds during creation, Docker's own startup steps can still reach the kit's hosts (seen in a live run). No agent is attached yet.
+- `block` entries are denied from the moment a sandbox is created. `kit_hosts: "block"` takes effect just after: for a few seconds, Docker's own startup steps can still reach the kit's hosts (seen in a live run). No agent is attached yet.
 - Egress rules reject loopback, private and local names. A public name that resolves to a private address is not detected.
 - The log holds no chat text or commands run inside the VMs, and is not tamper-proof.
 - Supervision covers MCP tools only. What an agent runs inside its VM, including on shared folders, is not supervised or logged.
 - Only MCP tools are forwarded by the gateway, not resources or prompts.
 - Single user.
-- **Partly verified:** OpenCode has called the OpenAlex tool through a local model. Claude Code and Codex have not been checked, nor has an agent collecting an approved call with `request_status`.
+- **Partly verified:** OpenCode has called the OpenAlex tool through a local model. Approvals, both quick and late, are checked by `tests/live_smoke.py` with a test client. Claude Code and Codex have not been checked, nor how long each waits for a tool call.
 
 ## Code
 
@@ -330,4 +330,4 @@ python3 -m agentlab.lab resume
 
 Your data is in `.state/` (audit database), `run/`, `logs/` and `secrets/`.
 
-Tests: `python3 -m unittest discover tests`
+Tests: `python3 -m unittest discover tests` (offline). `python3 tests/live_smoke.py` checks network refusal, tool reload and approvals in a real, temporary sandbox.
