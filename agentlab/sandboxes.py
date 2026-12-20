@@ -81,7 +81,7 @@ def host_settings(box):
     """sbx settings and custom model provider needed to route this sandbox's model."""
     engine = box["engine"]
     remote = engine in settings.REMOTE_ENGINES
-    if remote and box["model"] is None:
+    if engine == "builtin" or (remote and box["model"] is None):
         return {}, None
     wanted = {"platform.allowExperimentalFeatures": "true", "feature.model": "true"}
     custom = None
@@ -156,10 +156,12 @@ def configure_host(box):
             changes.insert(0, (key, setting_value(key, raw, desired)))
     if not changes:
         return
+    # Checked before anything is written: settings left without their restart would look applied next time.
+    if any(state not in {"stopped", "created", "exited"} for state in states().values()):
+        raise ValueError("This model needs sbx to restart, which would interrupt the running sandboxes. Stop them "
+                         "(`agentlab stop --all`, and `sbx stop` for any other) and run again.")
     for key, value in changes:
         cli("sbx", "settings", "set", key, value)
-    if any(state not in {"stopped", "created", "exited"} for state in states().values()):
-        raise ValueError("Settings applied; active sandboxes exist. Stop them, then run `sbx daemon restart`.")
     cli("sbx", "daemon", "restart")
 
 def check_host(box):
@@ -190,7 +192,7 @@ def covers(pattern, rule):
         return False
     return host.endswith(denied.lstrip("*")) if denied.startswith("*") else host == denied
 
-def apply_blocks(name, box):
+def apply_blocks(name, box, agent=None):
     """Add the deny rules lab.json asks for, then confirm they are all present."""
     wanted = settings.block_rules(box["block"])
     # An unlisted model service is denied. A listed one is never denied here, although sbx adds it to the
@@ -203,7 +205,7 @@ def apply_blocks(name, box):
     if box["kit_hosts"] == "block":
         kit = [host.lower() for rule in rules if rule["decision"] == "allow" and rule["name"].startswith("kit:")
                for host in rule["resources"]]
-        if not kit:
+        if not kit and agent != "shell":  # only the plain shell has no hosts of its own
             raise ValueError(f"Cannot read the kit's allowed hosts for {name}; refusing to continue.")
         allowed = settings.egress_rules(box["egress"])
         if box["engine"] in settings.REMOTE_ENGINES and box["model"] is None:
@@ -235,6 +237,11 @@ def mounts(name, box, servers):
         folders.insert(0, (str(scratch), "rw"))
     return [path + (":ro" if access == "ro" else "") for path, access in folders]
 
+# Cursor's kit is the one that does not connect the agent to sbx's MCP gateway, so the lab writes the entry.
+CURSOR_SETUP = """test -n "$MCP_GATEWAY_URL" && mkdir -p ~/.cursor && test ! -e ~/.cursor/mcp.json && cat > ~/.cursor/mcp.json <<END
+{"mcpServers": {"mcp-gateway": {"url": "$MCP_GATEWAY_URL", "headers": {"Authorization": "Bearer proxy-managed"}}}}
+END"""
+
 def register_tools(name, agent):
     """The sandbox's MCP server: the lab itself, run on your Mac by sbx."""
     cli("sbx", "mcp", "add", name, "--command", sys.executable, "--dir", str(paths.HOME),
@@ -258,7 +265,9 @@ def launch(agent, box, servers):
         allowed.append(CLOUD_DOMAINS[box["engine"]])
     for rules in allowed:
         cli("sbx", "policy", "allow", "network", "--sandbox", name, rules)
-    apply_blocks(name, box)
+    apply_blocks(name, box, agent)
+    if agent == "cursor":
+        cli("sbx", "exec", name, "sh", "-c", CURSOR_SETUP, capture=True, timeout=300)
     return name
 
 def reload_tools(name):

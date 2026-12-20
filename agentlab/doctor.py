@@ -44,6 +44,8 @@ def model_checks(document):
     served = {}
     for agent, box in document["sandboxes"].items():
         engine, model = box["engine"], box["model"]
+        if engine == "builtin":
+            continue  # its own account, signed in inside the agent
         if engine in settings.LOCAL_ENGINES:
             served.setdefault(engine, sandboxes.get_models(engine))
             if model in served[engine] or f"{model}:latest" in served[engine]:
@@ -59,13 +61,14 @@ def model_checks(document):
 
 def server_checks(document):
     for name, server in document["servers"].items():
-        program = settings.resolve_command(server["command"])[0]
-        if not os.path.isabs(program) or not os.access(program, os.X_OK):
-            yield "fail", f"server {name}: {server['command'][0]} is not an executable program"
-            continue
+        if "command" in server:
+            program = settings.resolve_command(server["command"])[0]
+            if not os.path.isabs(program) or not os.access(program, os.X_OK):
+                yield "fail", f"server {name}: {server['command'][0]} is not an executable program"
+                continue
         try:
             gateway.secrets_for(name)
-            yield "ok", f"server {name}: program found"
+            yield "ok", f"server {name}: " + ("program found" if "command" in server else f"remote, {server['url']}")
         except ValueError as error:
             yield "fail", f"server {name}: {error}"
 

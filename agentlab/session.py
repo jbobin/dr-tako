@@ -33,11 +33,35 @@ def write_json(path, value):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     sessionlog.private_write(path, json.dumps(value, indent=2) + "\n")
 
-def active():
-    return read_json(RUN / "session.json")
+def record_path(session_id):
+    return RUN / "sessions" / f"{session_id}.json"
+
+def sessions():
+    """The sessions that are running, or were not fully stopped, oldest first."""
+    earlier = read_json(RUN / "session.json")  # recorded when only one session was possible
+    if earlier:
+        save_manifest(earlier)
+        (RUN / "session.json").unlink()
+    return [read_json(path) for path in sorted((RUN / "sessions").glob("*.json"))]
+
+def find(session_id):
+    return read_json(record_path(session_id))
 
 def save_manifest(manifest):
-    write_json(RUN / "session.json", manifest)
+    write_json(record_path(manifest["id"]), manifest)
+
+def sandbox_names(manifests):
+    return {r["name"] for manifest in manifests for r in manifest["resources"]}
+
+def describe(manifest):
+    agents = ", ".join(r["agent"] for r in manifest["resources"]) or "starting"
+    return f"{agents} in {manifest['project']}" if manifest.get("project") else f"{agents}, no folder"
+
+def show_sessions():
+    found = sessions()
+    print("Sessions" if found else "No session is running.")
+    for manifest in found:
+        print(f"  {describe(manifest)}  ({', '.join(sorted(sandbox_names([manifest]))) or manifest['id']})")
 
 def known_sandboxes():
     """Every sandbox the lab ever created and has not removed."""
@@ -66,16 +90,23 @@ def command_for(origin):
     return " ".join(word for word in words if word) + (f" in {origin['project']}" if origin["project"] else "")
 
 @contextlib.contextmanager
-def netwatch_lock():
-    """Held by the collector during each sample, and by stop to wait for the current one."""
+def locked(name):
     RUN.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with open(RUN / "netwatch.lock", "a") as file:
+    with open(RUN / f"{name}.lock", "a") as file:
         fcntl.flock(file, fcntl.LOCK_EX)
         yield
 
+def netwatch_lock(session_id):
+    """Held by a collector during each sample, and by stop to wait for the current one."""
+    return locked(f"netwatch-{session_id}")
+
+def lab_lock():
+    """One start or stop at a time."""
+    return locked("lab")
+
 def start_netwatch(session_id):
     """It ends by itself when the session record says stopping, or is gone."""
-    with open(RUN / "netwatch.log", "w") as log:
+    with open(RUN / "netwatch.log", "a") as log:
         subprocess.Popen([sys.executable, "-m", "agentlab.netwatch", session_id], cwd=paths.SOURCE, env=sandboxes.environment(),
                          stdout=log, stderr=log, start_new_session=True)
 
@@ -116,6 +147,8 @@ DEFAULT_AGENT = "opencode"
 
 def preflight(document, agent, box):
     for name, server in document["servers"].items():
+        if "command" not in server:
+            continue
         program = settings.resolve_command(server["command"])[0]
         if not os.path.isabs(program) or not os.access(program, os.X_OK):
             raise ValueError(f"servers.{name}: {server['command'][0]} is not an executable program.")
@@ -159,7 +192,7 @@ def create_sandbox(agent, box, servers, manifest, origin):
                 print(f"Settings changed: {other} was made for this agent here and is not reused; work inside it "
                       f"is not carried over. Delete it with `agentlab sandboxes rm {other}`.")
     if exists:
-        sandboxes.apply_blocks(name, box)
+        sandboxes.apply_blocks(name, box, agent)
         sandboxes.reload_tools(name)
         lab.runtime_event("native_reused", {"session": name, "profile": agent})
         print(f"{agent}: reusing sandbox {name}")
@@ -187,10 +220,12 @@ def chosen_box(document, agent, model=None, network=None, project=None, share=No
     box = copy.deepcopy(document["sandboxes"][agent])
     if project:
         box.update(settings.project_overrides(project, agent))
+    if model and agent in settings.OWN_ACCOUNT_AGENTS:
+        raise ValueError(f"{agent} uses its own account: --model does not apply.")
     if model == "local" and box["engine"] not in settings.LOCAL_ENGINES:
         raise ValueError(f"--model local: set sandboxes.{agent}.engine to llamacpp or ollama in lab.json.")
     if model in settings.REMOTE_ENGINES:
-        if model not in settings.DEFAULT_MODEL_ENGINES[agent]:
+        if model not in settings.MODEL_AGENTS[agent]:
             raise ValueError(f"{agent} cannot use --model {model}.")
         box.update(engine=model, model=None, host_services=[])
     elif model == "gateway":
@@ -212,19 +247,26 @@ def chosen_box(document, agent, model=None, network=None, project=None, share=No
     return box
 
 def start(agent=DEFAULT_AGENT, terminals=True, browser=True, model=None, network=None, project=None, share=None):
-    if active():
-        raise ValueError("A session is already recorded. Run `agentlab stop` first.")
+    with lab_lock():
+        return _start(agent, terminals, browser, model, network, project, share)
+
+def _start(agent, terminals, browser, model, network, project, share):
     document = settings.load()
     grafana = document["grafana"]
     project = str(Path(project).resolve()) if project else None
     box = chosen_box(document, agent, model, network, project, share)
+    name, running = sandboxes.resource_name(agent, box), sessions()
+    if any(other.get("stopping") for other in running):
+        raise ValueError("A stop did not finish. Run `agentlab stop --all` first.")
+    if name in sandbox_names(running):
+        raise ValueError(f"{agent} is already running here. Open it with `agentlab attach {agent}`, or `agentlab stop`.")
     preflight(document, agent, box)
     RUN.mkdir(mode=0o700, parents=True, exist_ok=True)
     resume_if_stop_halted()
     with lab.database() as c:
         start_event = c.execute("SELECT COALESCE(MAX(id),0) FROM events").fetchone()[0]
         policy_revision, _ = lab.current_policy(c)
-    manifest = {"id": time.strftime("%Y%m%d-%H%M%S"), "started": time.time(), "start_event_id": start_event,
+    manifest = {"id": time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2), "started": time.time(), "start_event_id": start_event,
                 "resources": [], "monitoring": False, "grafana": grafana, "errors": [],
                 "overrides": document["policy"]["agents"], "servers": sorted(document["servers"]), "project": project}
     save_manifest(manifest)
@@ -233,11 +275,12 @@ def start(agent=DEFAULT_AGENT, terminals=True, browser=True, model=None, network
         lab.runtime_event("lab_started", {"session_id": manifest["id"], "config_revision": settings.revision(document)})
         sandboxes.configure_host(box)
         if grafana["enabled"]:
+            shown = any(other["monitoring"] for other in running)  # Grafana is shared, and already open
             manifest["monitoring"] = True
             save_manifest(manifest)
             url = f"http://{monitoring_up(grafana)}/d/agentlab-supervision"
             print(f"Grafana: {url}  (user admin, password in {paths.HOME / 'grafana-password'})")
-            if browser:
+            if browser and not shown:
                 subprocess.run(["open", url], check=False)
         if project and share:
             print(f"Sharing {project} ({'read and write' if share == 'rw' else 'read only'}) with {agent}.")
@@ -252,7 +295,7 @@ def start(agent=DEFAULT_AGENT, terminals=True, browser=True, model=None, network
         if manifest["monitoring"]:
             start_netwatch(manifest["id"])
         if terminals:
-            open_terminal(f"attach-{agent}", "-m", "agentlab.cli", "attach", agent)
+            open_terminal(f"attach-{name}", "-m", "agentlab.cli", "attach", agent, "--session", manifest["id"])
         else:
             print(f"Attach {agent}: agentlab attach {agent}")
         print("On first attach sbx asks to let a sandbox reach its model service. Review and answer it in that terminal.")
@@ -260,26 +303,33 @@ def start(agent=DEFAULT_AGENT, terminals=True, browser=True, model=None, network
         manifest["errors"].append(f"start: {type(error).__name__}: {error}"[:500])
         save_manifest(manifest)
         print("Start failed; stopping what was created.", file=sys.stderr)
-        stop()
+        _stop(manifest)
         raise
     return manifest
 
-def approvals_here():
-    """Ask in the terminal that started the lab. Leaving this view does not stop anything."""
+def approvals_here(manifest):
+    """Ask, for this session's sandbox, in the terminal that started it. Leaving this view does not stop anything."""
     reopen = "agentlab approve"
     if not sys.stdin.isatty():
         print(f"Approvals: {reopen}")
         return
     print("Stop the lab with `agentlab stop` from another terminal.")
     try:
-        lab.watch()
+        lab.watch(only=next(iter(sandbox_names([manifest])), None))
     except (KeyboardInterrupt, EOFError):
         print(f"\nThe lab is still running. Approvals: {reopen}   Stop: agentlab stop")
 
-def attach(agent):
-    record = next((r for r in (active() or {}).get("resources", []) if r["agent"] == agent), None)
-    if not record:
+def attach(agent, session_id=None, folder=None):
+    """Open the running agent: of the given session, else of the only one, else of the one in this folder."""
+    found = [(manifest, r) for manifest in sessions() for r in manifest["resources"]
+             if r["agent"] == agent and session_id in (None, manifest["id"])]
+    if len(found) > 1:
+        found = [(manifest, r) for manifest, r in found if manifest.get("project") == folder]
+        if len(found) != 1:
+            raise ValueError(f"Several {agent} sessions are running. Run this from the project's folder.")
+    if not found:
         raise ValueError(f"No running session includes {agent}.")
+    record = found[0][1]
     if lab.halted():
         raise ValueError("Lab halted.")
     lab.runtime_event("native_attached", {"session": record["name"], "profile": agent, **record["box"]})
@@ -312,9 +362,9 @@ def remove_named(names):
     unknown = [name for name in names if name not in known]
     if unknown:
         raise ValueError(f"Not a sandbox of this lab: {', '.join(unknown)}")
-    busy = {r["name"] for r in (active() or {}).get("resources", [])} & set(names)
+    busy = sandbox_names(sessions()) & set(names)
     if busy:
-        raise ValueError(f"In use by the running session: {', '.join(busy)}. Run `agentlab stop` first.")
+        raise ValueError(f"In use by a running session: {', '.join(busy)}. Run `agentlab stop` first.")
     errors = []
     remove_sandboxes(errors, names)
     print("\n".join(errors) or f"Removed {len(names)} sandbox(es).")
@@ -333,17 +383,47 @@ def remove_sandboxes(errors, names=None):
     save_known(remaining)
     write_json(RUN / "origins.json", {name: origin for name, origin in origins().items() if name in remaining})
 
-def stop(remove=False):
-    manifest = active()
-    if not manifest:
-        if remove and known_sandboxes():
+def stop(remove=False, everything=False, folder=None):
+    """Stop the only session, or the ones of `folder`, or all of them. `remove` also deletes their sandboxes;
+    with `everything`, every sandbox of the lab."""
+    with lab_lock():
+        running = sessions()
+        if not running:
+            if not remove:
+                print("No session is running.")
+            elif not everything:
+                print("No session is running. To delete every sandbox of the lab: agentlab stop --all --remove")
+            else:
+                errors = []
+                remove_sandboxes(errors)
+                print("\n".join(errors) or "Removed the lab's sandboxes.")
+            return []
+        chosen = running if everything or len(running) == 1 else [m for m in running if m.get("project") == folder]
+        if not chosen:
+            listed = "".join(f"\n  {describe(manifest)}" for manifest in running)
+            raise ValueError(f"Several sessions are running and none is for this folder:{listed}\n"
+                             "Run this from a project's folder, or use `agentlab stop --all`.")
+        if len(chosen) == len(running):
+            halt_for_stop([])  # no call may run while the sandboxes are going down
+        reports = [_stop(manifest, remove) for manifest in chosen]
+        if everything and remove:
             errors = []
-            remove_sandboxes(errors)
-            print("\n".join(errors) or "Removed the lab's sandboxes.")
-        else:
-            print("No session is running.")
-        return None
+            remove_sandboxes(errors, [n for n in known_sandboxes() if n not in sandbox_names(sessions())])
+            print("\n".join(errors), end="" if not errors else "\n")
+        return reports
+
+def halt_for_stop(errors):
+    try:
+        if not lab.halted():
+            lab.halt()
+            sessionlog.private_write(RUN / "halted-by-stop", last_halt() + "\n")
+    except Exception as error:
+        errors.append(f"halt tool calls: {type(error).__name__}: {error}"[:500])
+
+def _stop(manifest, remove=False):
     errors = manifest["errors"]
+    others = [other for other in sessions() if other["id"] != manifest["id"]]
+    names = sorted(sandbox_names([manifest]))
 
     def step(label, action):
         try:
@@ -352,26 +432,26 @@ def stop(remove=False):
             errors.append(f"{label}: {type(error).__name__}: {error}"[:500])
             return None
 
-    def halt():
-        if not lab.halted():
-            lab.halt()
-            sessionlog.private_write(RUN / "halted-by-stop", last_halt() + "\n")
-    step("halt tool calls", halt)
+    # With other sessions running, only this sandbox's requests are cancelled; the last one halts the lab.
+    if others:
+        step("cancel requests", lambda: [lab.cancel_session(name) for name in names])
+    else:
+        halt_for_stop(errors)
 
     def end_netwatch():
         manifest["stopping"] = True
         save_manifest(manifest)
-        with netwatch_lock():  # wait for a sample in progress; no new one can start
-            (lab.STATE / "network.json").unlink(missing_ok=True)
+        with netwatch_lock(manifest["id"]):  # wait for a sample in progress; no new one can start
+            for name in names:
+                (lab.STATE / "network" / f"{name}.json").unlink(missing_ok=True)
     step("stop network collector", end_netwatch)
-    for record in manifest["resources"]:
-        step(f"stop {record['name']}", lambda: sandboxes.cli(
-            "sbx", "stop", record["name"], check=False, capture=True, timeout=180))
+    for name in names:
+        step(f"stop {name}", lambda: sandboxes.cli("sbx", "stop", name, check=False, capture=True, timeout=180))
     still_running = []
-    if manifest["resources"]:
+    if names:
         states = step("list sandboxes", sandboxes.states)
-        still_running = [r["name"] for r in manifest["resources"]
-                         if states is None or states.get(r["name"]) not in (None, "stopped", "created", "exited")]
+        still_running = [name for name in names
+                         if states is None or states.get(name) not in (None, "stopped", "created", "exited")]
         errors.extend(f"sandbox not confirmed stopped: {name}" for name in still_running)
     step("record stop", lambda: lab.runtime_event("lab_stopped", {"session_id": manifest["id"]}))
     compose = None
@@ -380,19 +460,20 @@ def stop(remove=False):
     # Read every log source before anything is torn down.
     entries, missing = sessionlog.collect(compose, manifest, time.time())
     grafana_down = True
-    if manifest["monitoring"]:
+    if manifest["monitoring"] and not any(other["monitoring"] for other in others):
         grafana_down = compose is not None and step("stop Grafana", lambda: compose("down")) is not None
     if remove and not still_running:
-        step("remove sandboxes", lambda: remove_sandboxes(errors))
-    for script in RUN.glob("*.command"):
-        script.unlink()
+        step("remove sandboxes", lambda: remove_sandboxes(errors, names))
+    for name in names:
+        (RUN / f"attach-{name}.command").unlink(missing_ok=True)
     report = sessionlog.write(LOGS / manifest["id"], manifest, entries, missing, time.time())
     if still_running or not grafana_down:
         save_manifest(manifest)
         print(f"Stop is incomplete; run `agentlab stop` again. Log so far: {report}", file=sys.stderr)
     else:
-        (RUN / "session.json").unlink(missing_ok=True)
-        print(f"Stopped. Session log: {report}")
+        record_path(manifest["id"]).unlink(missing_ok=True)
+        (RUN / f"netwatch-{manifest['id']}.lock").unlink(missing_ok=True)
+        print(f"Stopped {describe(manifest)}. Session log: {report}")
     for item in errors + missing:
         print(f"  note: {item}", file=sys.stderr)
     return report

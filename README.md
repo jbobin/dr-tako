@@ -1,18 +1,40 @@
 # Agent Lab
 
-Claude Code, Codex and OpenCode in Docker Sandboxes, Grafana for supervision, configured by `lab.json`. The agents get supervised MCP tools from any MCP server you plug into the gateway.
+Coding agents (Claude Code, Codex, OpenCode, Copilot, Cursor) or a plain shell in Docker Sandboxes, Grafana for supervision, configured by `lab.json`. The agents get supervised MCP tools from any MCP server you plug into the gateway.
 
 ```sh
 pip install .            # once, from the source folder: adds the `agentlab` command
 agentlab doctor          # check what is missing and how to fix it
 cd ~/code/my-project
-agentlab run             # OpenCode, working on this folder; or: run claude, run codex
-agentlab stop            # from another terminal: stop everything and write the session log
+agentlab run             # OpenCode, working on this folder; or: run claude, codex, copilot, cursor, shell
+agentlab stop            # from another terminal: stop it and write the session log
 ```
 
 **`run` shares the folder you are in with the agent, read and write**, at the same path, and the agent starts there. Add `--ro` to share it read only, or `--no-folder` to share nothing. System folders, your home folder, hidden folders and the lab's own folders are refused. Treat what the agent changed as untrusted until you have reviewed it. Each folder gets its own sandbox.
 
 `run` opens Grafana in your browser and an agent Terminal, then stays open to ask for approvals (Ctrl+C there closes only the approvals view). It also accepts `--no-terminals` and `--no-browser`. The first run asks which model to use; `agentlab setup` asks again. Your settings and data are in `~/.agentlab/` (set `AGENTLAB_HOME` for another place): `lab.json` below means the file there. `agentlab --help` lists every command. Full reference: [DOCUMENTATION.md](docs/DOCUMENTATION.md).
+
+## Agents
+
+| `agentlab run …` | Model |
+|---|---|
+| `opencode` (default), `claude`, `codex` | the one in `lab.json`: local, your account or a gateway |
+| `copilot`, `cursor` | their own account only; sign in inside the agent, or with `sbx secret set github` / `sbx secret set cursor` |
+| `shell` | none: a sandbox to run your own commands or tools in |
+
+All of them get the lab's supervised tools. Copilot and Cursor keep their kit's internet hosts (they cannot work without them); `shell` keeps none. Sign-in for Copilot and Cursor has not been tried.
+
+## Several projects at once
+
+Run `agentlab run` in each project folder. Grafana is shared and has a **Sandbox** selector; each `run` terminal asks about its own sandbox only, and `agentlab approve` about all of them.
+
+```sh
+agentlab status          # which sessions are running
+agentlab stop            # the only session, or else the one(s) of the folder you are in
+agentlab stop --all      # everything
+```
+
+The same agent with the same settings can run only once. A change to `policy` in `lab.json` takes effect at the next start and cancels the requests waiting in every session.
 
 ## Use your own account or gateway
 
@@ -252,7 +274,13 @@ If every folder is `:ro`, the sandbox also gets an empty scratch folder (`~/.age
 
 ### Add another server
 
-The gateway runs a stdio MCP server **on your Mac, with your permissions, outside the sandbox**, and puts its tools under the lab's permissions, approvals and log. Add only servers you trust.
+The gateway puts a server's tools under the lab's permissions, approvals and log. A server is either a program it runs **on your Mac, with your permissions, outside the sandbox** (stdio), or a remote one it reaches over HTTP:
+
+```json
+"servers": {"docs": {"url": "https://mcp.example.com/mcp"}}
+```
+
+For a remote server, put its token, if it needs one, in `~/.agentlab/secrets/<name>.env` as `MCP_TOKEN=…` (`chmod 600`), then continue at step 3. Arguments you approve are sent to it. Only bearer tokens are supported, not an OAuth sign-in. Add only servers you trust. For a program:
 
 1. Add it under `servers` in `lab.json`, as a command. The program is a name found on `PATH` (`python3` is the Python running the lab), an absolute path, or a path starting with `./`, which is relative to `~/.agentlab/`. Arguments starting with `./` are relative to it too.
 2. Put its key in `~/.agentlab/secrets/<name>.env` (`KEY=value`, `chmod 600`).
@@ -297,6 +325,8 @@ Titles, abstracts, issues and file contents returned by these servers are writte
 
 **If the agent says a service is not reachable**, it probably fetched the URL itself, which the sandbox blocks. Ask it to use the tool by name, for example: *"Use the openalex__search_works tool to search for …; do not fetch URLs."* "Tool calls by tool" in Grafana shows whether a call arrived.
 
+Remote servers are tested against a test server on your Mac, not a real service.
+
 A call to an `approval` tool waits up to 45 seconds for your answer and then returns its result. If you take longer, the agent gets a request ID, and its next `request_status` after you approve runs the call once. Arguments are logged (first 2000 characters); results are not.
 
 ## Supervising from a terminal
@@ -318,7 +348,7 @@ agentlab resume
 - Supervision covers MCP tools only. What an agent runs inside its VM, including on shared folders, is not supervised or logged.
 - Only MCP tools are forwarded by the gateway, not resources or prompts.
 - Single user.
-- **Partly verified:** OpenCode has called the OpenAlex tool through a local model. Approvals, both quick and late, are checked by `tests/live_smoke.py` with a test client. Claude Code and Codex have not been checked, nor how long each waits for a tool call.
+- **Partly verified:** OpenCode has called the OpenAlex tool through a local model. Approvals, both quick and late, are checked by `tests/live_smoke.py` with a test client. Copilot's and Cursor's tool connection was checked in their sandboxes, without signing in; Claude Code, Codex, Copilot and Cursor have not called a tool in a real session, nor is it known how long each waits for a tool call.
 
 ## Code
 
@@ -326,7 +356,7 @@ agentlab resume
 |---|---|
 | `agentlab/cli.py` | the `agentlab` command |
 | `agentlab/session.py`, `sessionlog.py` | start, stop, attach, session log |
-| `agentlab/netwatch.py` | ports and traffic of the sandbox, for Grafana |
+| `agentlab/netwatch.py` | ports and traffic of each sandbox, for Grafana |
 | `agentlab/configure.py`, `assistant.py` | LLM proposals and applying changes |
 | `agentlab/settings.py` | `lab.json` validation |
 | `agentlab/paths.py` | where your data lives; first-run setup |

@@ -1,13 +1,17 @@
 """Minimal MCP client for the gateway's upstream servers: initialize, tools/list, tools/call over stdio.
 
-Upstream servers come from lab.json only and run on the host with the user's permissions.
+Upstream servers come from lab.json only: programs run on the host with the user's permissions, or remote servers
+reached over HTTP from the host.
 Their answers are untrusted data: size limited, never interpreted, server requests refused."""
+import http.client
 import json
 import queue
 import subprocess
 import tempfile
 import threading
 import time
+import urllib.parse
+import urllib.request
 
 from agentlab import paths
 from agentlab import sandboxes
@@ -27,16 +31,47 @@ def secrets_for(name):
     lines = (line.strip() for line in path.read_text(encoding="utf-8").splitlines())
     return dict(line.split("=", 1) for line in lines if line and not line.startswith("#") and "=" in line)
 
-class Server:
+class Upstream:
+    """What the lab asks of any server."""
+    def initialize(self):
+        self.request("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+                                    "clientInfo": {"name": "agent-lab-gateway", "version": "0.5.0"}})
+        self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+    def tools(self):
+        found, cursor = [], None
+        for _ in range(10):
+            page = self.request("tools/list", {"cursor": cursor} if cursor else {})
+            found += [tool for tool in page.get("tools", []) if isinstance(tool, dict) and isinstance(tool.get("name"), str)]
+            cursor = page.get("nextCursor")
+            if not cursor:
+                break
+        return found[:200]
+
+    def call(self, name, arguments):
+        return self.request("tools/call", {"name": name, "arguments": arguments})
+
+    def answer(self, message):
+        """Reply to what the server asks of us: pings only. Sampling, elicitation and the like are not offered."""
+        reply = ({"result": {}} if message.get("method") == "ping"
+                 else {"error": {"code": -32601, "message": "Not supported"}})
+        self._send({"jsonrpc": "2.0", "id": message["id"], **reply})
+
+    @staticmethod
+    def result(message):
+        if not isinstance(message.get("result"), dict):
+            raise ValueError("The server returned an error.")
+        return message["result"]
+
+class Server(Upstream):
+    """A program on your Mac, spoken to over stdio."""
     def __init__(self, name, command):
         self.index, self.lines = 0, queue.Queue(16)
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                         env={**sandboxes.environment(), **secrets_for(name)}, cwd=tempfile.gettempdir())
         threading.Thread(target=self._read, daemon=True).start()
         try:
-            self.request("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
-                                        "clientInfo": {"name": "agent-lab-gateway", "version": "0.5.0"}})
-            self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+            self.initialize()
         except Exception:
             self.close()
             raise
@@ -71,26 +106,10 @@ class Server:
             if not isinstance(message, dict):
                 continue
             if "method" in message:
-                if "id" in message:  # sampling, elicitation and the like are not offered
-                    self._send({"jsonrpc": "2.0", "id": message["id"],
-                                "error": {"code": -32601, "message": "Not supported"}})
+                if "id" in message:
+                    self.answer(message)
             elif message.get("id") == self.index:
-                if not isinstance(message.get("result"), dict):
-                    raise ValueError("The server returned an error.")
-                return message["result"]
-
-    def tools(self):
-        found, cursor = [], None
-        for _ in range(10):
-            page = self.request("tools/list", {"cursor": cursor} if cursor else {})
-            found += [tool for tool in page.get("tools", []) if isinstance(tool, dict) and isinstance(tool.get("name"), str)]
-            cursor = page.get("nextCursor")
-            if not cursor:
-                break
-        return found[:200]
-
-    def call(self, name, arguments):
-        return self.request("tools/call", {"name": name, "arguments": arguments})
+                return self.result(message)
 
     def close(self):
         if self.process.poll() is None:
@@ -106,6 +125,80 @@ class Server:
             except OSError:
                 pass
 
+class Remote(Upstream):
+    """A server reached over HTTP ("streamable HTTP"). secrets/<name>.env may hold its MCP_TOKEN."""
+    def __init__(self, name, url):
+        self.url, self.index, self.session, self.version = url, 0, None, None
+        token = secrets_for(name).get("MCP_TOKEN")
+        self.authorization = {"Authorization": f"Bearer {token}"} if token else {}
+        # No redirects: the token would follow. Loopback addresses are never sent through a proxy.
+        local = urllib.parse.urlsplit(url).scheme == "http"
+        self.opener = (sandboxes.local_opener() if local
+                       else urllib.request.build_opener(sandboxes.RejectRedirect()))
+        self.initialize()
+
+    def _open(self, message=None, method="POST"):
+        headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+                   **self.authorization}
+        if self.session:
+            headers["Mcp-Session-Id"] = self.session
+        if self.version:
+            headers["MCP-Protocol-Version"] = self.version
+        data = None if message is None else json.dumps(message).encode()
+        return self.opener.open(urllib.request.Request(self.url, data=data, headers=headers, method=method),
+                                timeout=TIMEOUT)
+
+    def _send(self, message):
+        with self._open(message):
+            pass
+
+    def _messages(self, response):
+        """The JSON-RPC messages of one answer: a JSON body, or an event stream."""
+        if "text/event-stream" not in response.headers.get("Content-Type", ""):
+            raw = response.read(MAX_LINE + 1)
+            if len(raw) > MAX_LINE:
+                raise ValueError("The server sent an oversized message.")
+            yield json.loads(raw)
+            return
+        deadline, size, data = time.monotonic() + TIMEOUT, 0, []
+        while line := response.readline(MAX_LINE + 1):
+            size += len(line)
+            if size > 2 * MAX_LINE or time.monotonic() > deadline:
+                raise ValueError("The server sent too much or did not answer in time.")
+            text = line.decode("utf-8").rstrip("\r\n")
+            if text.startswith("data:"):
+                data.append(text[5:])
+            elif not text and data:
+                yield json.loads("\n".join(data))
+                data = []
+
+    def request(self, method, params):
+        self.index += 1
+        try:
+            with self._open({"jsonrpc": "2.0", "id": self.index, "method": method, "params": params}) as response:
+                self.session = response.headers.get("Mcp-Session-Id") or self.session
+                for message in self._messages(response):
+                    if not isinstance(message, dict):
+                        continue
+                    if "method" in message:
+                        if "id" in message:
+                            self.answer(message)
+                    elif message.get("id") == self.index:
+                        found = self.result(message)
+                        if method == "initialize":
+                            self.version = str(found.get("protocolVersion", ""))[:20] or None
+                        return found
+        except http.client.HTTPException as error:
+            raise ValueError(f"The server broke off: {type(error).__name__}.") from None
+        raise ValueError("The server closed the stream without an answer.")
+
+    def close(self):
+        if self.session:
+            try:
+                self._open(method="DELETE").close()
+            except (OSError, ValueError, http.client.HTTPException):
+                pass
+
 class Pool:
     """Servers started on first use and kept for the life of one sandbox's MCP process."""
     def __init__(self, commands):
@@ -116,7 +209,9 @@ class Pool:
         with self.lock:
             try:
                 if name not in self.running:
-                    self.running[name] = Server(name, settings.resolve_command(self.commands[name]["command"]))
+                    server = self.commands[name]
+                    self.running[name] = (Remote(name, server["url"]) if "url" in server
+                                          else Server(name, settings.resolve_command(server["command"])))
                 return action(self.running[name])
             except (OSError, ValueError, KeyError) as error:
                 if name in self.running:

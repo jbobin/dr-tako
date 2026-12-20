@@ -31,11 +31,14 @@ def parser():
     run.add_argument("--no-terminals", action="store_true", help="do not open the agent window")
     run.add_argument("--no-browser", action="store_true", help="do not open Grafana")
 
-    stop = command(commands, "stop", "Stop everything and write the session log")
-    stop.add_argument("--remove", action="store_true", help="also delete the sandboxes and the work inside them")
+    stop = command(commands, "stop", "Stop the session (this folder's, if several run) and write its log")
+    stop.add_argument("--all", action="store_true", help="stop every session")
+    stop.add_argument("--remove", action="store_true",
+                      help="also delete their sandboxes and the work inside them; with --all, every sandbox of the lab")
 
     attach = command(commands, "attach", "Open the running agent in this terminal")
     attach.add_argument("agent", choices=settings.AGENTS)
+    attach.add_argument("--session", help=argparse.SUPPRESS)
 
     approve = command(commands, "approve", "Answer approval requests as they arrive, or approve one by id")
     approve.add_argument("id", nargs="?")
@@ -91,14 +94,14 @@ def dispatch(args):
     elif name == "run":
         if (paths.HOME / "choose-model").exists() and sys.stdin.isatty():
             wizard.choose_model()
-        session.start(args.agent, terminals=not args.no_terminals, browser=not args.no_browser,
+        manifest = session.start(args.agent, terminals=not args.no_terminals, browser=not args.no_browser,
                       model=args.model, network=args.network, project=os.getcwd(),
                       share=None if args.no_folder else "ro" if args.ro else "rw")
-        session.approvals_here()
+        session.approvals_here(manifest)
     elif name == "stop":
-        session.stop(remove=args.remove)
+        session.stop(remove=args.remove, everything=args.all, folder=os.path.realpath(os.getcwd()))
     elif name == "attach":
-        session.attach(args.agent)
+        session.attach(args.agent, args.session, os.path.realpath(os.getcwd()))
     elif name == "approve" and not args.id:
         try:
             lab.watch()
@@ -107,6 +110,7 @@ def dispatch(args):
     elif name in ("approve", "deny"):
         print(lab.decide(args.id, name == "approve"))
     elif name == "status":
+        session.show_sessions()
         lab.status()
     elif name == "halt":
         lab.halt()

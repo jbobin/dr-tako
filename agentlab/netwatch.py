@@ -1,9 +1,10 @@
 """Record what the session's sandbox can reach and what goes in and out, for Grafana.
 
-Runs on the host while a session is recorded and writes .state/network.json, which the exporter reads."""
+One collector runs on the host per session and writes state/network/<sandbox>.json, which the exporter reads."""
 import ipaddress
 import json
 import os
+from pathlib import Path
 import sys
 import time
 
@@ -15,8 +16,12 @@ INTERVAL = 5
 IGNORED = ("lo", "docker", "veth", "br-")
 LISTEN = "0A"
 
-def output():
-    return lab.STATE / "network.json"
+def output(name):
+    return lab.STATE / "network" / f"{name}.json"
+
+def label(agent, project, name):
+    """How Grafana names this sandbox."""
+    return f"{agent}: {Path(project).name if project else 'no folder'} ({name[-4:]})"
 
 def sbx_json(*args):
     return json.loads(sandboxes.cli("sbx", *args, "--json", capture=True, timeout=30).stdout)
@@ -68,9 +73,10 @@ def inside(name):
                          capture=True, timeout=30).stdout
     return parse_proc(text[:200_000])
 
-def sample(record):
+def sample(record, project=None):
     name = record["name"]
     data = {"time": time.time(), "sandbox": name, "agent": record["agent"], "failed": [],
+            "where": label(record["agent"], project, name),
             "folders": [dict(zip(("path", "access"), entry.rsplit(":", 1))) for entry in record["box"]["folders"]]}
 
     def read(source, action, default):
@@ -90,7 +96,8 @@ def sample(record):
     return data
 
 def write(data):
-    path = output()
+    path = output(data["sandbox"])
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
     fd = os.open(temporary, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as file:
@@ -100,12 +107,12 @@ def write(data):
 def step(session_id):
     """One sample. False once the session is over or being stopped."""
     # Holding the lock means `stop` cannot stop the sandbox between our state check and `sbx exec`.
-    with session.netwatch_lock():
-        manifest = session.active()
-        if not manifest or manifest["id"] != session_id or manifest.get("stopping"):
+    with session.netwatch_lock(session_id):
+        manifest = session.find(session_id)
+        if not manifest or manifest.get("stopping"):
             return False
         if manifest["resources"]:
-            write(sample(manifest["resources"][0]))
+            write(sample(manifest["resources"][0], manifest.get("project")))
     return True
 
 def main():

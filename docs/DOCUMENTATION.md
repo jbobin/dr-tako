@@ -1,6 +1,6 @@
 # Agent Lab documentation
 
-Agent Lab runs Claude Code, Codex and OpenCode in Docker Sandboxes, gives them supervised MCP tools, and records what happened. One file, `lab.json`, configures it. One command, `agentlab`, starts and stops it.
+Agent Lab runs coding agents (Claude Code, Codex, OpenCode, Copilot, Cursor) or a plain shell in Docker Sandboxes, gives them supervised MCP tools, and records what happened. One file, `lab.json`, configures it. One command, `agentlab`, starts and stops it.
 
 1. [Concepts](#1-concepts)
 2. [Installation](#2-installation)
@@ -71,7 +71,7 @@ sbx daemon restart
 
 ### Host settings the lab changes
 
-For local models, `agentlab run` sets `feature.model`, `model.server.enabled` and an entry in `model.providers`. These affect all of `sbx` on your Mac, not only the lab. It then restarts the `sbx` daemon, unless a sandbox is active, in which case it stops with a message. [Section 13](#13-uninstalling) shows how to undo this.
+For local models, `agentlab run` sets `feature.model`, `model.server.enabled` and an entry in `model.providers`. These affect all of `sbx` on your Mac, not only the lab. It then restarts the `sbx` daemon, unless a sandbox is active, in which case it changes nothing and says so. [Section 13](#13-uninstalling) shows how to undo this.
 
 ## 3. Running a session
 
@@ -79,12 +79,14 @@ For local models, `agentlab run` sets `feature.model`, `model.server.enabled` an
 agentlab run                                               # OpenCode (the default), on the current folder
 agentlab run --ro                                          # share the current folder read only
 agentlab run --no-folder                                   # share nothing
-agentlab run claude                                        # or codex: one agent per session
+agentlab run claude                                        # or codex, copilot, cursor, shell
 agentlab run claude --model anthropic --network provider   # this session's model and network
 agentlab run --no-terminals                                # do not open the agent window
 agentlab run --no-browser                                  # do not open Grafana
-agentlab stop                                              # stop everything and write the session log
-agentlab stop --remove                                     # also delete the sandboxes and the work inside them
+agentlab stop                                              # stop the session (this folder's, if several run)
+agentlab stop --all                                        # stop every session
+agentlab stop --remove                                     # also delete its sandbox and the work inside
+agentlab stop --all --remove                               # delete every sandbox of the lab
 agentlab doctor                                            # check the requirements
 agentlab setup                                             # choose the model
 agentlab project                                           # this folder's own sandbox settings
@@ -98,17 +100,24 @@ agentlab project                                           # this folder's own s
 
 **First test:** with the example server, ask an agent *"Search OpenAlex for papers on sparse blind source separation."* The request appears in the `agentlab run` terminal, and Grafana counts it as pending. Answer `y` within 45 seconds and the agent gets the result directly; after that it collects it with `request_status`, and you may have to tell it to.
 
-To switch agents, run `agentlab stop`, then start the other one. To reopen the agent during a session:
+**Several sessions** can run at once, one per `agentlab run`: other projects, or other agents on the same one. The same agent with the same settings runs only once. They share the audit database, the policy, the halt switch and Grafana:
+
+- `halt` stops the tools of all of them. Stopping one session cancels only its own waiting requests; stopping the last one halts.
+- Starting with a changed `policy` cancels the waiting requests of every session.
+- A model that needs `sbx` to restart cannot be started while sandboxes are running.
+- Two agents on the same folder with read and write can overwrite each other's work.
+
+To reopen the agent during a session:
 
 ```sh
 agentlab attach opencode   # the agent you started
 ```
 
-**What stop does:** halts tool calls, stops the sandboxes, collects the log, then stops Grafana. Sandboxes and Grafana data are kept. If something cannot be stopped, it says so; run `agentlab stop` again.
+**What stop does:** halts tool calls (or, with other sessions running, cancels this one's requests), stops the sandbox, collects the log, and stops Grafana after the last session. Sandboxes and Grafana data are kept. If something cannot be stopped, it says so; run `agentlab stop` again.
 
 ### When a sandbox is reused
 
-A sandbox's name is derived from the data folder and that agent's settings, including the shared folders, so each project has its own. The same settings reuse the same sandbox and its contents. Changing any setting, or using another `AGENTLAB_HOME`, creates a **new** sandbox, which asks the model question again. Old ones remain until you delete them: `agentlab sandboxes ls` lists them, `agentlab sandboxes rm <name>` deletes one, and `agentlab stop --remove` deletes all.
+A sandbox's name is derived from the data folder and that agent's settings, including the shared folders, so each project has its own. The same settings reuse the same sandbox and its contents. Changing any setting, or using another `AGENTLAB_HOME`, creates a **new** sandbox, which asks the model question again. Old ones remain until you delete them: `agentlab sandboxes ls` lists them, `agentlab sandboxes rm <name>` deletes one, and `agentlab stop --all --remove` deletes all.
 
 ## 4. Configuration reference
 
@@ -127,11 +136,13 @@ A sandbox's name is derived from the data folder and that agent's settings, incl
 | `grafana.enabled`, `sandboxes` | Next start | Next start | Next start |
 | `servers` | Not possible | Next start | Next start |
 
-### `sandboxes.<claude|codex|opencode>`
+### `sandboxes.<claude|codex|opencode|shell|copilot|cursor>`
+
+`shell`, `copilot` and `cursor` use their own account or no model: `engine` is `builtin`, `model` null and `host_services` empty, whatever `defaults` says, and `--model` does not apply. `kit_hosts` defaults to `keep` for Copilot and Cursor and `block` for the shell. `sbx` connects the lab's tools to every agent except Cursor, for which the lab writes `~/.cursor/mcp.json` inside the sandbox.
 
 | Field | Values | Meaning |
 |---|---|---|
-| `engine` | `llamacpp`, `ollama`, `openai`, `anthropic`, `gateway` | Where the model runs |
+| `engine` | `llamacpp`, `ollama`, `openai`, `anthropic`, `gateway`, `builtin` | Where the model runs |
 | `model` | name or null | null uses the agent's own default; only for `anthropic` (Claude), `openai` (Codex), either (OpenCode) |
 | `cpus` | 1–16 | Virtual CPUs |
 | `memory_mb` | 512–32768 | VM memory |
@@ -157,7 +168,7 @@ Hosted engines and the LLM gateway, their credentials and the `--model` and `--n
 
 ### `servers`
 
-`{"<name>": {"command": ["program", "argument", "..."]}}`. The program is a name found on `PATH` (`python3` is the Python running the lab), an absolute path or a `./` path; items starting with `./` are relative to the data folder. Up to 16 servers. Names use lowercase letters, digits and hyphens. See [section 7](#7-gateway-servers).
+`{"<name>": {"command": ["program", "argument", "..."]}}`. The program is a name found on `PATH` (`python3` is the Python running the lab), an absolute path or a `./` path; items starting with `./` are relative to the data folder. Or `{"<name>": {"url": "https://…"}}` for a remote server; plain `http` only to this machine, and no credentials in the URL. Up to 16 servers. Names use lowercase letters, digits and hyphens. See [section 7](#7-gateway-servers).
 
 ### `gateway`
 
@@ -263,6 +274,7 @@ The [README](../README.md#mcp-servers) describes the OpenAlex example server, th
 
 ### What the gateway does and does not do
 
+- A remote server is spoken to over streamable HTTP, from your Mac. Its `MCP_TOKEN` secret is sent as a bearer token; redirects are not followed; a proxy set in your environment applies to `https` servers. OAuth sign-in and the older SSE transport are not supported.
 - Forwards `tools/list` and `tools/call` only; no resources, prompts, sampling or elicitation.
 - Each sandbox starts its own copy of each server it uses, and keeps it while connected.
 - A server has 60 seconds to answer; one response may be at most 1 MiB.
@@ -302,11 +314,11 @@ The assistant cannot see or set server commands or folder paths. Proposals are r
 
 ## 9. Monitoring
 
-Grafana: `http://127.0.0.1:3001`, user `admin`, password in `~/.agentlab/grafana-password`. `agentlab run` opens the Agent Lab dashboard in your browser; sign in once and let the browser remember. Grafana only reads: it shows how many requests wait, and you answer in the approvals view. It shows no arguments or request IDs.
+Grafana: `http://127.0.0.1:3001`, user `admin`, password in `~/.agentlab/grafana-password`. `agentlab run` opens the Agent Lab dashboard in your browser; sign in once and let the browser remember. With several sessions, choose sandboxes with the **Sandbox** selector at the top; approval and tool-call panels cover all sessions. Grafana only reads: it shows how many requests wait, and you answer in the approvals view. It shows no arguments or request IDs.
 
 **Panels:** Sandbox, Published ports, Blocked destinations, Pending decisions, Data in and out, Requests per destination, Allowed destinations, Blocked attempts, Allowed outbound rules, Published ports (into the sandbox), Listening inside the sandbox, Shared folders, Tool calls by tool, Firing alerts.
 
-**Where the network data comes from.** While a session runs, `agentlab/netwatch.py` writes `state/network.json` in the data folder every 5 seconds, and the exporter reads it:
+**Where the network data comes from.** While a session runs, its `agentlab/netwatch.py` writes `state/network/<sandbox>.json` in the data folder every 5 seconds, and the exporter reads them all:
 
 | Data | Source |
 |---|---|
@@ -329,7 +341,7 @@ Grafana: `http://127.0.0.1:3001`, user `admin`, password in `~/.agentlab/grafana
 
 Alerts appear in Grafana; nothing is sent anywhere.
 
-**Metrics** (prefix `agentlab_`): `database_available`, `halted`, `policy_revision`, `pending_approvals`, `oldest_pending_seconds`, `approval_ttl_seconds`, `mcp_calls_total{tool,result}`, `session_events_total{outcome}`, `unclosed_sessions`, `approval_outcomes{decision}`, `last_event_timestamp_seconds`, `sandbox_running`, `sandbox_bytes_total{direction}`, `network_requests{host,verdict}`, `network_last_seen_seconds{host,verdict}`, `allow_rule{resource}`, `published_port`, `sandbox_listening_port{address,port}`, `shared_folder{path,access}`, `network_sample_timestamp_seconds`, `network_source_failed{source}`.
+Network metrics also carry `sandbox`, `agent` and `where` (the selector's name for the sandbox). **Metrics** (prefix `agentlab_`): `database_available`, `halted`, `policy_revision`, `pending_approvals`, `oldest_pending_seconds`, `approval_ttl_seconds`, `mcp_calls_total{tool,result}`, `session_events_total{outcome}`, `unclosed_sessions`, `approval_outcomes{decision}`, `last_event_timestamp_seconds`, `sandbox_running`, `sandbox_bytes_total{direction}`, `network_requests{host,verdict}`, `network_last_seen_seconds{host,verdict}`, `allow_rule{resource}`, `published_port`, `sandbox_listening_port{address,port}`, `shared_folder{path,access}`, `network_sample_timestamp_seconds`, `network_source_failed{source}`.
 
 The exporter and Prometheus are on a private Compose network. Grafana is also on a second network so its port can be published, which gives it outbound access.
 
@@ -352,7 +364,7 @@ All but the last two are in `~/.agentlab/`.
 |---|---|
 | `lab.json` | Configuration |
 | `state/lab.sqlite` | Policy, halt state, requests, audit events |
-| `run/` | Current session, rendered Grafana files, known sandboxes, scratch folders |
+| `run/` | Running sessions, rendered Grafana files, known sandboxes, scratch folders |
 | `logs/` | Session logs |
 | `secrets/` | Gateway server secrets |
 | `grafana-password` | Grafana password |
@@ -387,7 +399,7 @@ To reset the audit history, stop the lab and delete `~/.agentlab/state/`. Sessio
 - The audit log is not tamper-proof.
 - Single user.
 
-**Partly verified:** OpenCode has called the OpenAlex tool from inside its sandbox through a local model. Claude Code and Codex have not been checked, nor how long each agent waits for a tool call. `tests/live_smoke.py` checks approvals, quick and late, through sbx's gateway with a test client.
+**Partly verified:** OpenCode has called the OpenAlex tool from inside its sandbox through a local model. The other agents have not called a tool in a real session (Copilot's and Cursor's connection was checked in their sandboxes, without signing in), nor is it known how long each waits. Remote servers are tested against a local test server only. `tests/live_smoke.py` checks approvals, quick and late, through sbx's gateway with a test client.
 
 ## 12. Troubleshooting
 
@@ -400,8 +412,10 @@ To reset the audit history, stop the lab and delete `~/.agentlab/state/`. Sessio
 | `model '…' is not served at …` | Start the model server, or change `model` |
 | `Disable SSH forwarding…` | Run the two commands in section 2 |
 | `The lab was halted by hand` | `agentlab resume` |
-| `A session is already recorded` | `agentlab stop` |
-| `active sandboxes exist` | Stop your other sandboxes, then `sbx daemon restart` |
+| `… is already running here` | `agentlab attach <agent>`, or `agentlab stop` |
+| `Several sessions are running and none is for this folder` | Run `stop` from a project's folder, or add `--all` |
+| `A stop did not finish` | `agentlab stop --all` |
+| `This model needs sbx to restart` | Stop the running sandboxes (`agentlab stop --all`, `sbx stop`) and run again |
 | `Grafana is not published on …` | The port is taken; change `grafana.port`. Do not type the password there |
 | Grafana rejects the password | The data volume keeps the first password. Delete the volume (section 13) |
 | `Shared folder is not an existing absolute directory` | Fix or remove the entry; every command that reads `lab.json` fails until you do |
@@ -414,7 +428,7 @@ To reset the audit history, stop the lab and delete `~/.agentlab/state/`. Sessio
 ## 13. Uninstalling
 
 ```sh
-agentlab stop --remove
+agentlab stop --all --remove
 docker volume rm agentlab-observability_grafana-data agentlab-observability_prometheus-data
 ```
 

@@ -17,12 +17,17 @@ PATH = paths.CONFIG
 MODEL_SERVICE = "localhost:17434"
 DASHBOARD = paths.PACKAGE / "monitoring" / "dashboards" / "agentlab.json"
 
-AGENTS = ("claude", "codex", "opencode")
+# The agents, named as `sbx` names them.
+# Those that can use the model you choose -> remote engines they can use with their own default model (model: null).
+MODEL_AGENTS = {"claude": ("anthropic",), "codex": ("openai",), "opencode": ("openai", "anthropic")}
+# Those that only use their own account, if any (engine "builtin") -> their default kit_hosts. Copilot and Cursor
+# cannot work without the hosts their kit opens; a plain shell needs none.
+OWN_ACCOUNT_AGENTS = {"shell": "block", "copilot": "keep", "cursor": "keep"}
+AGENTS = (*MODEL_AGENTS, *OWN_ACCOUNT_AGENTS)
 LOCAL_ENGINES = ("llamacpp", "ollama")
 REMOTE_ENGINES = ("openai", "anthropic")
-ENGINES = (*LOCAL_ENGINES, *REMOTE_ENGINES, "gateway")  # "gateway": the LLM gateway in lab.json
-# Remote engines each agent can use with its own default model (model: null).
-DEFAULT_MODEL_ENGINES = {"claude": ("anthropic",), "codex": ("openai",), "opencode": ("openai", "anthropic")}
+# "gateway": the LLM gateway in lab.json. "builtin": the agent's own account.
+ENGINES = (*LOCAL_ENGINES, *REMOTE_ENGINES, "gateway", "builtin")
 BUILTIN_TOOLS = ("request_status",)  # every other tool comes from a server in lab.json
 POLICY_VERSION = 2
 MODES = ("allow", "approval", "deny")
@@ -116,7 +121,7 @@ def server_paths(servers):
     home = Path.home()
     paths = []
     for server in servers.values():
-        for argument in resolve_command(server["command"]):
+        for argument in resolve_command(server["command"]) if "command" in server else []:
             path = Path(argument)
             if path.is_absolute() and path.exists():
                 path = path.resolve()
@@ -158,8 +163,13 @@ def validate_sandbox(agent, box, servers):
         raise ValueError(f'{where}.host_services must be [] or ["{MODEL_SERVICE}"], the model service.')
     _choice(box["engine"], "engine", f"{where}.engine")
     model = box["model"]
-    if model is None:
-        if box["engine"] not in DEFAULT_MODEL_ENGINES[agent]:
+    if (box["engine"] == "builtin") != (agent in OWN_ACCOUNT_AGENTS):
+        raise ValueError(f"{where}.engine must be builtin for {', '.join(OWN_ACCOUNT_AGENTS)}, and only for them.")
+    if agent in OWN_ACCOUNT_AGENTS:
+        if model is not None or services:
+            raise ValueError(f"{where}: {agent} uses its own account, so model is null and host_services is [].")
+    elif model is None:
+        if box["engine"] not in MODEL_AGENTS[agent]:
             raise ValueError(f"{where}.model is required for engine {box['engine']}.")
     elif not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", model):
         raise ValueError(f"{where}.model must be null or a model identifier.")
@@ -180,12 +190,23 @@ def validate_sandbox(agent, box, servers):
     for entry in box["folders"]:
         shared_folder(entry, servers)
 
+def validate_url(url, where):
+    """https, or plain http to this machine. A key goes in secrets/, never in the URL."""
+    parts = urllib.parse.urlsplit(url) if isinstance(url, str) else None
+    local = parts and parts.scheme == "http" and parts.hostname in ("127.0.0.1", "localhost", "::1")
+    if not parts or not parts.hostname or not (parts.scheme == "https" or local) or "@" in parts.netloc or parts.fragment:
+        raise ValueError(f"{where} must be an https URL (or http on this machine) without credentials.")
+
 def validate_servers(servers):
     if not isinstance(servers, dict) or len(servers) > 16:
         raise ValueError("servers must be an object with at most 16 entries.")
     for name, server in servers.items():
         if not re.fullmatch(SERVER_NAME, name):
             raise ValueError("Server names use lowercase letters, digits and hyphens.")
+        if isinstance(server, dict) and "url" in server:
+            _exact(server, {"url"}, f"servers.{name}")
+            validate_url(server["url"], f"servers.{name}.url")
+            continue
         _exact(server, {"command"}, f"servers.{name}")
         command = server["command"]
         if (not isinstance(command, list) or not command or len(command) > 32
@@ -207,7 +228,9 @@ def validate_policy(policy, servers=None):
             if not re.fullmatch(EXTERNAL_TOOL, name) or (servers is not None and name.split("__")[0] not in servers):
                 raise ValueError(f"policy.tools.{name}: expected <server>__<tool> for a server in lab.json.")
         _choice(mode, name if name in BUILTIN_TOOLS else "tool_mode", f"policy.tools.{name}")
-    _exact(policy["agents"], AGENTS, "policy.agents")
+    # A subset is accepted: a stored policy may predate an agent.
+    if not isinstance(policy["agents"], dict) or not set(policy["agents"]) <= set(AGENTS):
+        raise ValueError(f"policy.agents may only name {', '.join(AGENTS)}.")
     for agent, overrides in policy["agents"].items():
         where = f"policy.agents.{agent}"
         _exact(overrides, MODES, where)
@@ -278,6 +301,12 @@ def _objects(value, where):
         raise ValueError(f"{where} must be an object of objects.")
     return value
 
+def agent_defaults(agent, defaults):
+    """What `defaults` means for one agent: those with their own account take no model settings from it."""
+    if agent not in OWN_ACCOUNT_AGENTS:
+        return dict(defaults)
+    return {**defaults, "engine": "builtin", "model": None, "host_services": [], "kit_hosts": OWN_ACCOUNT_AGENTS[agent]}
+
 def expand(document):
     """The file form, where each sandbox lists only what differs from `defaults`, to the full form the code uses.
     Version 2 files are already full."""
@@ -291,7 +320,13 @@ def expand(document):
         if not isinstance(defaults, dict):
             raise ValueError("defaults must be an object.")
         given = _objects(document.get("sandboxes", {}), "sandboxes")
-        document["sandboxes"] = {**given, **{agent: {**defaults, **given.get(agent, {})} for agent in AGENTS}}
+        document["sandboxes"] = {**given, **{agent: {**agent_defaults(agent, defaults), **given.get(agent, {})}
+                                             for agent in AGENTS}}
+    else:
+        given = document.get("sandboxes")
+        if isinstance(given, dict) and isinstance(given.get("claude"), dict):  # written before the newer agents
+            document["sandboxes"] = {**{agent: agent_defaults(agent, given["claude"]) for agent in OWN_ACCOUNT_AGENTS},
+                                     **given}
     policy = document.get("policy")
     if isinstance(policy, dict):
         given = _objects(policy.get("agents", {}), "policy.agents")
@@ -302,16 +337,17 @@ def expand(document):
 def compact(document):
     """The reverse of expand: the most common value of each sandbox field becomes its default."""
     boxes = document["sandboxes"]
-    values = {key: [json.dumps(boxes[agent][key]) for agent in AGENTS] for key in SANDBOX_FIELDS}
+    values = {key: [json.dumps(boxes[agent][key]) for agent in MODEL_AGENTS] for key in SANDBOX_FIELDS}
     defaults = {key: json.loads(max(found, key=found.count)) for key, found in values.items()}
+    differences = {agent: {key: value for key, value in boxes[agent].items()
+                           if value != agent_defaults(agent, defaults)[key]} for agent in AGENTS}
     agents = {agent: {mode: names for mode, names in modes.items() if names}
               for agent, modes in document["policy"]["agents"].items()}
     policy = {key: value for key, value in document["policy"].items() if key != "agents"}
     if any(agents.values()):
         policy["agents"] = {agent: modes for agent, modes in agents.items() if modes}
     return {"version": 3, "defaults": defaults,
-            "sandboxes": {agent: {key: value for key, value in boxes[agent].items() if value != defaults[key]}
-                          for agent in AGENTS},
+            "sandboxes": {agent: change for agent, change in differences.items() if change or agent in MODEL_AGENTS},
             "policy": policy, **{key: document[key] for key in ("grafana", "gateway", "servers")}}
 
 def load(path=None):

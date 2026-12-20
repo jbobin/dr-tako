@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline checks. No sandboxes, containers or models are touched."""
 import copy
+import http.server
 import json
 import os
 from pathlib import Path
@@ -23,7 +24,7 @@ from agentlab.servers import openalex
 
 def baseline():
     document = settings.load(ROOT / "agentlab" / "default-lab.json")
-    for box in document["sandboxes"].values():
+    for box in (document["sandboxes"][agent] for agent in settings.MODEL_AGENTS):
         box.update(engine="llamacpp", model="devstral", cpus=2, memory_mb=4096,
                    context_tokens=65536, egress=[], host_services=["localhost:17434"],
                    kit_hosts="keep", block=[], folders=[])
@@ -100,8 +101,8 @@ class LabCase(unittest.TestCase):
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.project)
 
-    def connect(self, agent):
-        connection = lab.Session(f"{agent}-box", agent)
+    def connect(self, agent, sandbox=None):
+        connection = lab.Session(sandbox or f"{agent}-box", agent)
         self.addCleanup(connection.pool.close)
         return connection
 
@@ -281,16 +282,16 @@ docker0:  50 1 0 0 0 0 0 0   50 1 0 0 0 0 0 0
         lab.snapshot()  # creates the database
         hosts = [{"host": f"h{i}.example:443", "verdict": "blocked", "count": 1, "last_seen": "x"} for i in range(80)]
         hosts.append({"host": 'a"b' + "c" * 500, "verdict": "allowed", "count": 5, "last_seen": "2026-01-01T00:00:00+00:00"})
-        netwatch.write({"time": 1, "sandbox": "box1", "agent": "opencode", "running": True, "failed": [],
+        netwatch.write({"time": 1, "where": "opencode: p (box1)", "sandbox": "box1", "agent": "opencode", "running": True, "failed": [],
                         "destinations": hosts, "rules": ["x:443"], "folders": [{"path": "/p", "access": "rw"}],
                         "ports": [{"host_ip": "127.0.0.1", "host_port": "8", "sandbox_port": "9", "protocol": "tcp4"}],
                         "bytes": {"in": 1, "out": 2}, "listening": [{"address": "::", "port": 80}]})
-        self.assertEqual(netwatch.output().stat().st_mode & 0o777, 0o600)
+        self.assertEqual(netwatch.output("box1").stat().st_mode & 0o777, 0o600)
         metrics = exporter.collect(lab.DB)
-        self.assertIn('agentlab_network_requests{sandbox="box1",agent="opencode",host="other",verdict="blocked"} 30', metrics)
+        self.assertIn('agentlab_network_requests{sandbox="box1",agent="opencode",where="opencode: p (box1)",host="other",verdict="blocked"} 30', metrics)
         self.assertEqual(metrics.count("agentlab_network_requests{"), 52)
         self.assertNotIn("c" * 200, metrics)
-        for line in ('agentlab_sandbox_bytes_total{direction="out"} 2', 'host_port="8"', 'access="rw"'):
+        for line in ('where="opencode: p (box1)",direction="out"} 2', 'host_port="8"', 'access="rw"'):
             self.assertIn(line, metrics)
 
 class Server(LabCase):
@@ -403,6 +404,9 @@ class Sandboxes(LabCase):
         self.assertEqual(self.fake.calls[-1], ("sbx", "policy", "allow", "network", "--sandbox", name,
                                                sandboxes.CLOUD_DOMAINS["anthropic"]))
 
+def newest():
+    return max(session.sessions(), key=lambda m: m["started"], default=None)
+
 class Session(LabCase):
     def setUp(self):
         super().setUp()
@@ -422,23 +426,22 @@ class Session(LabCase):
         self.start()
         with self.assertRaises(ValueError):
             self.start()
-        self.assertEqual(len(session.active()["resources"]), 1)
-        self.assertIn(("netwatch", session.active()["id"]), self.fake.calls)
-        self.call(self.connect("claude"), "request_status", id="none")
-        report = session.stop()
+        self.assertEqual(len(newest()["resources"]), 1)
+        self.assertIn(("netwatch", newest()["id"]), self.fake.calls)
+        self.call(self.connect("claude", newest()["resources"][0]["name"]), "request_status", id="none")
+        report, = session.stop()
         text = report.read_text()
-        self.assertIsNone(session.active())
+        self.assertIsNone(newest())
         self.assertTrue(lab.halted())
         self.assertEqual(set(self.fake.states.values()), {"stopped"})
         self.assertIn(("compose", "down"), self.fake.calls)
         for expected in ("blocked example.org:443 x1", "agent / request_status: 1", "A (firing)", "Missing sources\n\n- none"):
             self.assertIn(expected, text)
         self.assertEqual((report.parent / "session.jsonl").stat().st_mode & 0o777, 0o600)
-        self.assertIsNone(session.stop())
-        time.sleep(1)  # session IDs have one-second resolution
+        self.assertEqual(session.stop(), [])
         self.start()   # resumes a halt made by stop, reusing the sandboxes
         self.assertFalse(lab.halted())
-        name = session.active()["resources"][0]["name"]
+        name = newest()["resources"][0]["name"]
         self.assertIn(("sbx", "mcp", "load", name, "--sandbox", name), self.fake.calls)  # fresh tool process
         session.stop(remove=True)
         self.assertFalse(self.fake.states)
@@ -450,7 +453,7 @@ class Session(LabCase):
         opened = [c.args[0] for c in run.call_args_list]
         self.assertEqual(opened[0], ["open", "http://127.0.0.1:3001/d/agentlab-supervision"])
         self.assertEqual([Path(c[-1]).name for c in opened[1:]],
-                         ["attach-opencode.command"])
+                         [f"attach-{next(iter(self.fake.states))}.command"])
         session.stop()
         self.assertFalse(list((self.tmp / "run").glob("*.command")))
 
@@ -466,10 +469,9 @@ class Session(LabCase):
         for agent in (None, *settings.AGENTS):
             args = [] if agent is None else [agent]
             cli.main(["run", *args, "--no-terminals", "--no-browser"])
-            self.assertEqual([r["agent"] for r in session.active()["resources"]], [agent or "opencode"])
+            self.assertEqual([r["agent"] for r in newest()["resources"]], [agent or "opencode"])
             self.assertEqual(list(self.fake.states.values()).count("running"), 1)
             session.stop(remove=True)
-            time.sleep(1)
 
     def test_commands(self):
         output = []
@@ -485,9 +487,9 @@ class Session(LabCase):
             cli.main(["deny", pending])
             cli.main(["stop"])
         text = "".join(output)
-        for expected in ("usage: agentlab", "Start an agent", pending, "denied", "Stopped."):
+        for expected in ("usage: agentlab", "Start an agent", pending, "denied", "Stopped claude in"):
             self.assertIn(expected, text)
-        self.assertIsNone(session.active())
+        self.assertIsNone(newest())
         with self.assertRaises(SystemExit) as failed:
             cli.main(["deny", "no-such-request"])
         self.assertEqual(failed.exception.code, 1)
@@ -503,9 +505,114 @@ class Session(LabCase):
         self.fake.fail_create = "codex"
         with self.assertRaises(ValueError):
             self.start("codex")
-        self.assertIsNone(session.active())
+        self.assertIsNone(newest())
         self.assertNotIn("running", self.fake.states.values())
         self.assertIn("start: ValueError: boom", next((self.tmp / "logs").glob("*/summary.md")).read_text())
+
+class SeveralSessions(Session):
+    """Two projects at once. Inherits Session's fakes, and only runs its own tests."""
+    def two(self):
+        for folder, agent in (("one", "claude"), ("two", "codex")):
+            (self.tmp / folder).mkdir()
+            session.start(agent, terminals=False, browser=False, project=str(self.tmp / folder), share="rw")
+        first, second = sorted(session.sessions(), key=lambda m: m["started"])
+        names = [m["resources"][0]["name"] for m in (first, second)]
+        return first, second, names
+
+    def pend(self, name, agent):
+        return self.call(self.connect(agent, name), "notes__write_note", name="a", text="x")["id"]
+
+    def status_of(self, request):
+        with lab.database() as c:
+            return c.execute("SELECT status FROM requests WHERE id=?", (request,)).fetchone()[0]
+
+    def test_stopping_one_leaves_the_other_working(self):
+        first, second, names = self.two()
+        requests = [self.pend(names[0], "claude"), self.pend(names[1], "codex")]
+        with self.assertRaisesRegex(ValueError, "Several sessions"):
+            session.stop(folder=str(self.tmp))
+        report, = session.stop(folder=first["project"])
+        self.assertEqual([self.status_of(r) for r in requests], ["cancelled", "pending"])
+        self.assertFalse(lab.halted())
+        self.assertEqual([self.fake.states[n] for n in names], ["stopped", "running"])
+        self.assertNotIn(("compose", "down"), self.fake.calls)  # Grafana is shared
+        self.assertNotIn(names[1], report.read_text())
+        session.stop()
+        self.assertEqual((self.status_of(requests[1]), lab.halted()), ("cancelled", True))
+        self.assertIn(("compose", "down"), self.fake.calls)
+
+    def test_stop_all_and_what_remove_deletes(self):
+        first, second, names = self.two()
+        session.stop(remove=True, folder=first["project"])
+        self.assertEqual(sorted(self.fake.states), [names[1]])
+        self.assertEqual(len(session.stop(everything=True)), 1)
+        session.stop(remove=True)  # nothing runs: deleting every sandbox needs --all
+        self.assertEqual(session.known_sandboxes(), [names[1]])
+        session.stop(remove=True, everything=True)
+        self.assertEqual(session.known_sandboxes(), [])
+
+    def test_the_same_sandbox_cannot_run_twice_and_attach_picks_by_folder(self):
+        first, second, names = self.two()
+        with self.assertRaisesRegex(ValueError, "already running"):
+            session.start("claude", terminals=False, browser=False, project=first["project"], share="rw")
+        with patch.object(sandboxes, "attach") as attach:
+            session.attach("codex")
+            session.attach("claude", first["id"])
+        self.assertEqual(attach.call_count, 2)
+        with self.assertRaises(ValueError):
+            session.attach("claude", second["id"])
+        with self.assertRaisesRegex(ValueError, "running session"):
+            session.remove_named([names[0]])
+        session.stop(everything=True)
+
+    def test_approvals_of_one_sandbox_only(self):
+        first, second, names = self.two()
+        mine, other = self.pend(names[0], "claude"), self.pend(names[1], "codex")
+        asked, printed = [], []
+        def confirm(prompt):
+            asked.append(prompt)
+            return "y"
+        def later(_):
+            raise KeyboardInterrupt
+        with patch.object(lab.time, "sleep", later), \
+                patch.object(sys, "stdout", SimpleNamespace(write=printed.append, flush=lambda: None)):
+            with self.assertRaises(KeyboardInterrupt):
+                lab.watch(confirm, only=names[0])
+        self.assertEqual(len(asked), 1)
+        self.assertIn(f"claude in {first['project']} asks for", "".join(printed))
+        self.assertEqual([self.status_of(mine), self.status_of(other)], ["approved", "pending"])
+
+    def test_each_sandbox_has_its_own_network_record(self):
+        first, second, names = self.two()
+        for manifest in (first, second):
+            self.assertTrue(netwatch.step(manifest["id"]))
+        metrics = exporter.collect(lab.DB)
+        for name, project in zip(names, ("one", "two")):
+            self.assertIn(f'sandbox="{name}"', metrics)
+            self.assertIn(f": {project} ({name[-4:]})", metrics)
+        self.assertEqual(metrics.count("# TYPE agentlab_sandbox_running gauge"), 1)
+        session.stop(folder=first["project"])
+        self.assertFalse(netwatch.step(first["id"]))
+        self.assertNotIn(names[0], exporter.collect(lab.DB))
+        session.stop()
+
+    def test_a_record_of_the_previous_version_is_read(self):
+        session.RUN.mkdir(exist_ok=True)
+        session.write_json(session.RUN / "session.json", {"id": "old", "resources": [], "started": 1})
+        self.assertEqual([m["id"] for m in session.sessions()], ["old"])
+        self.assertFalse((session.RUN / "session.json").exists())
+
+    def test_sbx_is_not_reconfigured_under_running_sandboxes(self):
+        self.fake.states["other"] = "running"
+        box = self.document["sandboxes"]["opencode"]
+        with patch.object(sandboxes, "get_setting", return_value="false"), \
+                patch.object(sandboxes, "providers", return_value={}):
+            with self.assertRaisesRegex(ValueError, "restart"):
+                sandboxes.configure_host(box)
+        self.assertFalse([c for c in self.fake.calls if c[:3] == ("sbx", "settings", "set")])
+
+for name in [n for n in vars(Session) if n.startswith("test_")]:
+    setattr(SeveralSessions, name, None)
 
 class Approvals(LabCase):
     """The terminal view where requests are approved."""
@@ -785,7 +892,7 @@ class Projects(LabCase):
         with patch.object(sys, "stdout", stream), patch.object(sys, "stderr", stream), \
                 patch.object(sys, "stdin", SimpleNamespace(isatty=lambda: False)):
             cli.main(["run", "claude", "--no-terminals", "--no-browser", *flags])
-            box = session.active()["resources"][0]["box"]
+            box = newest()["resources"][0]["box"]
             cli.main(["stop"])
         time.sleep(1)  # session IDs have one-second resolution
         return box, "".join(output)
@@ -861,6 +968,37 @@ class Format(LabCase):
         self.assertEqual(json.loads(settings.PATH.read_text())["version"], 3)
         self.assertEqual(settings.load(), self.document)
 
+class Agents(LabCase):
+    def test_own_account_agents_take_no_model_settings(self):
+        shell, copilot = (self.document["sandboxes"][a] for a in ("shell", "copilot"))
+        self.assertEqual((shell["engine"], shell["model"], shell["host_services"], shell["kit_hosts"]),
+                         ("builtin", None, [], "block"))
+        self.assertEqual(copilot["kit_hosts"], "keep")
+        for agent, change in (("shell", {"engine": "llamacpp", "model": "x"}), ("claude", {"engine": "builtin"}),
+                              ("cursor", {"model": "x"})):
+            with self.assertRaises(ValueError, msg=(agent, change)):
+                settings.validate_sandbox(agent, {**self.document["sandboxes"][agent], **change}, {})
+        with self.assertRaises(ValueError):
+            session.chosen_box(self.document, "shell", "anthropic")
+        self.assertEqual(sandboxes.host_settings(shell), ({}, None))
+
+    def test_an_older_file_and_policy_still_load(self):
+        old = copy.deepcopy(self.document)
+        old["version"] = 2
+        for agent in settings.OWN_ACCOUNT_AGENTS:
+            del old["sandboxes"][agent], old["policy"]["agents"][agent]
+        settings.PATH.write_text(json.dumps(old))
+        self.assertEqual(settings.load(), self.document)
+        settings.validate_policy(old["policy"])
+
+    def test_a_shell_has_no_model_and_no_kit_hosts(self):
+        box = self.document["sandboxes"]["shell"]
+        name = sandboxes.launch("shell", box, {})  # no rules from the kit: not an error for a shell
+        sandboxes.attach("shell", box)
+        self.assertEqual(self.fake.calls[-1], ("sbx", "run", "--name", name))
+        with self.assertRaises(ValueError):
+            sandboxes.apply_blocks(name, self.document["sandboxes"]["copilot"] | {"kit_hosts": "block"}, "copilot")
+
 class Setup(LabCase):
     def test_choosing_a_model(self):
         served = lambda engine: ["qwen"] if engine == "ollama" else []
@@ -873,7 +1011,7 @@ class Setup(LabCase):
             answers = iter(["9", "x", "2"])
             wizard.choose_model(lambda prompt: next(answers))
             box = settings.load()["sandboxes"]
-            self.assertEqual([(box[a]["engine"], box[a]["model"], box[a]["host_services"]) for a in settings.AGENTS],
+            self.assertEqual([(box[a]["engine"], box[a]["model"], box[a]["host_services"]) for a in settings.MODEL_AGENTS],
                              [("anthropic", None, []), ("openai", None, []), ("anthropic", None, [])])
             wizard.choose_model(lambda prompt: "1")
         self.assertEqual(settings.load()["sandboxes"]["codex"]["model"], "qwen")
@@ -894,6 +1032,80 @@ class Setup(LabCase):
         for expected in ("run sbx login", "devstral is not served", "agentlab setup", "server notes: program found",
                          "this folder can be shared"):
             self.assertIn(expected, text)
+
+class RemoteServer(LabCase):
+    """A server reached over HTTP, here on loopback."""
+    def setUp(self):
+        super().setUp()
+        seen = self.seen = []
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                message = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                seen.append((message.get("method"), dict(self.headers)))
+                if self.path == "/moved":
+                    self.send_response(302)
+                    self.send_header("Location", "http://127.0.0.1:1/")
+                    self.end_headers()
+                    return
+                if "id" not in message or "method" not in message:
+                    self.send_response(202)
+                    self.end_headers()
+                    return
+                result = {"initialize": {"protocolVersion": "2025-06-18"},
+                          "tools/list": {"tools": [{"name": "find", "inputSchema": {"type": "object"}}]},
+                          "tools/call": {"content": [{"type": "text", "text": "hello"}]}}[message["method"]]
+                answer = json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result})
+                stream = message["method"] == "tools/call"
+                if stream:  # a ping first, then the answer, as events
+                    ping = json.dumps({"jsonrpc": "2.0", "id": "p", "method": "ping"})
+                    answer = f"data: {ping}\n\ndata: {answer}\n\n"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream" if stream else "application/json")
+                self.send_header("Mcp-Session-Id", "s1")
+                self.end_headers()
+                self.wfile.write(answer.encode())
+            def do_DELETE(self):
+                seen.append(("DELETE", dict(self.headers)))
+                self.send_response(204)
+                self.end_headers()
+            def log_message(self, *args):
+                pass
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.url = f"http://127.0.0.1:{server.server_port}/mcp"
+        (self.tmp / "secrets").mkdir()
+        token = self.tmp / "secrets" / "web.env"
+        token.write_text("MCP_TOKEN=abc\n")
+        token.chmod(0o600)
+        patcher = patch.object(gateway, "SECRETS", self.tmp / "secrets")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_calls_go_through_the_lab_with_its_token(self):
+        self.document["servers"] = {"web": {"url": self.url}}
+        self.document["policy"]["tools"] = {"request_status": "allow", "web__find": "allow"}
+        self.document["policy"]["agents"]["codex"]["deny"] = []
+        settings.save(self.document)
+        claude = self.connect("claude")
+        self.assertIn("web__find", [tool["name"] for tool in claude.tools()])
+        self.assertEqual(self.call(claude, "web__find"), "hello")
+        claude.pool.close()
+        methods = [method for method, _ in self.seen]
+        self.assertEqual(methods, ["initialize", "notifications/initialized", "tools/list", "tools/call", None, "DELETE"])
+        for method, headers in self.seen:
+            self.assertEqual(headers["Authorization"], "Bearer abc", method)
+        self.assertEqual(self.seen[-1][1]["Mcp-Session-Id"], "s1")
+
+    def test_redirects_and_unsafe_addresses_are_refused(self):
+        with self.assertRaises(OSError):
+            gateway.Remote("web", self.url.replace("/mcp", "/moved"))
+        for url in ("http://example.com/mcp", "https://user:pw@example.com/mcp", "ftp://example.com", "https:///x"):
+            with self.assertRaises(ValueError, msg=url):
+                settings.validate_servers({"web": {"url": url}})
+        settings.validate_servers({"web": {"url": "https://mcp.example.com/v1/mcp"}})
+        self.assertEqual(settings.server_paths({"web": {"url": "https://mcp.example.com/mcp"}}), [])
 
 class OpenAlex(unittest.TestCase):
     def test_tools_and_allowed_paths(self):

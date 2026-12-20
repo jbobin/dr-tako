@@ -266,6 +266,26 @@ def decide(request, approve):
                                         "agent": row["agent"], "tool": row["tool"]})
     return status
 
+def cancel_session(session):
+    """Cancel what one sandbox is waiting for, leaving the others."""
+    with database() as c:
+        rows = c.execute("SELECT id FROM requests WHERE status IN ('pending','approved') AND session=?",
+                         (session,)).fetchall()
+        for row in rows:
+            c.execute("UPDATE requests SET status='cancelled' WHERE id=?", (row["id"],))
+            event(c, "policy", "cancelled", {"id": row["id"], "session": session, "reason": "session stopped"})
+
+def running():
+    """Sandbox name -> project folder (or None) of every recorded session."""
+    found = {}
+    for path in (paths.RUN / "sessions").glob("*.json"):
+        try:
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            found.update({r["name"]: manifest.get("project") for r in manifest["resources"]})
+        except (OSError, ValueError, KeyError):
+            continue
+    return found
+
 def halted():
     with database() as c:
         return bool(c.execute("SELECT halted FROM state").fetchone()[0])
@@ -384,10 +404,11 @@ def mcp(label=None, agent=None):
             worker.join()
         session.pool.close()
 
-def watch(confirm=input, interval=1.0):
-    """The approvals window: show each waiting request in full and ask. Only "y" approves."""
-    session_file = paths.RUN / "session.json"
-    in_session, skipped = session_file.exists(), set()
+def watch(confirm=input, interval=1.0, only=None):
+    """The approvals window: show each waiting request in full and ask. Only "y" approves. `only` limits it
+    to one sandbox. It ends when what it watched has stopped."""
+    wanted = lambda: (only in running()) if only else bool(running())
+    in_session, skipped = wanted(), set()
     print("APPROVALS. Requests from the agents appear here. Ctrl+C closes this view.")
     with database() as c:
         _, policy = current_policy(c)
@@ -395,12 +416,13 @@ def watch(confirm=input, interval=1.0):
     asking.update(tool for modes in policy["agents"].values() for tool in modes["approval"])
     print("Waiting. Nothing to do until an agent asks. Tools that need approval: "
           + (", ".join(sorted(asking)) or "none"))
-    while not in_session or session_file.exists():
+    while not in_session or wanted():
         for row in snapshot()["pending"]:
-            if row["id"] in skipped:
+            if row["id"] in skipped or (only and row["session"] != only):
                 continue
             # json.dumps escapes control characters, so arguments cannot rewrite the screen.
-            print(f"\n{row['agent'] or 'unknown agent'} asks for {row['tool']}  (id {row['id']}, "
+            folder = running().get(row["session"])
+            print(f"\n{row['agent'] or 'unknown agent'}{f' in {folder}' if folder else ''} asks for {row['tool']}  (id {row['id']}, "
                   f"expires in {max(0, int(row['expires_at'] - time.time()))}s)")
             print(json.dumps(row["args"], indent=2))
             print("This call runs on your Mac.")

@@ -24,7 +24,12 @@ def audit_events(manifest):
     with lab.database() as c:
         rows = c.execute("SELECT time,actor,action,detail FROM events WHERE id>? ORDER BY id",
                          (manifest["start_event_id"],)).fetchall()
-    return [entry(r["time"], "audit", actor=r["actor"], action=r["action"], detail=json.loads(r["detail"])) for r in rows]
+    names = {r["name"] for r in manifest["resources"]}
+    found = [(r, json.loads(r["detail"])) for r in rows]
+    # Other sessions may run at the same time: leave out what names one of them.
+    return [entry(r["time"], "audit", actor=r["actor"], action=r["action"], detail=detail) for r, detail in found
+            if (not detail.get("session") or detail["session"] in names)
+            and detail.get("session_id", manifest["id"]) == manifest["id"]]
 
 def network_log(resource, now):
     # sbx keeps this per sandbox, so a reused sandbox includes earlier sessions.

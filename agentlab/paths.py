@@ -19,7 +19,9 @@ def code():
 
 def _adopt(server):
     """A server command from the old layout, where "./x" meant the source folder."""
-    command = server["command"]
+    command = server.get("command")
+    if command is None:
+        return server
     if command == ["python3", "./servers/openalex.py"]:
         return {"command": ["python3", "-I", "-m", "agentlab.servers.openalex"]}
     return {"command": [str(SOURCE / item[2:]) if item.startswith("./") else item for item in command]}

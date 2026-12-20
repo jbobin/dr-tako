@@ -81,7 +81,7 @@
             "type": "prometheus",
             "uid": "agentlab-prometheus"
           },
-          "expr": "sum((agentlab_sandbox_running and (timestamp(agentlab_sandbox_running) > time() - 15))) or vector(0)"
+          "expr": "max((agentlab_sandbox_running{where=~\"$sandbox\"} and (timestamp(agentlab_sandbox_running{where=~\"$sandbox\"}) > time() - 15))) or vector(0)"
         }
       ]
     },
@@ -140,7 +140,7 @@
             "type": "prometheus",
             "uid": "agentlab-prometheus"
           },
-          "expr": "count((agentlab_published_port and (timestamp(agentlab_published_port) > time() - 15))) or vector(0)"
+          "expr": "count((agentlab_published_port{where=~\"$sandbox\"} and (timestamp(agentlab_published_port{where=~\"$sandbox\"}) > time() - 15))) or vector(0)"
         }
       ]
     },
@@ -199,7 +199,7 @@
             "type": "prometheus",
             "uid": "agentlab-prometheus"
           },
-          "expr": "count((agentlab_network_requests{verdict=\"blocked\"} and (timestamp(agentlab_network_requests{verdict=\"blocked\"}) > time() - 15))) or vector(0)"
+          "expr": "count((agentlab_network_requests{verdict=\"blocked\",where=~\"$sandbox\"} and (timestamp(agentlab_network_requests{verdict=\"blocked\",where=~\"$sandbox\"}) > time() - 15))) or vector(0)"
         }
       ]
     },
@@ -297,8 +297,8 @@
             "type": "prometheus",
             "uid": "agentlab-prometheus"
           },
-          "expr": "rate(agentlab_sandbox_bytes_total[1m])",
-          "legendFormat": "{{direction}}"
+          "expr": "rate(agentlab_sandbox_bytes_total{where=~\"$sandbox\"}[1m])",
+          "legendFormat": "{{where}} {{direction}}"
         }
       ]
     },
@@ -331,8 +331,8 @@
             "type": "prometheus",
             "uid": "agentlab-prometheus"
           },
-          "expr": "increase(agentlab_network_requests[1m])",
-          "legendFormat": "{{verdict}} {{host}}"
+          "expr": "increase(agentlab_network_requests{where=~\"$sandbox\"}[1m])",
+          "legendFormat": "{{where}} {{verdict}} {{host}}"
         }
       ]
     },
@@ -365,7 +365,7 @@
             "type": "prometheus",
             "uid": "agentlab-prometheus"
           },
-          "expr": "(agentlab_network_requests{verdict=\"allowed\"} and (timestamp(agentlab_network_requests{verdict=\"allowed\"}) > time() - 15))",
+          "expr": "(agentlab_network_requests{verdict=\"allowed\",where=~\"$sandbox\"} and (timestamp(agentlab_network_requests{verdict=\"allowed\",where=~\"$sandbox\"}) > time() - 15))",
           "instant": true,
           "format": "table"
         }
@@ -385,10 +385,12 @@
             },
             "renameByName": {
               "host": "Destination",
-              "Value": "Requests"
+              "Value": "Requests",
+              "where": "Sandbox"
             },
             "indexByName": {
-              "host": 0
+              "host": 0,
+              "where": 9
             }
           }
         }
@@ -423,7 +425,7 @@
             "type": "prometheus",
             "uid": "agentlab-prometheus"
           },
-          "expr": "(agentlab_network_requests{verdict=\"blocked\"} and (timestamp(agentlab_network_requests{verdict=\"blocked\"}) > time() - 15))",
+          "expr": "(agentlab_network_requests{verdict=\"blocked\",where=~\"$sandbox\"} and (timestamp(agentlab_network_requests{verdict=\"blocked\",where=~\"$sandbox\"}) > time() - 15))",
           "instant": true,
           "format": "table"
         }
@@ -443,10 +445,12 @@
             },
             "renameByName": {
               "host": "Destination",
-              "Value": "Attempts"
+              "Value": "Attempts",
+              "where": "Sandbox"
             },
             "indexByName": {
-              "host": 0
+              "host": 0,
+              "where": 9
             }
           }
         }
@@ -481,7 +485,7 @@
             "type": "prometheus",
             "uid": "agentlab-prometheus"
           },
-          "expr": "(agentlab_allow_rule and (timestamp(agentlab_allow_rule) > time() - 15))",
+          "expr": "(agentlab_allow_rule{where=~\"$sandbox\"} and (timestamp(agentlab_allow_rule{where=~\"$sandbox\"}) > time() - 15))",
           "instant": true,
           "format": "table"
         }
@@ -500,10 +504,12 @@
               "Value": true
             },
             "renameByName": {
-              "resource": "May contact"
+              "resource": "May contact",
+              "where": "Sandbox"
             },
             "indexByName": {
-              "resource": 0
+              "resource": 0,
+              "where": 9
             }
           }
         }
@@ -538,7 +544,7 @@
             "type": "prometheus",
             "uid": "agentlab-prometheus"
           },
-          "expr": "(agentlab_published_port and (timestamp(agentlab_published_port) > time() - 15))",
+          "expr": "(agentlab_published_port{where=~\"$sandbox\"} and (timestamp(agentlab_published_port{where=~\"$sandbox\"}) > time() - 15))",
           "instant": true,
           "format": "table"
         }
@@ -560,13 +566,15 @@
               "host_ip": "Mac address",
               "host_port": "Mac port",
               "sandbox_port": "Sandbox port",
-              "protocol": "Protocol"
+              "protocol": "Protocol",
+              "where": "Sandbox"
             },
             "indexByName": {
               "host_ip": 0,
               "host_port": 1,
               "sandbox_port": 2,
-              "protocol": 3
+              "protocol": 3,
+              "where": 9
             }
           }
         }
@@ -601,7 +609,7 @@
             "type": "prometheus",
             "uid": "agentlab-prometheus"
           },
-          "expr": "(agentlab_sandbox_listening_port and (timestamp(agentlab_sandbox_listening_port) > time() - 15))",
+          "expr": "(agentlab_sandbox_listening_port{where=~\"$sandbox\"} and (timestamp(agentlab_sandbox_listening_port{where=~\"$sandbox\"}) > time() - 15))",
           "instant": true,
           "format": "table"
         }
@@ -621,11 +629,13 @@
             },
             "renameByName": {
               "address": "Address",
-              "port": "Port"
+              "port": "Port",
+              "where": "Sandbox"
             },
             "indexByName": {
               "address": 0,
-              "port": 1
+              "port": 1,
+              "where": 9
             }
           }
         }
@@ -660,7 +670,7 @@
             "type": "prometheus",
             "uid": "agentlab-prometheus"
           },
-          "expr": "(agentlab_shared_folder and (timestamp(agentlab_shared_folder) > time() - 15))",
+          "expr": "(agentlab_shared_folder{where=~\"$sandbox\"} and (timestamp(agentlab_shared_folder{where=~\"$sandbox\"}) > time() - 15))",
           "instant": true,
           "format": "table"
         }
@@ -680,11 +690,13 @@
             },
             "renameByName": {
               "path": "Folder on your Mac",
-              "access": "Access"
+              "access": "Access",
+              "where": "Sandbox"
             },
             "indexByName": {
               "path": 0,
-              "access": 1
+              "access": 1,
+              "where": 9
             }
           }
         }
@@ -767,5 +779,26 @@
         }
       ]
     }
-  ]
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "sandbox",
+        "label": "Sandbox",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "agentlab-prometheus"
+        },
+        "query": "label_values(agentlab_sandbox_running, where)",
+        "includeAll": true,
+        "allValue": ".*",
+        "refresh": 2,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      }
+    ]
+  }
 }

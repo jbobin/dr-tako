@@ -15,7 +15,8 @@ SYSTEM = """You edit the configuration of a local agent sandbox lab.
 Answer with ONE JSON object and nothing else: {"changes":[{"path":"<dotted path>","value":<new value>}]}
 Use only paths that appear in "settings". Change only what the request asks for. Return {"changes":[]} if nothing applies.
 Keep each value's JSON type. Meaning of the settings:
-- sandboxes.<agent>: engine (llamacpp, ollama, openai, anthropic), model (null only for openai/anthropic),
+- sandboxes.<agent>: engine (llamacpp, ollama, openai, anthropic; builtin and unchangeable for shell, copilot and
+  cursor), model (null only for openai/anthropic/builtin),
   cpus 1-16, memory_mb 512-32768, context_tokens 2048-131072, egress (list of exact public "host:port" strings),
   kit_hosts (keep or block the hosts built into the agent), host_services (["localhost:17434"] lets the agent use the
   local model, [] blocks it), block (list of hosts to deny, "host" or "*.domain").

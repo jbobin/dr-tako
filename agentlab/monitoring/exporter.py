@@ -25,17 +25,30 @@ def timestamp(text):
         return 0
 
 def network(database, metric):
-    """What netwatch wrote. Names come from the sandbox, so their number and length are limited."""
-    try:
-        data = json.loads((Path(database).parent / "network.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return
-    who = {"sandbox": data["sandbox"], "agent": data["agent"]}
+    """What the collectors wrote, one file per sandbox. Names come from the sandbox, so their number and length
+    are limited."""
+    families = {}  # name -> (kind, help, values): each metric is declared once, whatever the number of sandboxes
+
+    def add(name, kind, help_text, values):
+        families.setdefault(name, (kind, help_text, []))[2].extend(values)
+
+    for path in sorted((Path(database).parent / "network").glob("*.json"))[:MAX_ITEMS]:
+        try:
+            sandbox_metrics(json.loads(path.read_text(encoding="utf-8")), add)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    for name, (kind, help_text, values) in families.items():
+        metric(name, kind, help_text, values)
+
+def sandbox_metrics(data, add):
     label = lambda value: str(value)[:MAX_LABEL]
-    metric("network_sample_timestamp_seconds", "gauge", "When the sandbox was last observed.", [({}, data["time"])])
-    metric("sandbox_running", "gauge", "One while the session's sandbox is running.", [(who, int(data["running"]))])
-    metric("network_source_failed", "gauge", "Sources that could not be read in the last observation.",
-           [({"source": source}, 1) for source in data["failed"]])
+    who = {"sandbox": label(data["sandbox"]), "agent": label(data["agent"]), "where": label(data["where"])}
+    rows_of = lambda pairs: [({**who, **labels}, value) for labels, value in pairs]
+    one = lambda name, kind, help_text, pairs: add(name, kind, help_text, rows_of(pairs))
+    one("network_sample_timestamp_seconds", "gauge", "When the sandbox was last observed.", [({}, data["time"])])
+    one("sandbox_running", "gauge", "One while a session's sandbox is running.", [({}, int(data["running"]))])
+    one("network_source_failed", "gauge", "Sources that could not be read in the last observation.",
+        [({"source": source}, 1) for source in data["failed"]])
     counts, seen = Counter(), {}
     for verdict in ("allowed", "blocked"):
         rows = sorted((r for r in data["destinations"] if r["verdict"] == verdict), key=lambda r: -r["count"])
@@ -43,22 +56,22 @@ def network(database, metric):
             host = label(row["host"]) if index < MAX_HOSTS else "other"
             counts[host, verdict] += row["count"]
             seen[host, verdict] = max(seen.get((host, verdict), 0), timestamp(row["last_seen"]))
-    metric("network_requests", "gauge", "Requests per destination since the sandbox was created.",
-           [({**who, "host": h, "verdict": v}, n) for (h, v), n in sorted(counts.items())])
-    metric("network_last_seen_seconds", "gauge", "Unix time of the last request per destination.",
-           [({"host": h, "verdict": v}, t) for (h, v), t in sorted(seen.items())])
+    one("network_requests", "gauge", "Requests per destination since the sandbox was created.",
+        [({"host": h, "verdict": v}, n) for (h, v), n in sorted(counts.items())])
+    one("network_last_seen_seconds", "gauge", "Unix time of the last request per destination.",
+        [({"host": h, "verdict": v}, t) for (h, v), t in sorted(seen.items())])
     if data["bytes"]:
-        metric("sandbox_bytes_total", "counter", "Bytes through the VM's interface, as reported inside it.",
-               [({"direction": d}, data["bytes"][d]) for d in ("in", "out")])
-    metric("sandbox_listening_port", "gauge", "TCP ports listening inside the sandbox.",
-           [({"address": label(p["address"]), "port": p["port"]}, 1) for p in data["listening"][:MAX_ITEMS]])
-    metric("published_port", "gauge", "Ports published from the host into the sandbox.",
-           [({key: label(p[key]) for key in ("host_ip", "host_port", "sandbox_port", "protocol")}, 1)
-            for p in data["ports"][:MAX_ITEMS]])
-    metric("allow_rule", "gauge", "Destinations the sandbox is allowed to contact.",
-           [({"resource": label(r)}, 1) for r in data["rules"][:MAX_ITEMS]])
-    metric("shared_folder", "gauge", "Host folders shared with the sandbox.",
-           [({"path": label(f["path"]), "access": f["access"]}, 1) for f in data["folders"][:MAX_ITEMS]])
+        one("sandbox_bytes_total", "counter", "Bytes through the VM's interface, as reported inside it.",
+            [({"direction": d}, data["bytes"][d]) for d in ("in", "out")])
+    one("sandbox_listening_port", "gauge", "TCP ports listening inside the sandbox.",
+        [({"address": label(p["address"]), "port": p["port"]}, 1) for p in data["listening"][:MAX_ITEMS]])
+    one("published_port", "gauge", "Ports published from the host into the sandbox.",
+        [({key: label(p[key]) for key in ("host_ip", "host_port", "sandbox_port", "protocol")}, 1)
+         for p in data["ports"][:MAX_ITEMS]])
+    one("allow_rule", "gauge", "Destinations the sandbox is allowed to contact.",
+        [({"resource": label(r)}, 1) for r in data["rules"][:MAX_ITEMS]])
+    one("shared_folder", "gauge", "Host folders shared with the sandbox.",
+        [({"path": label(f["path"]), "access": f["access"]}, 1) for f in data["folders"][:MAX_ITEMS]])
 
 def escape(value):
     return str(value).replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')

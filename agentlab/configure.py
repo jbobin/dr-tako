@@ -11,10 +11,11 @@ def apply_live(document):
     with lab.database() as c:
         policy_revision, _ = lab.current_policy(c)
     lab.update_policy(document["policy"], policy_revision)
-    manifest, grafana = session.active(), document["grafana"]
-    if manifest and manifest["monitoring"] and grafana["enabled"] and grafana != manifest["grafana"]:
+    watched, grafana = [m for m in session.sessions() if m["monitoring"]], document["grafana"]
+    if watched and grafana["enabled"] and any(grafana != m["grafana"] for m in watched):
         session.monitoring_up(grafana)
-        session.save_manifest({**session.active(), "grafana": grafana})
+        for manifest in watched:
+            session.save_manifest({**manifest, "grafana": grafana})
         return ["Permissions and Grafana applied."]
     return ["Permissions applied."]
 

@@ -9,11 +9,11 @@ def choices():
     """(label, {agent: (engine, model)}) for every option that can work on this machine."""
     found = [(engine, model) for engine in sandboxes.ENDPOINTS for model in sandboxes.get_models(engine)]
     names = {"llamacpp": "llama.cpp", "ollama": "Ollama"}
-    options = [(f"{model} on {names[engine]}, on this machine", {a: (engine, model) for a in settings.AGENTS})
+    options = [(f"{model} on {names[engine]}, on this machine", {a: (engine, model) for a in settings.MODEL_AGENTS})
                for engine, model in found]
     for other, vendor in (("anthropic", "Anthropic"), ("openai", "OpenAI")):
         options.append((f"your accounts: Claude Code with Anthropic, Codex with OpenAI, OpenCode with {vendor}",
-                        {a: (ACCOUNTS.get(a, other), None) for a in settings.AGENTS}))
+                        {a: (ACCOUNTS.get(a, other), None) for a in settings.MODEL_AGENTS}))
     return options
 
 def apply(document, picked):
