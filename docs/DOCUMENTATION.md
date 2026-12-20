@@ -76,14 +76,21 @@ For local models, `agentlab run` sets `feature.model`, `model.server.enabled` an
 ## 3. Running a session
 
 ```sh
-agentlab run                                               # start OpenCode (the default)
+agentlab run                                               # OpenCode (the default), on the current folder
+agentlab run --ro                                          # share the current folder read only
+agentlab run --no-folder                                   # share nothing
 agentlab run claude                                        # or codex: one agent per session
 agentlab run claude --model anthropic --network provider   # this session's model and network
 agentlab run --no-terminals                                # do not open the agent window
 agentlab run --no-browser                                  # do not open Grafana
 agentlab stop                                              # stop everything and write the session log
 agentlab stop --remove                                     # also delete the sandboxes and the work inside them
+agentlab doctor                                            # check the requirements
+agentlab setup                                             # choose the model
+agentlab project                                           # this folder's own sandbox settings
 ```
+
+**The current folder** is shared read and write at the same path, and the agent starts in it. It is checked like any shared folder ([section 6](#shared-folders)); if it is refused, `run` stops and suggests `--no-folder`. With `--ro`, the agent starts in an empty scratch folder instead, because `sbx` needs a writable first folder, and finds your project at its usual path.
 
 **What start does, in order:** checks requirements, applies the policy, configures model routing, starts Grafana and opens it, creates or reuses the chosen agent's sandbox, applies network blocks, opens its Terminal, then asks for approvals in the terminal where you ran it. If any step fails, it stops what it had started. Because that terminal stays busy, run `agentlab stop` from another one. Ctrl+C closes only the approvals view; the lab keeps running.
 
@@ -101,15 +108,19 @@ agentlab attach opencode   # the agent you started
 
 ### When a sandbox is reused
 
-A sandbox's name is derived from the data folder and that agent's `sandboxes` settings. The same settings reuse the same sandbox and its contents. Changing any setting, or using another `AGENTLAB_HOME`, creates a **new** sandbox, which asks the model question again. Old ones remain until you delete them: `agentlab sandboxes ls` lists them, `agentlab sandboxes rm <name>` deletes one, and `agentlab stop --remove` deletes all.
+A sandbox's name is derived from the data folder and that agent's settings, including the shared folders, so each project has its own. The same settings reuse the same sandbox and its contents. Changing any setting, or using another `AGENTLAB_HOME`, creates a **new** sandbox, which asks the model question again. Old ones remain until you delete them: `agentlab sandboxes ls` lists them, `agentlab sandboxes rm <name>` deletes one, and `agentlab stop --remove` deletes all.
 
 ## 4. Configuration reference
 
 `lab.json` is strictly validated: a missing or unknown field is an error.
 
+`defaults` holds the sandbox fields shared by all agents, and `sandboxes.<agent>` only what differs. `policy.agents` may likewise list only the agents and modes that differ. When the lab saves the file (`config ask`, `setup`), it rewrites it in this short form. A version 2 file is converted at the first command and kept as `lab.json.v2`.
+
+**Per-project settings** are in `~/.agentlab/projects/<name>-<hash>.json`, created by `agentlab project`: `{"project": "…", "defaults": {…}, "sandboxes": {…}}`, applied over `lab.json` when you run in that folder, then `--model` and `--network`. Only sandbox fields can be set there. The file is outside the project on purpose.
+
 ### When changes take effect
 
-| Change | `agentlab.configure ask` | By hand, then `agentlab.configure apply` | By hand only |
+| Change | `agentlab config ask` | By hand, then `agentlab config apply` | By hand only |
 |---|---|---|---|
 | `policy` | Immediately | Immediately | Next start |
 | `grafana` (except `enabled`) | Immediately | Immediately | Next start |
@@ -226,7 +237,7 @@ Traffic is denied unless a rule allows it. Each agent's Docker kit adds its own 
 
 - `egress` refuses loopback, private and local names, so a sandbox cannot be given your Grafana or other local services.
 - A deny rule wins over an allow rule.
-- This `lab.json` sets `"block"` for all agents; `"keep"` leaves the kit's hosts open.
+- The default settings use `"block"` for all agents; `"keep"` leaves the kit's hosts open.
 - With a hosted engine, `"block"` leaves that provider's API and sign-in hosts open. It may break agent features that need other hosts.
 - Blocks are applied just **after** a sandbox is created. During creation, Docker's startup steps can reach the kit's hosts for a few seconds. No agent is attached then.
 
@@ -234,7 +245,7 @@ Inspect the rules with `sbx policy ls <sandbox>`, and the traffic with `sbx poli
 
 ### Shared folders
 
-`folders` entries are absolute paths ending in `:ro` or `:rw`. The [README](../README.md#share-a-folder) shows how to share one, what is refused and the risk of `:rw`. The scratch folder that `sbx` needs when every share is `:ro` is in `~/.agentlab/run/workspaces/` and is not deleted by `agentlab stop --remove`.
+Besides the current folder, `folders` entries share more: absolute paths ending in `:ro` or `:rw`. The [README](../README.md#share-a-folder) shows how to share one, what is refused and the risk of `:rw`. The scratch folder that `sbx` needs when every share is `:ro` is in `~/.agentlab/run/workspaces/` and is not deleted by `agentlab stop --remove`.
 
 ## 7. Gateway servers
 
@@ -382,6 +393,9 @@ To reset the audit history, stop the lab and delete `~/.agentlab/state/`. Sessio
 
 | Message or symptom | Cause and fix |
 |---|---|
+| Anything at start | `agentlab doctor` |
+| `Cannot share the current folder` | Run from a project folder, or add `--no-folder` |
+| `opencode mcp list` shows no server just after start | Ask again after a few seconds |
 | Agent says OpenAlex (or another tool's service) is not reachable | It probably fetched the URL, which is blocked. Name the tool in your prompt, e.g. `openalex__search_works`; do not add the host to `egress` |
 | `model '…' is not served at …` | Start the model server, or change `model` |
 | `Disable SSH forwarding…` | Run the two commands in section 2 |
@@ -430,6 +444,8 @@ Then run `pip uninstall agentlab`, and delete `~/.agentlab/` (your settings, log
 | `agentlab/gateway.py` | MCP client for upstream servers |
 | `agentlab/assistant.py` | LLM proposals |
 | `agentlab/paths.py` | Code and data locations, first-run setup |
+| `agentlab/wizard.py` | `agentlab setup`: choosing the model |
+| `agentlab/doctor.py` | `agentlab doctor` |
 | `agentlab/default-lab.json` | Settings of a new data folder |
 | `agentlab/servers/openalex.py` | Example gateway server (OpenAlex) |
 | `agentlab/monitoring/` | Compose stack, exporter, Grafana and alert templates |

@@ -4,6 +4,7 @@ import copy
 import fcntl
 import json
 import os
+from pathlib import Path
 import secrets
 import shlex
 import subprocess
@@ -44,6 +45,25 @@ def known_sandboxes():
 
 def save_known(names):
     write_json(RUN / "resources.json", names)
+
+def origins():
+    """What each known sandbox was made for: agent, project folder and flags."""
+    return read_json(RUN / "origins.json", {})
+
+def current(name, origin):
+    """Would the settings of today still use this sandbox?"""
+    try:
+        box = chosen_box(settings.load(), origin["agent"], origin["model"], origin["network"],
+                         origin["project"], origin["share"])
+    except (KeyError, OSError, ValueError):
+        return False
+    return sandboxes.resource_name(origin["agent"], box) == name
+
+def command_for(origin):
+    words = ["agentlab run", origin["agent"], f"--model {origin['model']}" if origin["model"] else "",
+             f"--network {origin['network']}" if origin["network"] else "",
+             "--ro" if origin["share"] == "ro" else "", "--no-folder" if not origin["share"] else ""]
+    return " ".join(word for word in words if word) + (f" in {origin['project']}" if origin["project"] else "")
 
 @contextlib.contextmanager
 def netwatch_lock():
@@ -105,7 +125,8 @@ def preflight(document, agent, box):
     if box["engine"] in settings.LOCAL_ENGINES:
         models = sandboxes.get_models(box["engine"])
         if box["model"] not in models and box["model"] + ":latest" not in models:
-            raise ValueError(f"{agent}: model '{box['model']}' is not served at {sandboxes.ENDPOINTS[box['engine']]}.")
+            raise ValueError(f"{agent}: model '{box['model']}' is not served at {sandboxes.ENDPOINTS[box['engine']]}. "
+                             "Start it, or run `agentlab setup`.")
 
 def last_halt():
     with lab.database() as c:
@@ -120,7 +141,7 @@ def resume_if_stop_halted():
         lab.resume()
     marker.unlink(missing_ok=True)
 
-def create_sandbox(agent, box, servers, manifest):
+def create_sandbox(agent, box, servers, manifest, origin):
     name = sandboxes.resource_name(agent, box)
     exists = name in sandboxes.states()
     # Recorded before creation so a failed launch can still be stopped.
@@ -129,6 +150,14 @@ def create_sandbox(agent, box, servers, manifest):
     known = known_sandboxes()
     if name not in known:
         save_known(known + [name])
+    before = origins()
+    write_json(RUN / "origins.json", {**before, name: origin})
+    if not exists:
+        for other, was in before.items():
+            if (other != name and other in known and (was["agent"], was["project"]) == (agent, origin["project"])
+                    and not current(other, was)):
+                print(f"Settings changed: {other} was made for this agent here and is not reused; work inside it "
+                      f"is not carried over. Delete it with `agentlab sandboxes rm {other}`.")
     if exists:
         sandboxes.apply_blocks(name, box)
         sandboxes.reload_tools(name)
@@ -152,9 +181,12 @@ def open_terminal(title, *command):
 MODELS = ("local", *settings.REMOTE_ENGINES, "gateway")
 NETWORKS = {"provider": "block", "all": "keep"}  # --network -> kit_hosts
 
-def chosen_box(document, agent, model=None, network=None):
-    """The agent's lab.json settings with this session's --model and --network applied."""
+def chosen_box(document, agent, model=None, network=None, project=None, share=None):
+    """The agent's lab.json settings, then the project's, then this session's flags. `share` ("rw" or "ro")
+    adds the project folder, first so the agent starts in it."""
     box = copy.deepcopy(document["sandboxes"][agent])
+    if project:
+        box.update(settings.project_overrides(project, agent))
     if model == "local" and box["engine"] not in settings.LOCAL_ENGINES:
         raise ValueError(f"--model local: set sandboxes.{agent}.engine to llamacpp or ollama in lab.json.")
     if model in settings.REMOTE_ENGINES:
@@ -168,14 +200,24 @@ def chosen_box(document, agent, model=None, network=None):
     if network:
         box["kit_hosts"] = NETWORKS[network]
     settings.validate_sandbox(agent, box, document["servers"])
+    if project and share:
+        try:
+            settings.shared_folder(f"{project}:{share}", document["servers"])
+        except ValueError as error:
+            raise ValueError(f"Cannot share the current folder. {error} Run from a project folder, or add "
+                             "--no-folder.") from None
+        others = [entry for entry in box["folders"] if entry.rsplit(":", 1)[0] != project]
+        box["folders"] = [f"{project}:{share}", *others]
+        settings.validate_sandbox(agent, box, document["servers"])
     return box
 
-def start(agent=DEFAULT_AGENT, terminals=True, browser=True, model=None, network=None):
+def start(agent=DEFAULT_AGENT, terminals=True, browser=True, model=None, network=None, project=None, share=None):
     if active():
         raise ValueError("A session is already recorded. Run `agentlab stop` first.")
     document = settings.load()
     grafana = document["grafana"]
-    box = chosen_box(document, agent, model, network)
+    project = str(Path(project).resolve()) if project else None
+    box = chosen_box(document, agent, model, network, project, share)
     preflight(document, agent, box)
     RUN.mkdir(mode=0o700, parents=True, exist_ok=True)
     resume_if_stop_halted()
@@ -184,7 +226,7 @@ def start(agent=DEFAULT_AGENT, terminals=True, browser=True, model=None, network
         policy_revision, _ = lab.current_policy(c)
     manifest = {"id": time.strftime("%Y%m%d-%H%M%S"), "started": time.time(), "start_event_id": start_event,
                 "resources": [], "monitoring": False, "grafana": grafana, "errors": [],
-                "overrides": document["policy"]["agents"], "servers": sorted(document["servers"])}
+                "overrides": document["policy"]["agents"], "servers": sorted(document["servers"]), "project": project}
     save_manifest(manifest)
     try:
         lab.update_policy(document["policy"], policy_revision)
@@ -197,7 +239,16 @@ def start(agent=DEFAULT_AGENT, terminals=True, browser=True, model=None, network
             print(f"Grafana: {url}  (user admin, password in {paths.HOME / 'grafana-password'})")
             if browser:
                 subprocess.run(["open", url], check=False)
-        create_sandbox(agent, box, document["servers"], manifest)
+        if project and share:
+            print(f"Sharing {project} ({'read and write' if share == 'rw' else 'read only'}) with {agent}.")
+            if share == "rw":
+                print("  Treat what it changes there as untrusted: review it before you run any of it, "
+                      "including hooks and scripts.")
+        if project and settings.project_file(project).exists():
+            print(f"Project settings: {settings.project_file(project)}")
+        create_sandbox(agent, box, document["servers"], manifest,
+                       {"agent": agent, "project": project, "share": share if project else None,
+                        "model": model, "network": network})
         if manifest["monitoring"]:
             start_netwatch(manifest["id"])
         if terminals:
@@ -239,30 +290,21 @@ def attach(agent):
 
 # --- sandboxes --------------------------------------------------------------
 
-def current_names():
-    """Sandbox name -> how the present lab.json would use it."""
-    document, names = settings.load(), {}
-    for agent in settings.AGENTS:
-        for model in (None, *MODELS):
-            for network in (None, *NETWORKS):
-                try:
-                    box = chosen_box(document, agent, model, network)
-                except ValueError:
-                    continue
-                flags = [f"--model {model}" if model else "", f"--network {network}" if network else ""]
-                names.setdefault(sandboxes.resource_name(agent, box), " ".join(["run", agent, *filter(None, flags)]))
-    return names
-
 def list_sandboxes():
     known = known_sandboxes()
     if not known:
         print("The lab has no sandboxes.")
         return
-    listing, current = sandboxes.listing(), current_names()
+    listing, made = sandboxes.listing(), origins()
     for name in known:
-        item = listing.get(name)
-        state = f"{item.get('agent', '?'):10} {item.get('status', item.get('state', '?')):10}" if item else f"{'?':10} {'gone':10}"
-        print(f"{name}  {state} {'used by `agentlab ' + current[name] + '`' if name in current else 'older settings'}")
+        item, origin = listing.get(name), made.get(name)
+        state = (f"{item.get('agent', '?'):10} {item.get('status', item.get('state', '?')):10}" if item
+                 else f"{'?':10} {'gone':10}")
+        if origin and current(name, origin):
+            use = f"used by `{command_for(origin)}`"
+        else:
+            use = "older settings" + (f", was in {origin['project']}" if origin and origin["project"] else "")
+        print(f"{name}  {state} {use}")
 
 def remove_named(names):
     """Delete some of the lab's sandboxes, never any other."""
@@ -289,6 +331,7 @@ def remove_sandboxes(errors, names=None):
             errors.append(f"remove {name}: {result.stderr.strip()[-200:]}")
             remaining.append(name)
     save_known(remaining)
+    write_json(RUN / "origins.json", {name: origin for name, origin in origins().items() if name in remaining})
 
 def stop(remove=False):
     manifest = active()

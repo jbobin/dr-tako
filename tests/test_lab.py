@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from agentlab import assistant, cli, configure, gateway, lab, netwatch, paths, sandboxes, session, settings
+from agentlab import assistant, cli, configure, doctor, gateway, lab, netwatch, paths, sandboxes, session, settings, wizard
 from agentlab.monitoring import exporter, render
 from agentlab.servers import openalex
 
@@ -52,7 +52,7 @@ class Fake:
         if args[:2] == ("sbx", "create"):
             if args[2] == self.fail_create:
                 raise ValueError("boom")
-            self.states[args[4]] = "running"
+            self.states[args[args.index("--name") + 1]] = "running"
         if args[:2] == ("sbx", "stop"):
             self.states[args[2]] = "stopped"
         if args[:2] == ("sbx", "rm"):
@@ -95,6 +95,10 @@ class LabCase(unittest.TestCase):
             self.addCleanup(patcher.stop)
         self.document["servers"]["notes"]["command"][2] = str(self.tmp / "notes")
         settings.save(self.document)
+        self.project = (self.tmp / "work").resolve()  # where `agentlab` is run from
+        self.project.mkdir()
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.project)
 
     def connect(self, agent):
         connection = lab.Session(f"{agent}-box", agent)
@@ -600,7 +604,8 @@ class Access(LabCase):
             self.assertEqual(settings.shared_folder(f"{home}/work:ro", servers), (str((home / "work").resolve()), "ro"))
             for bad in (f"{home}:ro", "/:ro", f"{self.tmp}:ro", f"{home}/.ssh:ro", f"{home}/link:rw",
                         f"{home}/Library/x:ro", f"{home}/tools:rw", f"{ROOT}:ro", f"{ROOT}/web:rw",
-                        f"{ROOT.parent}:ro", f"{home}/work", "work:ro", f"{home}/missing:ro"):
+                        f"{ROOT.parent}:ro", f"{home}/work", "work:ro", f"{home}/missing:ro", "/private/tmp:ro",
+                        "/tmp:rw", f"{tempfile.gettempdir()}:ro", "/usr/local:rw", "/etc:ro", "/Applications:ro"):
                 with self.assertRaises(ValueError, msg=bad):
                     settings.shared_folder(bad, servers)
 
@@ -739,13 +744,16 @@ class DataFolder(LabCase):
 
     def test_first_run_without_an_old_layout_uses_the_defaults(self):
         document = self.prepare(self.tmp / "site-packages")
-        settings.validate(document)
+        settings.validate(settings.expand(document))
+        self.assertTrue((paths.HOME / "choose-model").exists())
         self.assertEqual(paths.HOME.stat().st_mode & 0o777, 0o700)
 
     def test_sandboxes_are_listed_and_removed_by_name(self):
         session.save_known(["agent-lab-old"])
         current = sandboxes.resource_name("claude", self.document["sandboxes"]["claude"])
         session.save_known(["agent-lab-old", current])
+        session.write_json(session.RUN / "origins.json", {current: {
+            "agent": "claude", "project": None, "share": None, "model": None, "network": None}})
         self.fake.states.update({"agent-lab-old": "stopped", current: "stopped", "someone-elses": "running"})
         output = []
         with patch.object(sys, "stdout", SimpleNamespace(write=output.append, flush=lambda: None)), \
@@ -756,9 +764,136 @@ class DataFolder(LabCase):
             cli.main(["sandboxes", "rm", "agent-lab-old"])
         text = "".join(output)
         self.assertIn("older settings", text)
-        self.assertIn("used by `agentlab run claude`", text)
+        self.assertIn("used by `agentlab run claude --no-folder`", text)
         self.assertEqual(session.known_sandboxes(), [current])
         self.assertEqual(set(self.fake.states), {current, "someone-elses"})
+
+class Projects(LabCase):
+    def setUp(self):
+        super().setUp()
+        for target, name, value in ((session, "preflight", lambda *a: None),
+                                    (session, "compose_runner", lambda grafana: self.fake.compose),
+                                    (session, "start_netwatch", lambda session_id: None)):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def run_lab(self, *flags):
+        """`agentlab run claude ...` then stop; returns (folders of the sandbox, everything printed)."""
+        output = []
+        stream = SimpleNamespace(write=output.append, flush=lambda: None)
+        with patch.object(sys, "stdout", stream), patch.object(sys, "stderr", stream), \
+                patch.object(sys, "stdin", SimpleNamespace(isatty=lambda: False)):
+            cli.main(["run", "claude", "--no-terminals", "--no-browser", *flags])
+            box = session.active()["resources"][0]["box"]
+            cli.main(["stop"])
+        time.sleep(1)  # session IDs have one-second resolution
+        return box, "".join(output)
+
+    def test_the_current_folder_is_shared(self):
+        box, text = self.run_lab()
+        self.assertEqual(box["folders"], [f"{self.project}:rw"])
+        self.assertIn(f"Sharing {self.project} (read and write)", text)
+        create = next(c for c in self.fake.calls if c[:2] == ("sbx", "create"))
+        self.assertEqual(create[3], str(self.project))  # first, so the agent starts there
+        self.assertEqual(self.run_lab("--ro")[0]["folders"], [f"{self.project}:ro"])
+        self.assertEqual(self.run_lab("--no-folder")[0]["folders"], [])
+        other = self.tmp / "other"
+        other.mkdir()
+        os.chdir(other)
+        self.run_lab()
+        self.assertEqual(len(session.known_sandboxes()), 4)  # one per folder and access
+
+    def test_refused_folders_stop_the_start(self):
+        for folder in (ROOT, paths.code()):
+            os.chdir(folder)
+            with self.assertRaises(SystemExit):
+                self.run_lab()
+            self.assertFalse(session.known_sandboxes())
+
+    def test_project_settings_stay_outside_the_project(self):
+        with patch.object(sys, "stdout", None):
+            cli.main(["project"])
+        path = settings.project_file(str(self.project))
+        self.assertEqual(path.parent, paths.HOME / "projects")
+        self.assertFalse(list(self.project.iterdir()))
+        path.write_text(json.dumps({"defaults": {"memory_mb": 2048}, "sandboxes": {"claude": {"egress": ["pypi.org:443"]}}}))
+        box, _ = self.run_lab()
+        self.assertEqual((box["memory_mb"], box["egress"]), (2048, ["pypi.org:443"]))
+        self.assertEqual(settings.project_overrides(str(self.project), "codex"), {"memory_mb": 2048})
+        for bad in ({"policy": {}}, {"defaults": {"nope": 1}}, {"sandboxes": {"vim": {}}}, {"defaults": {"egress": ["*:443"]}}):
+            path.write_text(json.dumps(bad))
+            with self.assertRaises(SystemExit, msg=bad):
+                self.run_lab()
+
+    def test_a_changed_setting_names_the_sandbox_left_behind(self):
+        _, first = self.run_lab()
+        old = session.known_sandboxes()[0]
+        self.assertNotIn("is not reused", first)
+        self.assertNotIn("is not reused", self.run_lab("--ro")[1])  # other access, not a changed setting
+        self.document["sandboxes"]["claude"]["memory_mb"] = 6144
+        settings.save(self.document)
+        text = self.run_lab()[1]
+        self.assertIn(f"agentlab sandboxes rm {old}", text)
+
+class Format(LabCase):
+    def test_the_file_is_short_and_reads_back_the_same(self):
+        self.document["sandboxes"]["codex"]["memory_mb"] = 6144
+        self.document["policy"]["agents"]["codex"]["deny"] = ["notes__read_note"]
+        settings.save(self.document)
+        stored = json.loads(settings.PATH.read_text())
+        self.assertEqual((stored["version"], stored["sandboxes"]),
+                         (3, {"claude": {}, "codex": {"memory_mb": 6144}, "opencode": {}}))
+        self.assertEqual(stored["policy"]["agents"], {"codex": {"deny": ["notes__read_note"]}})
+        self.assertEqual(settings.load(), self.document)
+        del stored["sandboxes"], stored["policy"]["agents"]
+        settings.PATH.write_text(json.dumps(stored))
+        self.assertEqual(settings.load()["sandboxes"]["codex"]["memory_mb"], 4096)
+
+    def test_version_2_is_rewritten_once_and_kept(self):
+        old = {**self.document, "version": 2}
+        settings.PATH.write_text(json.dumps(old))
+        self.assertEqual(settings.load(), self.document)
+        with patch.object(sys, "stdout", None):
+            settings.upgrade()
+            settings.upgrade()
+        self.assertEqual(json.loads(settings.PATH.with_name("lab.json.v2").read_text()), old)
+        self.assertEqual(json.loads(settings.PATH.read_text())["version"], 3)
+        self.assertEqual(settings.load(), self.document)
+
+class Setup(LabCase):
+    def test_choosing_a_model(self):
+        served = lambda engine: ["qwen"] if engine == "ollama" else []
+        paths.HOME.mkdir()
+        (paths.HOME / "choose-model").touch()
+        with patch.object(sandboxes, "get_models", served), patch.object(sys, "stdout", None):
+            wizard.choose_model(lambda prompt: "")
+            self.assertEqual(settings.load(), self.document)
+            self.assertFalse((paths.HOME / "choose-model").exists())
+            answers = iter(["9", "x", "2"])
+            wizard.choose_model(lambda prompt: next(answers))
+            box = settings.load()["sandboxes"]
+            self.assertEqual([(box[a]["engine"], box[a]["model"], box[a]["host_services"]) for a in settings.AGENTS],
+                             [("anthropic", None, []), ("openai", None, []), ("anthropic", None, [])])
+            wizard.choose_model(lambda prompt: "1")
+        self.assertEqual(settings.load()["sandboxes"]["codex"]["model"], "qwen")
+
+    def test_doctor_reports_each_problem_with_a_fix(self):
+        report = {"checks": [{"id": "auth", "name": "Authentication", "status": "fail", "message": "not signed in",
+                              "hint": "run sbx login"}]}
+        def cli_(*args, **kwargs):
+            if args[:2] == ("sbx", "diagnose"):
+                return result(json.dumps(report))
+            return self.fake.cli(*args, **kwargs)
+        output = []
+        with patch.object(sandboxes, "cli", cli_), patch.object(sandboxes, "get_models", lambda engine: []), \
+                patch.object(doctor.shutil, "which", lambda name: name), \
+                patch.object(sys, "stdout", SimpleNamespace(write=output.append, flush=lambda: None)):
+            self.assertFalse(doctor.run(self.project))
+        text = "".join(output)
+        for expected in ("run sbx login", "devstral is not served", "agentlab setup", "server notes: program found",
+                         "this folder can be shared"):
+            self.assertIn(expected, text)
 
 class OpenAlex(unittest.TestCase):
     def test_tools_and_allowed_paths(self):

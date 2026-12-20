@@ -1,42 +1,23 @@
 {
-  "version": 2,
+  "version": 3,
+  "defaults": {
+    "engine": "llamacpp",
+    "model": "devstral",
+    "cpus": 2,
+    "memory_mb": 4096,
+    "context_tokens": 65536,
+    "egress": [],
+    "host_services": [
+      "localhost:17434"
+    ],
+    "kit_hosts": "block",
+    "block": [],
+    "folders": []
+  },
   "sandboxes": {
-    "claude": {
-      "engine": "llamacpp",
-      "model": "devstral",
-      "cpus": 2,
-      "memory_mb": 4096,
-      "context_tokens": 65536,
-      "egress": [],
-      "host_services": ["localhost:17434"],
-      "kit_hosts": "block",
-      "block": [],
-      "folders": []
-    },
-    "codex": {
-      "engine": "llamacpp",
-      "model": "devstral",
-      "cpus": 2,
-      "memory_mb": 4096,
-      "context_tokens": 65536,
-      "egress": [],
-      "host_services": ["localhost:17434"],
-      "kit_hosts": "block",
-      "block": [],
-      "folders": []
-    },
-    "opencode": {
-      "engine": "llamacpp",
-      "model": "devstral",
-      "cpus": 2,
-      "memory_mb": 4096,
-      "context_tokens": 65536,
-      "egress": [],
-      "host_services": ["localhost:17434"],
-      "kit_hosts": "block",
-      "block": [],
-      "folders": []
-    }
+    "claude": {},
+    "codex": {},
+    "opencode": {}
   },
   "policy": {
     "version": 2,
@@ -45,24 +26,7 @@
       "openalex__search_works": "approval",
       "openalex__get_work": "approval"
     },
-    "approval_ttl_seconds": 300,
-    "agents": {
-      "claude": {
-        "allow": [],
-        "approval": [],
-        "deny": []
-      },
-      "codex": {
-        "allow": [],
-        "approval": [],
-        "deny": []
-      },
-      "opencode": {
-        "allow": [],
-        "approval": [],
-        "deny": []
-      }
-    }
+    "approval_ttl_seconds": 300
   },
   "grafana": {
     "enabled": true,

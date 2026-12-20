@@ -35,6 +35,7 @@ def prepare(config):
     old = SOURCE / "lab.json"
     if not (old.is_file() and (SOURCE / "pyproject.toml").is_file()):
         shutil.copyfile(PACKAGE / "default-lab.json", config)
+        (HOME / "choose-model").touch()  # `agentlab run` asks which model to use
         print(f"Created {config} with the default settings.")
         return
     if (SOURCE / "run" / "session.json").exists():

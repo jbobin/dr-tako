@@ -1,13 +1,17 @@
 """The `agentlab` command: run agents in Docker Sandboxes under your approvals."""
 import argparse
+import json
+import os
 import subprocess
 import sys
 
 from agentlab import configure
+from agentlab import doctor
 from agentlab import lab
 from agentlab import paths
 from agentlab import session
 from agentlab import settings
+from agentlab import wizard
 
 def parser():
     top = argparse.ArgumentParser(prog="agentlab", description=__doc__)
@@ -21,6 +25,9 @@ def parser():
                      help=f"default: {session.DEFAULT_AGENT}")
     run.add_argument("--model", choices=session.MODELS, help="where the model runs (default: lab.json)")
     run.add_argument("--network", choices=list(session.NETWORKS), help="only what the model needs, or all the kit's hosts")
+    folder = run.add_mutually_exclusive_group()
+    folder.add_argument("--ro", action="store_true", help="share the current folder read only (default: read and write)")
+    folder.add_argument("--no-folder", action="store_true", help="do not share the current folder")
     run.add_argument("--no-terminals", action="store_true", help="do not open the agent window")
     run.add_argument("--no-browser", action="store_true", help="do not open Grafana")
 
@@ -33,6 +40,10 @@ def parser():
     approve = command(commands, "approve", "Answer approval requests as they arrive, or approve one by id")
     approve.add_argument("id", nargs="?")
     command(commands, "deny", "Deny a waiting request").add_argument("id")
+
+    command(commands, "setup", "Choose the model the agents use")
+    command(commands, "doctor", "Check what `run` needs and say how to fix it")
+    command(commands, "project", "Show (and create) this folder's own sandbox settings")
 
     command(commands, "status", "Show waiting requests and recent calls")
     command(commands, "halt", "Refuse every tool call and cancel waiting requests")
@@ -53,17 +64,36 @@ def parser():
     command(actions, "apply", "Push your hand edits of lab.json to the running lab")
     return top
 
+def project_settings(folder):
+    path = settings.project_file(folder)
+    if not path.exists():
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path.write_text(json.dumps({"project": folder, "defaults": {}, "sandboxes": {}}, indent=2) + "\n",
+                        encoding="utf-8")
+    print(f"{path}\nIts `defaults` (all agents) and `sandboxes` (one agent) override lab.json for {folder}.")
+
 def dispatch(args):
     paths.prepare(settings.PATH)
+    settings.upgrade()
     name = args.command
     if name == "sandboxes":
         if args.action == "ls":
             session.list_sandboxes()
         else:
             session.remove_named(args.names)
+    elif name == "setup":
+        wizard.choose_model()
+    elif name == "doctor":
+        if not doctor.run():
+            sys.exit(1)
+    elif name == "project":
+        project_settings(os.getcwd())
     elif name == "run":
+        if (paths.HOME / "choose-model").exists() and sys.stdin.isatty():
+            wizard.choose_model()
         session.start(args.agent, terminals=not args.no_terminals, browser=not args.no_browser,
-                      model=args.model, network=args.network)
+                      model=args.model, network=args.network, project=os.getcwd(),
+                      share=None if args.no_folder else "ro" if args.ro else "rw")
         session.approvals_here()
     elif name == "stop":
         session.stop(remove=args.remove)

@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import sys
+import tempfile
 import urllib.parse
 
 from agentlab import paths
@@ -25,6 +26,8 @@ DEFAULT_MODEL_ENGINES = {"claude": ("anthropic",), "codex": ("openai",), "openco
 BUILTIN_TOOLS = ("request_status",)  # every other tool comes from a server in lab.json
 POLICY_VERSION = 2
 MODES = ("allow", "approval", "deny")
+SANDBOX_FIELDS = ("engine", "model", "cpus", "memory_mb", "context_tokens", "egress", "host_services", "kit_hosts",
+                  "block", "folders")
 # A gateway tool is "<server>__<tool>". Server names have no "_", so the split is unambiguous.
 SERVER_NAME = r"[a-z0-9][a-z0-9-]{0,23}"
 EXTERNAL_TOOL = SERVER_NAME + r"__[A-Za-z0-9_-]{1,64}"
@@ -37,6 +40,11 @@ CHOICES = {
     "kit_hosts": ("keep", "block"),
     **{tool: ("allow", "deny") for tool in BUILTIN_TOOLS},
 }
+# Never shared, nor anything inside: the system and the programs you run from it.
+SYSTEM_TREES = ("/System", "/Library", "/Applications", "/usr", "/bin", "/sbin", "/opt", "/private/etc", "/private/var/db",
+                "/private/var/root")
+# Not shared as a whole, though a folder inside one may be: other programs keep their files there.
+SHARED_PARENTS = ("/private/tmp", "/private/var", "/private/var/tmp", "/private/var/folders", "/Volumes")
 PRIVATE_SUFFIXES = (".localhost", ".local", ".internal", ".home.arpa")
 
 def _exact(value, keys, where):
@@ -126,8 +134,11 @@ def shared_folder(entry, servers):
         raise ValueError(f"Shared folder is not an existing absolute directory: {text}")
     path, home = Path(text).resolve(), Path.home().resolve()
     refuse = f"This folder may not be shared: {text}"
-    if _inside(home, path) or str(path).lower().startswith("/system"):
+    if _inside(home, path) or any(_inside(path, Path(tree)) for tree in SYSTEM_TREES):
         raise ValueError(refuse + " (it is your home folder, above it, or a system folder).")
+    temporary = Path(tempfile.gettempdir())
+    if any(os.path.exists(parent) and os.path.samefile(path, parent) for parent in (*SHARED_PARENTS, temporary)):
+        raise ValueError(refuse + " (it holds other programs' temporary files or volumes; share a folder inside it).")
     for depth, parent in enumerate((path, *path.parents)):
         if os.path.samefile(parent, home):
             inner = path.parts[len(path.parts) - depth:]
@@ -141,8 +152,7 @@ def shared_folder(entry, servers):
 
 def validate_sandbox(agent, box, servers):
     where = f"sandboxes.{agent}"
-    _exact(box, {"engine", "model", "cpus", "memory_mb", "context_tokens", "egress",
-                 "kit_hosts", "block", "folders", "host_services"}, where)
+    _exact(box, SANDBOX_FIELDS, where)
     services = box["host_services"]
     if services not in ([], [MODEL_SERVICE]):
         raise ValueError(f'{where}.host_services must be [] or ["{MODEL_SERVICE}"], the model service.')
@@ -250,8 +260,8 @@ def validate_gateway(gateway):
 
 def validate(document):
     _exact(document, {"version", "sandboxes", "policy", "grafana", "servers", "gateway"}, "lab.json")
-    if type(document["version"]) is not int or document["version"] != 2:
-        raise ValueError("Expected lab.json version 2.")
+    if type(document["version"]) is not int or document["version"] != 3:
+        raise ValueError("Expected lab.json version 3.")
     validate_servers(document["servers"])
     _exact(document["sandboxes"], AGENTS, "sandboxes")
     for agent, box in document["sandboxes"].items():
@@ -263,8 +273,82 @@ def validate(document):
     validate_grafana(document["grafana"])
     return document
 
+def _objects(value, where):
+    if not isinstance(value, dict) or any(not isinstance(item, dict) for item in value.values()):
+        raise ValueError(f"{where} must be an object of objects.")
+    return value
+
+def expand(document):
+    """The file form, where each sandbox lists only what differs from `defaults`, to the full form the code uses.
+    Version 2 files are already full."""
+    if not isinstance(document, dict):
+        return document
+    document = dict(document)
+    if document.get("version") == 2:
+        document["version"] = 3
+    if "defaults" in document:
+        defaults = document.pop("defaults")
+        if not isinstance(defaults, dict):
+            raise ValueError("defaults must be an object.")
+        given = _objects(document.get("sandboxes", {}), "sandboxes")
+        document["sandboxes"] = {**given, **{agent: {**defaults, **given.get(agent, {})} for agent in AGENTS}}
+    policy = document.get("policy")
+    if isinstance(policy, dict):
+        given = _objects(policy.get("agents", {}), "policy.agents")
+        empty = {agent: {**{mode: [] for mode in MODES}, **given.get(agent, {})} for agent in AGENTS}
+        document["policy"] = {**policy, "agents": {**given, **empty}}
+    return document
+
+def compact(document):
+    """The reverse of expand: the most common value of each sandbox field becomes its default."""
+    boxes = document["sandboxes"]
+    values = {key: [json.dumps(boxes[agent][key]) for agent in AGENTS] for key in SANDBOX_FIELDS}
+    defaults = {key: json.loads(max(found, key=found.count)) for key, found in values.items()}
+    agents = {agent: {mode: names for mode, names in modes.items() if names}
+              for agent, modes in document["policy"]["agents"].items()}
+    policy = {key: value for key, value in document["policy"].items() if key != "agents"}
+    if any(agents.values()):
+        policy["agents"] = {agent: modes for agent, modes in agents.items() if modes}
+    return {"version": 3, "defaults": defaults,
+            "sandboxes": {agent: {key: value for key, value in boxes[agent].items() if value != defaults[key]}
+                          for agent in AGENTS},
+            "policy": policy, **{key: document[key] for key in ("grafana", "gateway", "servers")}}
+
 def load(path=None):
-    return validate(json.loads(Path(path or PATH).read_text(encoding="utf-8")))
+    return validate(expand(json.loads(Path(path or PATH).read_text(encoding="utf-8"))))
+
+def upgrade():
+    """Rewrite a version 2 file in the short form, keeping a copy."""
+    if json.loads(PATH.read_text(encoding="utf-8")).get("version") != 2:
+        return
+    document = load()
+    shutil.copyfile(PATH, PATH.with_name(PATH.name + ".v2"))
+    save(document)
+    print(f"Rewrote {PATH} in the shorter version 3 form. The old file is {PATH.name}.v2.")
+
+# --- per-project settings ---------------------------------------------------
+
+def project_file(project):
+    """Kept in your data folder, never in the project: the agent can write there."""
+    name = re.sub(r"[^A-Za-z0-9._-]", "-", Path(project).name)[:40] or "root"
+    return paths.HOME / "projects" / f"{name}-{hashlib.sha256(str(project).encode()).hexdigest()[:8]}.json"
+
+def project_overrides(project, agent):
+    """Sandbox fields this project changes, for one agent."""
+    path = project_file(project)
+    if not path.exists():
+        return {}
+    document = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(document, dict) or not set(document) <= {"project", "defaults", "sandboxes"}:
+        raise ValueError(f"{path} may only contain project, defaults and sandboxes.")
+    boxes = _objects(document.get("sandboxes", {}), f"{path}: sandboxes")
+    defaults = document.get("defaults", {})
+    if not isinstance(defaults, dict) or not set(boxes) <= set(AGENTS):
+        raise ValueError(f"{path}: defaults must be an object, and sandboxes may only name {', '.join(AGENTS)}.")
+    overrides = {**defaults, **boxes.get(agent, {})}
+    if not set(overrides) <= set(SANDBOX_FIELDS):
+        raise ValueError(f"{path}: sandbox settings are {', '.join(SANDBOX_FIELDS)}.")
+    return overrides
 
 def revision(document):
     return hashlib.sha256(json.dumps(document, sort_keys=True).encode()).hexdigest()[:12]
@@ -272,7 +356,7 @@ def revision(document):
 def save(document):
     validate(document)
     temporary = PATH.with_name(PATH.name + ".tmp")
-    temporary.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    temporary.write_text(json.dumps(compact(document), indent=2) + "\n", encoding="utf-8")
     os.replace(temporary, PATH)
 
 def leaves(document, prefix=""):

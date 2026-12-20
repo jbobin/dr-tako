@@ -4,14 +4,15 @@ Claude Code, Codex and OpenCode in Docker Sandboxes, Grafana for supervision, co
 
 ```sh
 pip install .            # once, from the source folder: adds the `agentlab` command
-agentlab run             # OpenCode (default), Grafana (opened in your browser), an agent Terminal; approvals are asked here
-agentlab run claude      # Claude Code instead
-agentlab run codex       # Codex instead
-agentlab stop            # stop everything and write logs/<session>/summary.md and session.jsonl
-agentlab stop --remove   # also delete the sandboxes, including any work inside them
+agentlab doctor          # check what is missing and how to fix it
+cd ~/code/my-project
+agentlab run             # OpenCode, working on this folder; or: run claude, run codex
+agentlab stop            # from another terminal: stop everything and write the session log
 ```
 
-The commands work from any folder; `agentlab --help` lists them all. Your settings and data are in `~/.agentlab/` (set `AGENTLAB_HOME` for another place), created at the first command. `lab.json` below means `~/.agentlab/lab.json`. To work on the code, install with `pip install -e .` instead. `agentlab run` stays open to ask for approvals, so run `agentlab stop` from another terminal. Ctrl+C there closes only the approvals view. It accepts `--no-terminals` (no agent window) and `--no-browser`. Full reference: [DOCUMENTATION.md](docs/DOCUMENTATION.md).
+**`run` shares the folder you are in with the agent, read and write**, at the same path, and the agent starts there. Add `--ro` to share it read only, or `--no-folder` to share nothing. System folders, your home folder, hidden folders and the lab's own folders are refused. Treat what the agent changed as untrusted until you have reviewed it. Each folder gets its own sandbox.
+
+`run` opens Grafana in your browser and an agent Terminal, then stays open to ask for approvals (Ctrl+C there closes only the approvals view). It also accepts `--no-terminals` and `--no-browser`. The first run asks which model to use; `agentlab setup` asks again. Your settings and data are in `~/.agentlab/` (set `AGENTLAB_HOME` for another place): `lab.json` below means the file there. `agentlab --help` lists every command. Full reference: [DOCUMENTATION.md](docs/DOCUMENTATION.md).
 
 ## Use your own account or gateway
 
@@ -62,7 +63,7 @@ Then try the example server: *"Search OpenAlex for papers on sparse blind source
 
 ## Examples
 
-Each example says what to change and what to run. In the `lab.json` snippets, change only the fields shown and keep the others. A changed `sandboxes` field takes effect at the next start, in a new sandbox.
+Each example says what to change and what to run. `lab.json` gives every agent the settings in `defaults`; an entry under `sandboxes` lists only what differs for one agent. In the snippets, change only the fields shown. A changed `sandboxes` field takes effect at the next start, in a new sandbox.
 
 ### 1. Search papers with a local model, with no internet in the sandbox
 
@@ -101,27 +102,30 @@ agentlab stop           # if a session is running
 agentlab run codex --model openai
 ```
 
-### 4. Let the agent work on a project folder
+### 4. Review a project without letting the agent change it
 
-Share the project read-only and give it a second folder for its output:
+Share the project read only, with a second folder for what it writes:
+
+Under `sandboxes`:
 
 ```json
-"opencode": {"folders": ["/Users/you/project:ro", "/Users/you/results:rw"]}
+"opencode": {"folders": ["/Users/you/results:rw"]}
 ```
 
 ```sh
 mkdir -p /Users/you/results
-agentlab run
+cd /Users/you/project
+agentlab run --ro
 ```
 
 Then ask: *"Read /Users/you/project and write a summary to /Users/you/results/summary.md."* Treat what it wrote as untrusted before you run any of it.
 
 ### 5. Let the agent install Python packages
 
-Open the two hosts `pip` needs, and nothing else:
+Open the two hosts `pip` needs, and nothing else. For one project only, run `agentlab project` in its folder and put this in the file it shows; for all projects, put it in `lab.json`:
 
 ```json
-"opencode": {"egress": ["pypi.org:443", "files.pythonhosted.org:443"]}
+"sandboxes": {"opencode": {"egress": ["pypi.org:443", "files.pythonhosted.org:443"]}}
 ```
 
 Installed packages run inside the sandbox only. Grafana lists both hosts under allowed destinations.
@@ -132,9 +136,8 @@ Let OpenCode read a paper's record without asking, and forbid Codex to search:
 
 ```json
 "agents": {
-  "claude":   {"allow": [], "approval": [], "deny": []},
-  "codex":    {"allow": [], "approval": [], "deny": ["openalex__search_works"]},
-  "opencode": {"allow": ["openalex__get_work"], "approval": [], "deny": []}
+  "codex":    {"deny": ["openalex__search_works"]},
+  "opencode": {"allow": ["openalex__get_work"]}
 }
 ```
 
@@ -171,12 +174,14 @@ agentlab config apply                   # after editing lab.json by hand, while 
 
 | Section | Contents | Takes effect |
 |---|---|---|
-| `sandboxes` | engine, model, cpus, memory, context, `egress`, `host_services`, `kit_hosts`, `block`, `folders` | next start |
+| `defaults`, `sandboxes` | engine, model, cpus, memory, context, `egress`, `host_services`, `kit_hosts`, `block`, `folders` | next start |
 | `policy` | tool permissions (shared, with per-agent overrides) and how long an approval waits | immediately |
 | `servers` | gateway server commands; edited by hand only | next start |
 | `grafana` | port, refresh, time range, retention, hidden panels, alert thresholds | immediately (`enabled`: next start) |
 
 Engines `openai`, `anthropic` and `gateway` are covered in [Use your own account or gateway](#use-your-own-account-or-gateway). `gateway` in `lab.json` is edited by hand only.
+
+**Per-project settings:** `agentlab project`, run in a folder, creates a file in `~/.agentlab/projects/` whose `defaults` and `sandboxes` override `lab.json` when you run there. It is deliberately not inside the project, where the agent could edit it to give itself more access. Permissions are not per project.
 
 Grafana is at `http://127.0.0.1:3001`, user `admin`, password in `~/.agentlab/grafana-password`.
 
@@ -209,9 +214,9 @@ Limits: no request contents or URLs, and no byte count per destination. Bytes an
 
 ## Share a folder
 
-An agent sees none of your files unless you list a folder for it.
+An agent sees the folder you run `agentlab` in, and any folder you list for it. It sees nothing else of yours.
 
-1. Pick a folder, for example one holding a project. In `lab.json`, add it to the agent you start, with `:ro` (read only) or `:rw` (read and write):
+1. To add a folder besides the current one, list it under `sandboxes` in `lab.json` for the agent you start (or under `defaults` for all), with `:ro` (read only) or `:rw` (read and write):
    ```json
    "opencode": {
      "folders": ["/Users/you/project:ro", "/Users/you/results:rw"]
@@ -225,7 +230,7 @@ An agent sees none of your files unless you list a folder for it.
    sbx exec <sandbox> touch /Users/you/project/test    # must fail for :ro
    ```
 
-**Refused:** `/`, your home folder or above, `/System`, hidden folders and `~/Library`, the lab's code and `~/.agentlab/`, the Python that runs it, and gateway server folders.
+**Refused:** `/`, your home folder or above, system folders (`/System`, `/Library`, `/Applications`, `/usr`, `/opt`, `/etc` and the like), the shared temporary folders themselves, hidden folders and `~/Library`, the lab's code and `~/.agentlab/`, the Python that runs it, and gateway server folders.
 
 If every folder is `:ro`, the sandbox also gets an empty scratch folder (`~/.agentlab/run/workspaces/<sandbox>`), because `sbx` needs one writable folder.
 
@@ -325,6 +330,7 @@ agentlab resume
 | `agentlab/configure.py`, `assistant.py` | LLM proposals and applying changes |
 | `agentlab/settings.py` | `lab.json` validation |
 | `agentlab/paths.py` | where your data lives; first-run setup |
+| `agentlab/wizard.py`, `doctor.py` | `agentlab setup` and `agentlab doctor` |
 | `agentlab/sandboxes.py` | the `sbx` adapter |
 | `agentlab/lab.py` | policy, approvals, audit database, MCP server |
 | `agentlab/gateway.py`, `agentlab/servers/` | upstream MCP servers, and the OpenAlex example |

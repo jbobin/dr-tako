@@ -1,0 +1,97 @@
+"""Check what `agentlab run` needs, and say how to fix what is missing."""
+import json
+import os
+from pathlib import Path
+import shutil
+
+from agentlab import gateway
+from agentlab import sandboxes
+from agentlab import settings
+
+def sbx_checks():
+    """(state, text) pairs; state is "ok", "warn" or "fail"."""
+    if not shutil.which("sbx"):
+        yield "fail", "Docker Sandboxes (sbx) is not installed: https://docs.docker.com/sandboxes-cli/install/"
+        return
+    report = sandboxes.cli("sbx", "diagnose", "--json", capture=True, check=False, timeout=120)
+    checks = json.loads(report.stdout)["checks"]
+    bad = [check for check in checks if check["status"] in ("fail", "warn")]
+    for check in bad:
+        hint = check.get("hint") or "see `sbx diagnose`"
+        yield check["status"], f"sbx, {check['name']}: {check['message']}. {hint}"
+    if not bad:
+        version = next((check["message"] for check in checks if check["id"] == "binary-version"), "?")
+        yield "ok", f"sbx {version}: daemon healthy, signed in"
+    forwarding = sandboxes.get_setting("ssh.agentForwardingEnabled").lower()
+    if forwarding != "false":
+        yield "fail", ("SSH agent forwarding is on: sbx settings set ssh.agentForwardingEnabled false "
+                       "&& sbx daemon restart")
+    else:
+        yield "ok", "SSH agent forwarding is off"
+
+def docker_checks(document):
+    if not document["grafana"]["enabled"]:
+        return
+    for command, problem in ((("docker", "info"), "Docker is not running: start Docker Desktop or the daemon"),
+                             (("docker", "compose", "version"), "Docker Compose is missing: install the plugin")):
+        try:
+            done = sandboxes.cli(*command, capture=True, check=False, timeout=60).returncode == 0
+        except (OSError, ValueError):
+            done = False
+        yield ("ok", " ".join(command) + " works") if done else ("fail", problem)
+
+def model_checks(document):
+    served = {}
+    for agent, box in document["sandboxes"].items():
+        engine, model = box["engine"], box["model"]
+        if engine in settings.LOCAL_ENGINES:
+            served.setdefault(engine, sandboxes.get_models(engine))
+            if model in served[engine] or f"{model}:latest" in served[engine]:
+                yield "ok", f"{agent}: {model} is served at {sandboxes.ENDPOINTS[engine]}"
+            else:
+                yield "fail", (f"{agent}: {model} is not served at {sandboxes.ENDPOINTS[engine]}: start it, "
+                               "or run `agentlab setup`")
+        elif engine == "gateway":
+            yield "ok", f"{agent}: company gateway (its key: sbx secret set {sandboxes.GATEWAY_PROVIDER})"
+        else:
+            yield "ok", (f"{agent}: your {engine} account. Sign in inside the agent, or once: "
+                         f"sbx secret set {engine}")
+
+def server_checks(document):
+    for name, server in document["servers"].items():
+        program = settings.resolve_command(server["command"])[0]
+        if not os.path.isabs(program) or not os.access(program, os.X_OK):
+            yield "fail", f"server {name}: {server['command'][0]} is not an executable program"
+            continue
+        try:
+            gateway.secrets_for(name)
+            yield "ok", f"server {name}: program found"
+        except ValueError as error:
+            yield "fail", f"server {name}: {error}"
+
+def folder_check(folder):
+    try:
+        settings.shared_folder(f"{folder}:rw", settings.load()["servers"])
+        yield "ok", f"this folder can be shared: {folder}"
+    except ValueError as error:
+        yield "warn", f"this folder cannot be shared ({error}) Use `agentlab run --no-folder` here."
+
+def run(folder=None):
+    """Print every check. True when nothing failed."""
+    try:
+        document = settings.load()
+        results = [("ok", f"{settings.PATH} is valid")]
+    except (OSError, ValueError) as error:
+        document, results = None, [("fail", f"{settings.PATH}: {error}")]
+    groups = [sbx_checks()]
+    if document:
+        groups += [docker_checks(document), model_checks(document), server_checks(document),
+                   folder_check(folder or Path.cwd())]
+    for group in groups:
+        try:
+            results.extend(group)
+        except Exception as error:  # one broken check must not hide the others
+            results.append(("fail", f"check failed: {type(error).__name__}: {error}"[:300]))
+    for state, text in results:
+        print({"ok": "ok    ", "warn": "warn  ", "fail": "FAIL  "}[state] + text)
+    return all(state != "fail" for state, _ in results)
