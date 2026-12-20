@@ -1,0 +1,443 @@
+#!/usr/bin/env python3
+"""Policy engine, approvals, audit database and the MCP server sandboxes use: a gateway to your tool servers."""
+import argparse
+import contextlib
+import json
+import os
+from pathlib import Path
+import secrets
+import sqlite3
+import sys
+import termios
+import time
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))  # sbx runs this file with `python -I`
+from agentlab import gateway
+from agentlab import settings
+
+STATE = ROOT / ".state"
+DB = STATE / "lab.sqlite"
+PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
+MAX_PENDING = 5            # gateway approvals waiting, per agent
+MAX_APPROVAL_ARGS = 8000   # a supervisor must be able to read what they approve
+MAX_LOGGED_ARGS = 2000
+NEW_COLUMNS = ("tool TEXT", "args TEXT", "agent TEXT", "decided REAL")
+
+def _tool(name, description, **properties):
+    schema = {"type": "object", "properties": properties, "additionalProperties": False}
+    if properties:
+        schema["required"] = list(properties)
+    return {"name": name, "description": description, "inputSchema": schema}
+
+TOOLS = [_tool("request_status", "Check an approval request; an approved call runs now and its result is returned.",
+               id={"type": "string"})]
+
+@contextlib.contextmanager
+def database():
+    STATE.mkdir(mode=0o700, exist_ok=True)
+    os.close(os.open(DB, os.O_CREAT | os.O_RDWR, 0o600))
+    conn = sqlite3.connect(DB, timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.executescript("""
+        CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), halted INTEGER);
+        INSERT OR IGNORE INTO state (id,halted) VALUES(1,0);
+        CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, status TEXT, created REAL, session TEXT);
+        CREATE TABLE IF NOT EXISTS policy (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, document TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, time REAL, actor TEXT, action TEXT, detail TEXT);
+        """)
+        conn.execute("BEGIN IMMEDIATE")
+        present = {row["name"] for row in conn.execute("PRAGMA table_info(requests)")}
+        for column in NEW_COLUMNS:
+            if column.split()[0] not in present:
+                conn.execute(f"ALTER TABLE requests ADD COLUMN {column}")
+        stored = conn.execute("SELECT revision, document FROM policy WHERE id=1").fetchone()
+        if not stored:
+            conn.execute("INSERT INTO policy VALUES(1,1,?)", (json.dumps(settings.load()["policy"]),))
+        elif json.loads(stored["document"]).get("version") != settings.POLICY_VERSION:
+            # A database from an earlier format: take the policy in lab.json and drop what was waiting.
+            cancel_pending(conn, "policy format changed")
+            conn.execute("UPDATE policy SET revision=?,document=? WHERE id=1",
+                         (stored["revision"] + 1, json.dumps(settings.load()["policy"])))
+            event(conn, "supervisor", "policy_updated", {"revision": stored["revision"] + 1, "reason": "format changed"})
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+def event(c, actor, action, detail):
+    c.execute("INSERT INTO events(time,actor,action,detail) VALUES(?,?,?,?)",
+              (time.time(), actor, action, json.dumps(detail, ensure_ascii=True)))
+
+def runtime_event(action, detail):
+    with database() as c:
+        event(c, "runtime", action, detail)
+
+def current_policy(c):
+    row = c.execute("SELECT revision, document FROM policy WHERE id=1").fetchone()
+    document = json.loads(row["document"])
+    return row["revision"], settings.validate_policy(document)
+
+def effective_mode(policy, tool, agent=None):
+    """An agent's override, else the shared mode. Unlisted tools, and gateway tools without an agent, are denied."""
+    if tool not in policy["tools"] or (agent is None and tool not in settings.BUILTIN_TOOLS):
+        return "deny"
+    for mode, names in policy["agents"].get(agent, {}).items():
+        if tool in names:
+            return mode
+    return policy["tools"][tool]
+
+def expire(c, policy):
+    cutoff = time.time() - policy["approval_ttl_seconds"]
+    # Unanswered requests, and approvals the agent never collected.
+    query = "SELECT id FROM requests WHERE (status='pending' AND created < ?) OR (status='approved' AND decided < ?)"
+    for row in c.execute(query, (cutoff, cutoff)).fetchall():
+        c.execute("UPDATE requests SET status='expired' WHERE id=?", (row["id"],))
+        event(c, "policy", "expired", {"id": row["id"]})
+
+def cancel_pending(c, reason=None):
+    rows = c.execute("SELECT id FROM requests WHERE status IN ('pending','approved')").fetchall()
+    c.execute("UPDATE requests SET status='cancelled' WHERE status IN ('pending','approved')")
+    if reason:
+        for row in rows:
+            event(c, "policy", "cancelled", {"id": row["id"], "reason": reason})
+
+def snapshot():
+    with database() as c:
+        revision, policy = current_policy(c)
+        expire(c, policy)
+        state = dict(c.execute("SELECT halted FROM state").fetchone())
+        pending = [dict(row) for row in c.execute("SELECT * FROM requests WHERE status='pending' ORDER BY created")]
+        for row in pending:
+            row["args"] = json.loads(row["args"]) if row["args"] else None
+            row["expires_at"] = row["created"] + policy["approval_ttl_seconds"]
+        events = [dict(row) for row in c.execute("SELECT * FROM events ORDER BY id DESC LIMIT 50")]
+        for row in events:
+            row["detail"] = json.loads(row["detail"])
+    return {"state": state, "policy": policy, "revision": revision, "pending": pending, "events": events}
+
+def update_policy(document, expected_revision):
+    settings.validate_policy(document)
+    with database() as c:
+        revision, old = current_policy(c)
+        if revision != expected_revision:
+            raise ValueError("Policy changed in another session. Refresh and try again.")
+        if document == old:
+            return revision
+        expire(c, old)
+        cancel_pending(c, "policy changed")
+        c.execute("UPDATE policy SET revision=?,document=? WHERE id=1", (revision + 1, json.dumps(document)))
+        event(c, "supervisor", "policy_updated", {"revision": revision + 1, "before": old, "after": document})
+    return revision + 1
+
+def _new_request(c, tool, args, session, agent):
+    request = secrets.token_hex(8)
+    c.execute("INSERT INTO requests (id,status,created,session,tool,args,agent) VALUES(?,?,?,?,?,?,?)",
+              (request, "pending", time.time(), session, tool, json.dumps(args), agent))
+    return request
+
+# --- gateway tools ----------------------------------------------------------
+
+def _record(c, tool, args, session, revision, **outcome):
+    """Audit a gateway call: capped arguments and result size, never result contents."""
+    event(c, "agent", tool, {"revision": revision, "session": session,
+                             "arguments": json.dumps(args)[:MAX_LOGGED_ARGS], **outcome})
+
+def _run(pool, tool, args):
+    server, name = tool.split("__", 1)
+    try:
+        answer = pool.use(server, lambda upstream: upstream.call(name, args))
+    except ValueError as error:
+        return {"error": str(error)}, {"error": str(error)[:300]}
+    size = len(json.dumps(answer))
+    failed = {"error": "the tool reported a failure"} if answer.get("isError") else {}
+    return {"upstream": answer}, {"status": "applied", "result_bytes": size, **failed}
+
+def external(tool, args, pool, session, agent):
+    with database() as c:
+        revision, policy = current_policy(c)
+        expire(c, policy)
+        known = tool in policy["tools"]
+        mode = effective_mode(policy, tool, agent)
+        refused = None
+        if not known or mode == "deny":
+            refused = "denied by policy"
+        elif c.execute("SELECT halted FROM state").fetchone()[0]:
+            refused = "the lab is halted"
+        elif mode == "approval":
+            waiting = c.execute("SELECT COUNT(*) FROM requests WHERE status='pending' AND agent=?",
+                                (agent,)).fetchone()[0]
+            if waiting >= MAX_PENDING:
+                refused = "too many requests are waiting for approval"
+            elif len(json.dumps(args)) > MAX_APPROVAL_ARGS:
+                refused = "arguments are too long to be approved"
+        if refused:
+            _record(c, tool if known else "unknown_tool", args, session, revision, error=refused)
+            return {"error": refused}
+        if mode == "approval":
+            request = _new_request(c, tool, args, session, agent)
+            _record(c, tool, args, session, revision, status="pending", id=request)
+            return {"id": request, "status": "pending", "next": "Call request_status with this id after approval.",
+                    "expires_in_seconds": policy["approval_ttl_seconds"]}
+    # Outside the transaction: an upstream call must not lock the database.
+    result, outcome = _run(pool, tool, args)
+    with database() as c:
+        _record(c, tool, args, session, revision, **outcome)
+    return result
+
+def request_status(args, pool, session, agent):
+    """Report on a request. An approved call runs here, exactly once, in the sandbox that asked."""
+    with database() as c:
+        revision, policy = current_policy(c)
+        expire(c, policy)
+        row = error = None
+        if effective_mode(policy, "request_status", agent) == "deny":
+            error = "denied by policy"
+        elif set(args) != {"id"} or not isinstance(args["id"], str):
+            error = "invalid tool arguments"
+        else:
+            row = c.execute("SELECT * FROM requests WHERE id=? AND session IS ?", (args["id"], session)).fetchone()
+            error = None if row else "unknown request"
+        if error:
+            _record(c, "request_status", args, session, revision, error=error)
+            return {"error": error}
+        request = row["id"]
+        if row["status"] != "approved":
+            return {"id": request, "tool": row["tool"], "status": row["status"]}
+        if effective_mode(policy, row["tool"], agent) == "deny" or c.execute("SELECT halted FROM state").fetchone()[0]:
+            c.execute("UPDATE requests SET status='cancelled' WHERE id=?", (request,))
+            return {"id": request, "tool": row["tool"], "status": "cancelled"}
+        c.execute("UPDATE requests SET status='running' WHERE id=?", (request,))
+    tool, args = row["tool"], json.loads(row["args"])
+    result, outcome = _run(pool, tool, args)
+    with database() as c:
+        c.execute("UPDATE requests SET status=? WHERE id=?", ("failed" if "error" in outcome else "done", request))
+        _record(c, tool, args, session, revision, id=request, **outcome)
+    return result
+
+def refuse_unknown(args, session):
+    with database() as c:
+        revision, _ = current_policy(c)
+        _record(c, "unknown_tool", args, session, revision, error="denied by policy")
+    return {"error": "denied by policy"}
+
+def decide(request, approve):
+    with database() as c:
+        revision, policy = current_policy(c)
+        expire(c, policy)
+        state = c.execute("SELECT * FROM state").fetchone()
+        row = c.execute("SELECT * FROM requests WHERE id=?", (request,)).fetchone()
+        if not row or row["status"] != "pending":
+            raise ValueError("Request is missing, expired or already resolved.")
+        if approve and (effective_mode(policy, row["tool"], row["agent"]) != "approval" or state["halted"]):
+            raise ValueError("Action no longer satisfies policy.")
+        status = "approved" if approve else "denied"  # the call itself runs when the agent collects it
+        c.execute("UPDATE requests SET status=?, decided=? WHERE id=?", (status, time.time(), request))
+        event(c, "supervisor", status, {"id": request, "revision": revision, "session": row["session"],
+                                        "agent": row["agent"], "tool": row["tool"]})
+    return status
+
+def halted():
+    with database() as c:
+        return bool(c.execute("SELECT halted FROM state").fetchone()[0])
+
+def halt():
+    with database() as c:
+        c.execute("UPDATE state SET halted=1 WHERE id=1")
+        cancel_pending(c)
+        event(c, "supervisor", "halt", {})
+
+def resume():
+    with database() as c:
+        if c.execute("SELECT halted FROM state WHERE id=1").fetchone()[0]:
+            c.execute("UPDATE state SET halted=0 WHERE id=1")
+            cancel_pending(c)
+            event(c, "supervisor", "resume", {})
+
+# --- MCP over stdio ---------------------------------------------------------
+
+class Session:
+    """One sandbox's connection: who it is, and the upstream servers it has started."""
+    def __init__(self, label=None, agent=None):
+        self.label, self.agent = label, agent
+        self.pool = gateway.Pool(settings.load()["servers"] if agent else {})
+
+    def tools(self):
+        with database() as c:
+            _, policy = current_policy(c)
+        listed = list(TOOLS)
+        for server in self.pool.commands:
+            allowed = {name for name in policy["tools"]
+                       if name.startswith(server + "__") and effective_mode(policy, name, self.agent) != "deny"}
+            if not allowed:
+                continue
+            try:
+                offered = self.pool.use(server, lambda upstream: upstream.tools())
+            except ValueError as error:
+                runtime_event("server_failed", {"server": server, "session": self.label, "error": str(error)[:300]})
+                continue
+            listed += [{"name": f"{server}__{tool['name']}", "description": str(tool.get("description", ""))[:2000],
+                        "inputSchema": tool.get("inputSchema", {"type": "object"})}
+                       for tool in offered if f"{server}__{tool['name']}" in allowed]
+        return listed
+
+    def call(self, tool, args):
+        """Return an MCP tool result."""
+        if not isinstance(args, dict):
+            result = {"error": "invalid arguments"}
+        elif isinstance(tool, str) and "__" in tool:
+            result = external(tool, args, self.pool, self.label, self.agent)
+        elif tool == "request_status":
+            result = request_status(args, self.pool, self.label, self.agent)
+        else:
+            result = refuse_unknown(args, self.label)
+        if "upstream" in result:
+            return result["upstream"]
+        return {"content": [{"type": "text", "text": json.dumps(result)}], "isError": "error" in result}
+
+INSTRUCTIONS = ("These tools run outside the sandbox. To get data from a service they cover, call the tool "
+                "instead of fetching its URL: the sandbox has no route to it.")
+
+def rpc(message, session):
+    method, params = message.get("method"), message.get("params", {})
+    if not isinstance(params, dict):
+        raise ValueError("Invalid params")
+    if method == "initialize":
+        version = params.get("protocolVersion")
+        return {"protocolVersion": version if version in PROTOCOLS else PROTOCOLS[-1], "capabilities": {"tools": {}},
+                "serverInfo": {"name": "agent-lab", "version": "0.5.0"},
+                "instructions": INSTRUCTIONS}
+    if method == "ping":
+        return {}
+    if method == "tools/list":
+        return {"tools": session.tools()}
+    if method == "tools/call":
+        return session.call(params.get("name"), params.get("arguments", {}))
+    raise LookupError("Method not found")
+
+def mcp(label=None, agent=None):
+    session = Session(label, agent)
+    try:
+        for line in sys.stdin.buffer:
+            if len(line) > 65536:
+                continue
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(message, dict) or "id" not in message:
+                continue
+            response = {"jsonrpc": "2.0", "id": message["id"]}
+            try:
+                response["result"] = rpc(message, session)
+            except LookupError:
+                response["error"] = {"code": -32601, "message": "Method not found"}
+            except Exception:
+                response["error"] = {"code": -32603, "message": "Request failed"}
+            print(json.dumps(response), flush=True)
+    finally:
+        session.pool.close()
+
+def watch(confirm=input, interval=1.0):
+    """The approvals window: show each waiting request in full and ask. Only "y" approves."""
+    session_file = ROOT / "run" / "session.json"
+    in_session, skipped = session_file.exists(), set()
+    print("APPROVALS. Requests from the agents appear here. Ctrl+C closes this view.")
+    with database() as c:
+        _, policy = current_policy(c)
+    asking = {tool for tool, mode in policy["tools"].items() if mode == "approval"}
+    asking.update(tool for modes in policy["agents"].values() for tool in modes["approval"])
+    print("Waiting. Nothing to do until an agent asks. Tools that need approval: "
+          + (", ".join(sorted(asking)) or "none"))
+    while not in_session or session_file.exists():
+        for row in snapshot()["pending"]:
+            if row["id"] in skipped:
+                continue
+            # json.dumps escapes control characters, so arguments cannot rewrite the screen.
+            print(f"\n{row['agent'] or 'unknown agent'} asks for {row['tool']}  (id {row['id']}, "
+                  f"expires in {max(0, int(row['expires_at'] - time.time()))}s)")
+            print(json.dumps(row["args"], indent=2))
+            print("This call runs on your Mac.")
+            if sys.stdin.isatty():
+                termios.tcflush(sys.stdin, termios.TCIFLUSH)  # keys typed earlier must not decide this
+            answer = confirm("Approve? [y = approve, n = deny, Enter = skip] ").strip().lower()
+            if answer not in ("y", "n"):
+                skipped.add(row["id"])
+                print("Skipped; it stays pending until it expires.")
+            else:
+                try:
+                    print(decide(row["id"], answer == "y"))
+                except ValueError as error:
+                    print(error)
+            print("Waiting.")
+        time.sleep(interval)
+    print("The session ended.")
+
+def server_tools(name):
+    """Print what a configured server offers, ready to copy into policy.tools."""
+    servers = settings.load()["servers"]
+    if name not in servers:
+        raise ValueError(f"No server '{name}' in lab.json.")
+    pool = gateway.Pool(servers)
+    try:
+        for tool in pool.use(name, lambda upstream: upstream.tools()):
+            first = (str(tool.get("description") or "").splitlines() or [""])[0]
+            print(f'"{name}__{tool["name"]}": "approval",   # {first}')
+    finally:
+        pool.close()
+
+# --- command line -----------------------------------------------------------
+
+def status():
+    data = snapshot()
+    state = data["state"]
+    print(f"Tool calls: {'HALTED' if state['halted'] else 'ACTIVE'}")
+    print(f"Policy revision: {data['revision']}")
+    print("\nPending approvals")
+    for row in data["pending"]:
+        print(f"  {row['id']}  {row['agent'] or ''} {row['tool']} {json.dumps(row['args'])}  (expires in {max(0, int(row['expires_at'] - time.time()))}s)")
+    print("\nRecent audit events")
+    for row in reversed(data["events"][:15]):
+        print(f"  {time.strftime('%H:%M:%S', time.localtime(row['time']))}  {row['actor']:10} {row['action']:20} {json.dumps(row['detail'])}")
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=["status", "watch", "approve", "deny", "halt", "resume", "tools", "mcp"])
+    parser.add_argument("request", nargs="?", help="Request ID for approve or deny; server name for tools")
+    parser.add_argument("--agent", choices=settings.AGENTS, help=argparse.SUPPRESS)
+    parser.add_argument("--agent-label", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.command == "status":
+        status()
+    elif args.command == "watch":
+        try:
+            watch()
+        except (KeyboardInterrupt, EOFError):
+            print()
+    elif args.command in {"approve", "deny"}:
+        if not args.request:
+            parser.error("Provide the request ID.")
+        print(decide(args.request, args.command == "approve"))
+    elif args.command == "tools":
+        if not args.request:
+            parser.error("Provide the server name.")
+        server_tools(args.request)
+    elif args.command == "halt":
+        halt()
+        print("Tool calls halted; pending approvals cancelled.")
+    elif args.command == "resume":
+        resume()
+        print("Tool calls active; cancelled requests remain cancelled.")
+    else:
+        mcp(args.agent_label, args.agent)
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError) as error:
+        print(f"Error: {error}", file=sys.stderr)
+        sys.exit(1)

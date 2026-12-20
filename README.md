@@ -1,0 +1,333 @@
+# Agent Lab
+
+Claude Code, Codex and OpenCode in Docker Sandboxes, Grafana for supervision, configured by `lab.json`. The agents get supervised MCP tools from any MCP server you plug into the gateway.
+
+```sh
+./start.sh            # OpenCode (default), Grafana (opened in your browser), an agent Terminal; approvals are asked here
+./start.sh claude     # Claude Code instead
+./start.sh codex      # Codex instead
+./stop.sh             # stop everything and write logs/<session>/summary.md and session.jsonl
+./stop.sh --remove    # also delete the sandboxes, including any work inside them
+```
+
+`start.sh` stays open to ask for approvals, so run `./stop.sh` from another terminal. Ctrl+C there closes only the approvals view. It accepts `--no-terminals` (no agent window) and `--no-browser`. Full reference: [DOCUMENTATION.md](docs/DOCUMENTATION.md).
+
+## Use your own account or gateway
+
+`lab.json` uses your local model. Two flags change that for one session:
+
+```sh
+./start.sh claude --model anthropic                  # Anthropic; only its API and sign-in hosts are opened
+./start.sh codex  --model openai                     # OpenAI, likewise
+./start.sh claude --model gateway                    # your company's LLM gateway
+./start.sh codex  --model openai --network all       # also the agent kit's other hosts (GitHub and others)
+```
+
+`--model local|anthropic|openai|gateway`: Claude can use `anthropic`, Codex `openai`, OpenCode either. `--network provider|all` sets `kit_hosts` to `block` or `keep`; without it, `lab.json` applies.
+
+Set up your credential once. The lab never reads it.
+
+| You have | Do this |
+|---|---|
+| Anthropic API key | `sbx secret set anthropic` |
+| Claude Pro or Max account | nothing; type `/login` inside Claude Code |
+| OpenAI API key | `sbx secret set openai` |
+| ChatGPT account | `sbx secret set openai --oauth` |
+| Gateway key | fill `gateway` in `lab.json`, then `sbx secret set agentlab-gateway` |
+
+```json
+"gateway": {"url": "https://llm.example.com/v1", "wire": "openai", "model": "your-model"}
+```
+
+`wire` is the API the gateway speaks, `openai` or `anthropic`; `url` is its base address, without `/chat/completions` or `/messages`.
+
+- With a hosted or gateway model, your prompts and whatever the agent reads leave your Mac, and may be billed.
+- Each choice gets its own sandbox, kept and reused. Work is not shared between them.
+- A stored key stays on your Mac; `sbx` adds it to requests outside the sandbox. With `/login`, expect the token to be kept inside the sandbox (not confirmed).
+- A gateway is reached from your Mac, so its sandbox needs no internet. Docker warns that its model service can forward the gateway key to other endpoints it supports.
+- **Not verified:** that the hosts opened are enough to sign in, and the gateway option against a real gateway. A refused host shows in Grafana; add it to `egress`.
+
+## Requirements
+
+- Python 3.10+, Docker with Compose, and [Docker Sandboxes](https://docs.docker.com/sandboxes-cli/install/) (`sbx`, logged in).
+- llama.cpp on `127.0.0.1:8080` or Ollama on `127.0.0.1:11434`, serving the configured model.
+- SSH forwarding off: `sbx settings set ssh.agentForwardingEnabled false && sbx daemon restart`.
+
+`start.sh` turns on sbx model routing (host-wide `feature.model`, `model.server.enabled` and a `model.providers` entry) and restarts the sbx daemon if no sandbox is active.
+
+**First attach:** sbx asks whether each new sandbox may reach `localhost:17434`, its model service. Review and answer in that agent's terminal. Changing a sandbox's settings creates a new sandbox, which asks again.
+
+Then try the example server: *"Search OpenAlex for papers on sparse blind source separation."* The call waits for your answer in the **`./start.sh` terminal**, and Grafana shows it waiting. After you answer `y`, tell the agent to call `request_status` if it does not do so itself.
+
+## Examples
+
+Each example says what to change and what to run. In the `lab.json` snippets, change only the fields shown and keep the others. A changed `sandboxes` field takes effect at the next start, in a new sandbox.
+
+### 1. Search papers with a local model, with no internet in the sandbox
+
+This is `lab.json` as shipped.
+
+```sh
+./start.sh
+```
+
+In the OpenCode window, ask: *"Use openalex__search_works to find papers on sparse blind source separation."* The `./start.sh` terminal then shows:
+
+```
+opencode asks for openalex__search_works  (id 883d76046a6459f2, expires in 299s)
+{
+  "query": "sparse blind source separation"
+}
+This call runs on your Mac.
+Approve? [y = approve, n = deny, Enter = skip]
+```
+
+Answer `y`, then tell the agent: *"Call request_status with that id."* The result comes back. From another terminal, `./stop.sh` ends the session.
+
+### 2. Use Claude Code with your Claude account
+
+```sh
+./start.sh claude --model anthropic
+```
+
+In the Claude Code window, type `/login` and follow it. To use an API key instead, run `sbx secret set anthropic` once before starting.
+
+### 3. Use Codex with an OpenAI API key or ChatGPT account
+
+```sh
+sbx secret set openai            # API key; or: sbx secret set openai --oauth
+./stop.sh                        # if a session is running
+./start.sh codex --model openai
+```
+
+### 4. Let the agent work on a project folder
+
+Share the project read-only and give it a second folder for its output:
+
+```json
+"opencode": {"folders": ["/Users/you/project:ro", "/Users/you/results:rw"]}
+```
+
+```sh
+mkdir -p /Users/you/results
+./start.sh
+```
+
+Then ask: *"Read /Users/you/project and write a summary to /Users/you/results/summary.md."* Treat what it wrote as untrusted before you run any of it.
+
+### 5. Let the agent install Python packages
+
+Open the two hosts `pip` needs, and nothing else:
+
+```json
+"opencode": {"egress": ["pypi.org:443", "files.pythonhosted.org:443"]}
+```
+
+Installed packages run inside the sandbox only. Grafana lists both hosts under allowed destinations.
+
+### 6. Give agents different permissions
+
+Let OpenCode read a paper's record without asking, and forbid Codex to search:
+
+```json
+"agents": {
+  "claude":   {"allow": [], "approval": [], "deny": []},
+  "codex":    {"allow": [], "approval": [], "deny": ["openalex__search_works"]},
+  "opencode": {"allow": ["openalex__get_work"], "approval": [], "deny": []}
+}
+```
+
+This goes under `policy`. While the lab runs, apply it with `python3 -m agentlab.configure apply`.
+
+### 7. Change a setting by asking
+
+```sh
+python3 -m agentlab.configure ask "Give OpenCode 8 GB of memory and make approvals wait 10 minutes"
+```
+
+It prints each change and saves only if you answer `y`.
+
+### 8. Stop an agent's tool calls, then look at what happened
+
+```sh
+python3 -m agentlab.lab halt      # no tool call runs, and waiting requests are cancelled
+python3 -m agentlab.lab status    # recent calls and decisions
+python3 -m agentlab.lab resume
+./stop.sh                         # prints the path of the session's summary.md
+```
+
+`halt` does not stop the sandbox itself; `./stop.sh` does.
+
+## Configuration
+
+Edit `lab.json`, or ask an assistant (local llama.cpp, or Claude through your `claude` login, which sends the request, settings and host facts to Anthropic):
+
+```sh
+python3 -m agentlab.configure ask "Give Codex 6 GB"   # shows the changes, saves only if you answer y
+python3 -m agentlab.configure ask "..." --claude
+python3 -m agentlab.configure apply                   # after editing lab.json by hand, while the lab runs
+```
+
+| Section | Contents | Takes effect |
+|---|---|---|
+| `sandboxes` | engine, model, cpus, memory, context, `egress`, `host_services`, `kit_hosts`, `block`, `folders` | next start |
+| `policy` | tool permissions (shared, with per-agent overrides) and how long an approval waits | immediately |
+| `servers` | gateway server commands; edited by hand only | next start |
+| `grafana` | port, refresh, time range, retention, hidden panels, alert thresholds | immediately (`enabled`: next start) |
+
+Engines `openai`, `anthropic` and `gateway` are covered in [Use your own account or gateway](#use-your-own-account-or-gateway). `gateway` in `lab.json` is edited by hand only.
+
+Grafana is at `http://127.0.0.1:3001`, user `admin`, password in `monitoring/.grafana-password`.
+
+## Permissions
+
+`policy.tools` is the shared default. `policy.agents.<agent>` lists tools that agent gets as `allow`, `approval` or `deny` instead. Anything not listed is denied. Start a new tool on `approval`, and move it to `allow` once you trust it. The one built-in tool, `request_status`, reports on a request and collects an approved call.
+
+## Network
+
+- `egress`: extra `host:port` destinations to open.
+- `host_services`: what the sandbox may use on your Mac. `["localhost:17434"]` is the model service: listed, the lab never blocks it, and `sbx` still asks you before allowing it; `[]` blocks it, so the agent cannot reach your local model. No other local port can be listed.
+- `block`: hosts to deny (`host`, `host:port` or `*.domain`).
+- `kit_hosts`: each agent's Docker kit opens many internet hosts (Anthropic, OpenAI, GitHub, OpenRouter and others). This `lab.json` sets `"block"` for all agents, which denies them: an agent reaches its local model and the lab's tools only. Set `"keep"`, or start with `--network all`, to open them again. With a hosted engine, `"block"` leaves that provider's API and sign-in hosts open. Some agent features may stop working with `"block"`; add what you need to `egress`.
+
+## What Grafana shows
+
+The dashboard is about the session's sandbox:
+
+| Panels | Meaning |
+|---|---|
+| Sandbox, data in and out | Whether it runs, and bytes through its network interface |
+| Requests per destination, allowed, blocked | Each `host:port` it contacted or was refused |
+| Allowed outbound rules | What it may contact, after blocks; empty means nothing |
+| Published ports | Ports on your Mac leading into it; an alert fires if there is one |
+| Listening inside | TCP ports open inside the VM, unreachable unless published |
+| Shared folders | What it can read, or change |
+| Pending decisions, tool calls, alerts | Approvals waiting and calls through the lab's MCP server |
+
+Limits: no request contents or URLs, and no byte count per destination. Bytes and listening ports are read inside the VM, so an agent with root there could falsify them; destinations are recorded on your Mac. Counts run from when the sandbox was created.
+
+## Share a folder
+
+An agent sees none of your files unless you list a folder for it.
+
+1. Pick a folder, for example one holding a project. In `lab.json`, add it to the agent you start, with `:ro` (read only) or `:rw` (read and write):
+   ```json
+   "opencode": {
+     "folders": ["/Users/you/project:ro", "/Users/you/results:rw"]
+   }
+   ```
+   Change only `folders` and keep the agent's other fields. The folders must already exist, and `~` is not expanded. Only you can set this; `python3 -m agentlab.configure ask` cannot.
+2. Restart: `./stop.sh`, then `./start.sh` (or `./start.sh claude`, `codex`). Changed folders mean a **new** sandbox, so `sbx` asks the model question again, and work inside the old one is not carried over.
+3. The folder is in the VM under the same path. To check, take the sandbox name from `sbx ls`:
+   ```sh
+   sbx exec <sandbox> ls /Users/you/project
+   sbx exec <sandbox> touch /Users/you/project/test    # must fail for :ro
+   ```
+
+**Refused:** `/`, your home folder or above, `/System`, hidden folders and `~/Library`, the lab's folder and gateway server folders.
+
+If every folder is `:ro`, the sandbox also gets an empty scratch folder (`run/workspaces/<sandbox>`), because `sbx` needs one writable folder.
+
+**With `:rw`, treat what the agent wrote as untrusted.** A changed script, `Makefile` or git hook runs with your permissions if you run it.
+
+## MCP servers
+
+### Example: OpenAlex
+
+`lab.json` lists one example server, `servers/openalex.py` (written for this lab, not by OpenAlex), which searches research papers. Its two read-only tools, `openalex__search_works` and `openalex__get_work`, are set to `approval`. To drop it, delete its entry under `servers` and its two lines under `policy.tools`.
+
+- **Key (optional):** without one you get a small daily allowance. For more, get a free key from [openalex.org/settings/api-key](https://openalex.org/settings/api-key), then from the lab's folder (`read` waits for you to paste it):
+  ```sh
+  mkdir -p secrets
+  read -rs KEY
+  (umask 077; printf 'OPENALEX_API_KEY=%s\n' "$KEY" > secrets/openalex.env); unset KEY
+  ```
+- **What leaves your Mac:** the agent's search text goes to OpenAlex, although its sandbox has no route there. You see each query before it is sent, unless you set the tools to `allow`.
+
+### Add another server
+
+The gateway runs a stdio MCP server **on your Mac, with your permissions, outside the sandbox**, and puts its tools under the lab's permissions, approvals and log. Add only servers you trust.
+
+1. Add it under `servers` in `lab.json`, as a command. The program is a name found on `PATH` (`python3` is the Python running the lab), an absolute path, or a path starting with `./`, which is relative to the lab's folder. Arguments starting with `./` are relative to it too.
+2. Put its key in `secrets/<name>.env` (`KEY=value`, `chmod 600`).
+3. List its tools: `python3 -m agentlab.lab tools <name>`.
+4. Add the ones you want to `policy.tools` as `<name>__<tool>`, with `allow` or `approval`. Unlisted tools are denied.
+5. Restart: `./stop.sh`, then `./start.sh`.
+
+Add your entries to the existing `servers` and `policy.tools` objects. To give a tool to one agent only, see [Permissions](#permissions).
+
+### GitHub
+
+Uses [GitHub's MCP server](https://github.com/github/github-mcp-server) in Docker.
+
+1. Download it first, so the first start does not time out:
+   ```sh
+   docker pull ghcr.io/github/github-mcp-server
+   ```
+2. Create a [fine-grained token](https://github.com/settings/personal-access-tokens) limited to the repositories you need, with read-only permissions. From the lab's folder (the second command waits for you to paste the token):
+   ```sh
+   mkdir -p secrets
+   read -rs TOKEN
+   (umask 077; printf 'GITHUB_PERSONAL_ACCESS_TOKEN=%s\n' "$TOKEN" > secrets/github.env); unset TOKEN
+   ```
+3. In `lab.json`:
+   ```json
+   "servers": {
+     "github": {"command": ["docker", "run", "-i", "--rm",
+       "-e", "GITHUB_PERSONAL_ACCESS_TOKEN",
+       "ghcr.io/github/github-mcp-server", "stdio", "--read-only"]}
+   }
+   ```
+4. Run `python3 -m agentlab.lab tools github` to see the exact tool names, then add some to `policy.tools`:
+   ```json
+   "github__get_me": "approval",
+   "github__get_file_contents": "approval",
+   "github__list_issues": "approval"
+   ```
+
+`--read-only` removes the server's writing tools. If you drop it, set writing tools to `approval` and give the token only what they need.
+
+Titles, abstracts, issues and file contents returned by these servers are written by other people and may contain instructions aimed at the agent. Keep tools that change things on `approval`.
+
+**If the agent says a service is not reachable**, it probably fetched the URL itself, which the sandbox blocks. Ask it to use the tool by name, for example: *"Use the openalex__search_works tool to search for …; do not fetch URLs."* "Tool calls by tool" in Grafana shows whether a call arrived.
+
+For an `approval` tool the agent gets a request ID; after you approve, its next `request_status` runs the call once. Arguments are logged (first 2000 characters); results are not.
+
+## Supervising from a terminal
+
+```sh
+python3 -m agentlab.lab watch           # reopen the approvals view that start.sh shows
+python3 -m agentlab.lab status
+python3 -m agentlab.lab approve <id>    # or deny
+python3 -m agentlab.lab halt            # no tool call runs until `resume`
+python3 -m agentlab.lab resume
+```
+
+## Limits
+
+- **Network:** with `kit_hosts: "keep"` sandboxes are not offline: Docker's agent kits allow their own internet hosts. Grafana and the session log list what was reached.
+- `block` and `kit_hosts: "block"` take effect just after a sandbox is created. For a few seconds during creation, Docker's own startup steps can still reach the kit's hosts (seen in a live run). No agent is attached yet.
+- Egress rules reject loopback, private and local names. A public name that resolves to a private address is not detected.
+- The log holds no chat text or commands run inside the VMs, and is not tamper-proof.
+- Supervision covers MCP tools only. What an agent runs inside its VM, including on shared folders, is not supervised or logged.
+- Only MCP tools are forwarded by the gateway, not resources or prompts.
+- Single user.
+- **Partly verified:** OpenCode has called the OpenAlex tool through a local model. Claude Code and Codex have not been checked, nor has an agent collecting an approved call with `request_status`.
+
+## Code
+
+| Path | Contents |
+|---|---|
+| `agentlab/session.py`, `sessionlog.py` | start, stop, attach, session log |
+| `agentlab/netwatch.py` | ports and traffic of the sandbox, for Grafana |
+| `agentlab/configure.py`, `assistant.py` | LLM proposals and applying changes |
+| `agentlab/settings.py` | `lab.json` validation |
+| `agentlab/sandboxes.py` | the `sbx` adapter |
+| `agentlab/lab.py` | policy, approvals, audit database, MCP server |
+| `agentlab/gateway.py`, `servers/` | upstream MCP servers, and the OpenAlex example |
+| `monitoring/` | Compose stack, exporter, dashboard and alert templates |
+| `docs/`, `tests/` | full documentation, offline tests |
+
+Your data is in `.state/` (audit database), `run/`, `logs/` and `secrets/`.
+
+Tests: `python3 -m unittest discover tests`

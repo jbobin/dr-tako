@@ -1,0 +1,294 @@
+"""lab.json: the single, strictly validated configuration of sandboxes, permissions and Grafana."""
+import hashlib
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+import urllib.parse
+
+ROOT = Path(__file__).resolve().parent.parent
+PATH = ROOT / "lab.json"
+# sbx's model service on your Mac: the only host service a sandbox can use. sbx asks you before allowing it.
+MODEL_SERVICE = "localhost:17434"
+DASHBOARD = ROOT / "monitoring" / "dashboards" / "agentlab.json"
+
+AGENTS = ("claude", "codex", "opencode")
+LOCAL_ENGINES = ("llamacpp", "ollama")
+REMOTE_ENGINES = ("openai", "anthropic")
+ENGINES = (*LOCAL_ENGINES, *REMOTE_ENGINES, "gateway")  # "gateway": the LLM gateway in lab.json
+# Remote engines each agent can use with its own default model (model: null).
+DEFAULT_MODEL_ENGINES = {"claude": ("anthropic",), "codex": ("openai",), "opencode": ("openai", "anthropic")}
+BUILTIN_TOOLS = ("request_status",)  # every other tool comes from a server in lab.json
+POLICY_VERSION = 2
+MODES = ("allow", "approval", "deny")
+# A gateway tool is "<server>__<tool>". Server names have no "_", so the split is unambiguous.
+SERVER_NAME = r"[a-z0-9][a-z0-9-]{0,23}"
+EXTERNAL_TOOL = SERVER_NAME + r"__[A-Za-z0-9_-]{1,64}"
+CHOICES = {
+    "engine": ENGINES,
+    "wire": ("openai", "anthropic"),
+    "refresh": ("5s", "10s", "30s", "1m"),
+    "time_range": ("15m", "1h", "6h", "24h", "7d"),
+    "tool_mode": MODES,
+    "kit_hosts": ("keep", "block"),
+    **{tool: ("allow", "deny") for tool in BUILTIN_TOOLS},
+}
+PRIVATE_SUFFIXES = (".localhost", ".local", ".internal", ".home.arpa")
+
+def _exact(value, keys, where):
+    if not isinstance(value, dict) or set(value) != set(keys):
+        raise ValueError(f"{where} must contain exactly: {', '.join(sorted(keys))}.")
+
+def _integer(value, low, high, where):
+    if type(value) is not int or not low <= value <= high:
+        raise ValueError(f"{where} must be an integer from {low} to {high}.")
+
+def _boolean(value, where):
+    if type(value) is not bool:
+        raise ValueError(f"{where} must be true or false.")
+
+def _choice(value, key, where):
+    if value not in CHOICES[key]:
+        raise ValueError(f"{where} must be one of {', '.join(CHOICES[key])}.")
+
+def egress_rules(values):
+    """Exact public host:port rules only, so no sandbox can be granted host services."""
+    if not isinstance(values, list) or len(values) > 20:
+        raise ValueError("Provide at most 20 exact outbound host:port rules.")
+    rules = []
+    for value in values:
+        match = isinstance(value, str) and re.fullmatch(r"([a-zA-Z0-9][a-zA-Z0-9.-]{0,252}):(\d{1,5})", value)
+        if not match or not 1 <= int(match.group(2)) <= 65535 or ".." in match.group(1):
+            raise ValueError("Network destinations must be exact host:port strings (no wildcards).")
+        rule = value.lower()
+        host = rule.rsplit(":", 1)[0].rstrip(".")
+        last = host.rsplit(".", 1)[-1]
+        if last.isdigit() or last.startswith("0x"):
+            try:
+                public = ipaddress.ip_address(host).is_global
+            except ValueError:
+                public = False
+        else:
+            public = "." in host and not host.endswith(PRIVATE_SUFFIXES)
+        if not public:
+            raise ValueError(f"Egress to a loopback, private or local name is not allowed: {rule}")
+        rules.append(rule)
+    return list(dict.fromkeys(rules))
+
+def block_rules(values):
+    """Hosts to deny: exact or "*.domain", with an optional port."""
+    if not isinstance(values, list) or len(values) > 50:
+        raise ValueError("Provide at most 50 blocked hosts.")
+    for value in values:
+        if not isinstance(value, str) or not re.fullmatch(r"(\*\.)?[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}(:\d{1,5})?", value):
+            raise ValueError("Blocked hosts must look like host, host:port or *.domain.")
+    return list(dict.fromkeys(value.lower() for value in values))
+
+def _inside(path, parent):
+    """samefile, not string comparison: macOS ignores case and has several names for one folder."""
+    return any(os.path.exists(p) and os.path.samefile(p, parent) for p in (path, *path.parents))
+
+def resolve_command(command):
+    """A server command as run here. "./x" is relative to the lab's folder, "python3" is the Python running
+    the lab, and another bare program name is found on PATH."""
+    local = lambda item: str(ROOT / item[2:]) if item.startswith("./") else item
+    program = command[0]
+    if program == "python3":
+        program = sys.executable
+    elif "/" not in program:
+        program = shutil.which(program) or program
+    return [local(program), *map(local, command[1:])]
+
+def server_paths(servers):
+    """Code and data of gateway servers, which run on the host: no sandbox may write there."""
+    home = Path.home()
+    paths = []
+    for server in servers.values():
+        for argument in resolve_command(server["command"]):
+            path = Path(argument)
+            if path.is_absolute() and path.exists():
+                path = path.resolve()
+                if path.is_file() and path.parent != home:
+                    path = path.parent
+                paths.append(path)
+    return paths
+
+def shared_folder(entry, servers):
+    """Check one "/abs/path:ro|rw" entry and return (resolved path, access)."""
+    if not isinstance(entry, str) or entry.count(":") != 1 or not entry.endswith((":ro", ":rw")):
+        raise ValueError('Shared folders look like "/absolute/path:ro" or "/absolute/path:rw".')
+    text, access = entry.split(":")
+    if not text.startswith("/") or not os.path.isdir(text):
+        raise ValueError(f"Shared folder is not an existing absolute directory: {text}")
+    path, home = Path(text).resolve(), Path.home().resolve()
+    refuse = f"This folder may not be shared: {text}"
+    if _inside(home, path) or str(path).lower().startswith("/system"):
+        raise ValueError(refuse + " (it is your home folder, above it, or a system folder).")
+    for depth, parent in enumerate((path, *path.parents)):
+        if os.path.samefile(parent, home):
+            inner = path.parts[len(path.parts) - depth:]
+            if any(part.startswith(".") for part in inner) or inner[0].lower() == "library":
+                raise ValueError(refuse + " (hidden folders and ~/Library hold credentials).")
+    for protected in (ROOT, *server_paths(servers)):
+        if _inside(path, protected) or _inside(protected, path):
+            raise ValueError(refuse + " (it overlaps the lab or a gateway server).")
+    return str(path), access
+
+def validate_sandbox(agent, box, servers):
+    where = f"sandboxes.{agent}"
+    _exact(box, {"engine", "model", "cpus", "memory_mb", "context_tokens", "egress",
+                 "kit_hosts", "block", "folders", "host_services"}, where)
+    services = box["host_services"]
+    if services not in ([], [MODEL_SERVICE]):
+        raise ValueError(f'{where}.host_services must be [] or ["{MODEL_SERVICE}"], the model service.')
+    _choice(box["engine"], "engine", f"{where}.engine")
+    model = box["model"]
+    if model is None:
+        if box["engine"] not in DEFAULT_MODEL_ENGINES[agent]:
+            raise ValueError(f"{where}.model is required for engine {box['engine']}.")
+    elif not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", model):
+        raise ValueError(f"{where}.model must be null or a model identifier.")
+    _integer(box["cpus"], 1, 16, f"{where}.cpus")
+    _integer(box["memory_mb"], 512, 32768, f"{where}.memory_mb")
+    _integer(box["context_tokens"], 2048, 131072, f"{where}.context_tokens")
+    allowed = egress_rules(box["egress"])
+    _choice(box["kit_hosts"], "kit_hosts", f"{where}.kit_hosts")
+    if box["engine"] == "gateway" and not services:
+        raise ValueError(f"{where}: the LLM gateway is reached through {MODEL_SERVICE}; list it in host_services.")
+    for rule in block_rules(box["block"]):
+        if services and rule in (MODEL_SERVICE, "localhost"):
+            raise ValueError(f"{where}: {rule} is both listed in host_services and blocked.")
+        if rule in allowed or any(a.rsplit(":", 1)[0] == rule for a in allowed):
+            raise ValueError(f"{where}: {rule} is both allowed and blocked.")
+    if not isinstance(box["folders"], list) or len(box["folders"]) > 8:
+        raise ValueError(f"{where}.folders must list at most 8 folders.")
+    for entry in box["folders"]:
+        shared_folder(entry, servers)
+
+def validate_servers(servers):
+    if not isinstance(servers, dict) or len(servers) > 16:
+        raise ValueError("servers must be an object with at most 16 entries.")
+    for name, server in servers.items():
+        if not re.fullmatch(SERVER_NAME, name):
+            raise ValueError("Server names use lowercase letters, digits and hyphens.")
+        _exact(server, {"command"}, f"servers.{name}")
+        command = server["command"]
+        if (not isinstance(command, list) or not command or len(command) > 32
+                or any(not isinstance(item, str) for item in command)
+                or ("/" in command[0] and not command[0].startswith(("/", "./")))):
+            raise ValueError(f"servers.{name}.command must be a list starting with a program name, "
+                             "an absolute path or a ./ path.")
+
+def validate_policy(policy, servers=None):
+    """`servers` None: a stored policy, whose gateway tool names were checked when it was applied."""
+    _exact(policy, {"version", "tools", "approval_ttl_seconds", "agents"}, "policy")
+    if type(policy["version"]) is not int or policy["version"] != POLICY_VERSION:
+        raise ValueError(f"Expected policy version {POLICY_VERSION}.")
+    tools = policy["tools"]
+    if not isinstance(tools, dict) or not set(BUILTIN_TOOLS) <= set(tools) or len(tools) > 200:
+        raise ValueError(f"policy.tools must define {', '.join(BUILTIN_TOOLS)}.")
+    for name, mode in tools.items():
+        if name not in BUILTIN_TOOLS:
+            if not re.fullmatch(EXTERNAL_TOOL, name) or (servers is not None and name.split("__")[0] not in servers):
+                raise ValueError(f"policy.tools.{name}: expected <server>__<tool> for a server in lab.json.")
+        _choice(mode, name if name in BUILTIN_TOOLS else "tool_mode", f"policy.tools.{name}")
+    _exact(policy["agents"], AGENTS, "policy.agents")
+    for agent, overrides in policy["agents"].items():
+        where = f"policy.agents.{agent}"
+        _exact(overrides, MODES, where)
+        seen = set()
+        for mode, names in overrides.items():
+            if not isinstance(names, list):
+                raise ValueError(f"{where}.{mode} must be a list of tool names.")
+            for name in names:
+                if not isinstance(name, str) or name not in tools or name in seen:
+                    raise ValueError(f"{where}: each override names one tool from policy.tools, once.")
+                if name in BUILTIN_TOOLS and mode == "approval":
+                    raise ValueError(f"{where}: {name} supports allow or deny.")
+                seen.add(name)
+    _integer(policy["approval_ttl_seconds"], 10, 3600, "policy.approval_ttl_seconds")
+    return policy
+
+def panel_titles():
+    return [panel["title"] for panel in json.loads(DASHBOARD.read_text(encoding="utf-8"))["panels"]]
+
+def validate_grafana(grafana):
+    _exact(grafana, {"enabled", "port", "refresh", "time_range", "retention_days", "hidden_panels", "alerts"}, "grafana")
+    _boolean(grafana["enabled"], "grafana.enabled")
+    _integer(grafana["port"], 1024, 65535, "grafana.port")
+    _integer(grafana["retention_days"], 1, 90, "grafana.retention_days")
+    _choice(grafana["refresh"], "refresh", "grafana.refresh")
+    _choice(grafana["time_range"], "time_range", "grafana.time_range")
+    titles = panel_titles()
+    if not isinstance(grafana["hidden_panels"], list) or any(item not in titles for item in grafana["hidden_panels"]):
+        raise ValueError(f"grafana.hidden_panels may only list: {', '.join(titles)}.")
+    alerts = grafana["alerts"]
+    _exact(alerts, {"approval_age_fraction", "denied_calls", "window_minutes"}, "grafana.alerts")
+    fraction = alerts["approval_age_fraction"]
+    if type(fraction) not in (int, float) or not 0.1 <= fraction <= 0.95:
+        raise ValueError("grafana.alerts.approval_age_fraction must be from 0.1 to 0.95.")
+    _integer(alerts["denied_calls"], 0, 1000, "grafana.alerts.denied_calls")
+    _integer(alerts["window_minutes"], 1, 60, "grafana.alerts.window_minutes")
+
+def validate_gateway(gateway):
+    """A company LLM gateway. It is reached from your Mac, so a private address is fine."""
+    if gateway is None:
+        return
+    _exact(gateway, {"url", "wire", "model"}, "gateway")
+    url = gateway["url"]
+    parts = urllib.parse.urlsplit(url) if isinstance(url, str) else None
+    if not parts or parts.scheme != "https" or not parts.hostname or "@" in parts.netloc or parts.query or parts.fragment:
+        raise ValueError("gateway.url must be an https base URL without credentials or query, such as https://host/v1.")
+    _choice(gateway["wire"], "wire", "gateway.wire")
+    if not isinstance(gateway["model"], str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", gateway["model"]):
+        raise ValueError("gateway.model must be a model identifier.")
+
+def validate(document):
+    _exact(document, {"version", "sandboxes", "policy", "grafana", "servers", "gateway"}, "lab.json")
+    if type(document["version"]) is not int or document["version"] != 2:
+        raise ValueError("Expected lab.json version 2.")
+    validate_servers(document["servers"])
+    _exact(document["sandboxes"], AGENTS, "sandboxes")
+    for agent, box in document["sandboxes"].items():
+        validate_sandbox(agent, box, document["servers"])
+        if box["engine"] == "gateway" and document["gateway"] is None:
+            raise ValueError(f"sandboxes.{agent}.engine is gateway, but lab.json has no gateway.")
+    validate_gateway(document["gateway"])
+    validate_policy(document["policy"], document["servers"])
+    validate_grafana(document["grafana"])
+    return document
+
+def load(path=None):
+    return validate(json.loads(Path(path or PATH).read_text(encoding="utf-8")))
+
+def revision(document):
+    return hashlib.sha256(json.dumps(document, sort_keys=True).encode()).hexdigest()[:12]
+
+def save(document):
+    validate(document)
+    temporary = PATH.with_name(PATH.name + ".tmp")
+    temporary.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    os.replace(temporary, PATH)
+
+def leaves(document, prefix=""):
+    """Dotted paths of every setting. Lists count as one value."""
+    result = {}
+    for key, value in document.items():
+        path = prefix + key
+        if isinstance(value, dict):
+            result.update(leaves(value, path + "."))
+        elif key != "version":
+            result[path] = value
+    return result
+
+def sensitive(path):
+    """Settings that change what an agent can reach or do."""
+    return path.startswith(("policy.", "servers.", "gateway")) or path.endswith((".egress", ".folders", ".block", ".kit_hosts", ".host_services"))
+
+def diff(old, new):
+    before, after = leaves(old), leaves(new)
+    return [{"path": path, "old": before.get(path), "new": after.get(path), "sensitive": sensitive(path)}
+            for path in {**before, **after} if json.dumps(before.get(path)) != json.dumps(after.get(path))]

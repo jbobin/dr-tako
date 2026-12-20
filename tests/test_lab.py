@@ -1,0 +1,639 @@
+#!/usr/bin/env python3
+"""Offline checks. No sandboxes, containers or models are touched."""
+import copy
+import json
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "monitoring"))
+sys.path.insert(0, str(ROOT / "servers"))
+from agentlab import assistant, configure, gateway, lab, netwatch, sandboxes, session, settings
+import exporter
+import openalex
+import render
+
+def baseline():
+    document = settings.load(ROOT / "lab.json")
+    for box in document["sandboxes"].values():
+        box.update(engine="llamacpp", model="devstral", cpus=2, memory_mb=4096,
+                   context_tokens=65536, egress=[], host_services=["localhost:17434"],
+                   kit_hosts="keep", block=[], folders=[])
+    document["servers"] = {"notes": {"command": ["python3", "./tests/notes_server.py", "unset"]}}
+    document["policy"]["tools"] = {"request_status": "allow", "notes__read_note": "allow",
+                                   "notes__write_note": "approval"}
+    document["policy"]["agents"] = {a: {mode: [] for mode in settings.MODES} for a in settings.AGENTS}
+    document["grafana"].update(enabled=True, port=3001, hidden_panels=[])
+    return document
+
+def result(stdout=""):
+    return SimpleNamespace(stdout=stdout, stderr="", returncode=0)
+
+class Fake:
+    """Stands in for sbx and docker compose."""
+    def __init__(self):
+        self.calls, self.states, self.settings, self.fail_create = [], {}, {}, None
+        self.rules = []
+
+    def cli(self, *args, **kwargs):
+        self.calls.append(args)
+        if args[1:3] == ("settings", "get"):
+            return result(self.settings.get(args[3], ""))
+        if args[1:3] == ("settings", "set"):
+            self.settings[args[3]] = args[4]
+        if args[:2] == ("sbx", "create"):
+            if args[2] == self.fail_create:
+                raise ValueError("boom")
+            self.states[args[4]] = "running"
+        if args[:2] == ("sbx", "stop"):
+            self.states[args[2]] = "stopped"
+        if args[:2] == ("sbx", "rm"):
+            self.states.pop(args[3], None)
+        if args[:3] == ("sbx", "policy", "ls"):
+            return result(json.dumps({"rules": self.rules}))
+        if args[:4] == ("sbx", "policy", "deny", "network"):
+            self.rules.append({"name": "local", "scope": "sandbox:" + args[5], "resource_type": "network",
+                               "decision": "deny", "resources": args[6].split(",")})
+        if args[:2] == ("sbx", "ls"):
+            return result(json.dumps([{"name": n, "status": s} for n, s in self.states.items()]))
+        if args[:3] == ("sbx", "policy", "log"):
+            return result(json.dumps({"allowed": [], "blocked": [{"host": "example.org:443", "count": 1}]}))
+        return result()
+
+    def compose(self, *args, **kwargs):
+        self.calls.append(("compose", *args))
+        if args[0] == "exec":
+            return result(json.dumps({"data": {"result": [{"metric": {"alertname": "A", "alertstate": "firing"},
+                                                           "values": [[1, "1"], [2, "1"]]}]}}))
+        return result({"port": "127.0.0.1:3001\n", "logs": "grafana  | ready\n"}.get(args[0], ""))
+
+class LabCase(unittest.TestCase):
+    """Every test gets its own lab.json, database, run and log folders."""
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.tmp = Path(temporary.name)
+        self.document = baseline()
+        self.fake = Fake()
+        self.fake.settings["ssh.agentForwardingEnabled"] = "false"
+        for target, name, value in (
+                (settings, "PATH", self.tmp / "lab.json"), (lab, "STATE", self.tmp / "state"),
+                (lab, "DB", self.tmp / "state" / "lab.sqlite"), (session, "RUN", self.tmp / "run"),
+                (session, "LOGS", self.tmp / "logs"), (sandboxes, "cli", self.fake.cli)):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.document["servers"]["notes"]["command"][2] = str(self.tmp / "notes")
+        settings.save(self.document)
+
+    def connect(self, agent):
+        connection = lab.Session(f"{agent}-box", agent)
+        self.addCleanup(connection.pool.close)
+        return connection
+
+    def call(self, connection, tool, **args):
+        answer = connection.call(tool, args)
+        text = answer["content"][0]["text"]
+        return text if text in ("saved", "hello") else json.loads(text)
+
+class Settings(LabCase):
+    def test_egress_rejects_host_and_private_destinations(self):
+        for bad in ("localhost:3001", "127.0.0.1:80", "127.1:80", "10.0.0.5:22", "host.docker.internal:8080",
+                    "0x7f.0.0.1:80", "2130706433:80", "nas.local:80", "*.example.com:443", "**"):
+            with self.assertRaises(ValueError, msg=bad):
+                settings.egress_rules([bad])
+        self.assertEqual(settings.egress_rules(["PyPI.org:443", "pypi.org:443"]), ["pypi.org:443"])
+
+    def test_invalid_documents(self):
+        codex = self.document["sandboxes"]["codex"]
+        for key, value in (("extra", 1), ("grafana", {**self.document["grafana"], "port": 80}),
+                           ("grafana", {**self.document["grafana"], "hidden_panels": ["nope"]}),
+                           ("sandboxes", {**self.document["sandboxes"], "codex": {**codex, "model": None}}),
+                           ("sandboxes", {**self.document["sandboxes"], "codex": {**codex, "engine": ["x"]}})):
+            with self.assertRaises(ValueError, msg=(key, value)):
+                settings.validate({**self.document, key: value})
+
+    def test_server_commands_are_portable(self):
+        self.assertEqual(settings.resolve_command(["python3", "./servers/openalex.py", "--flag"]),
+                         [sys.executable, str(ROOT / "servers" / "openalex.py"), "--flag"])
+        self.assertEqual(settings.resolve_command(["sh"])[0], shutil.which("sh"))
+        with self.assertRaises(ValueError):
+            settings.validate_servers({"x": {"command": ["bin/server"]}})
+
+    def test_database_and_policy_from_the_old_format(self):
+        lab.STATE.mkdir()
+        old = {"version": 1, "tools": {"read_sensor": "allow"}, "setpoint": {}, "agents": {}}
+        with sqlite3.connect(lab.DB) as c:
+            c.executescript("""CREATE TABLE state (id INTEGER PRIMARY KEY, setpoint INTEGER, halted INTEGER);
+                INSERT INTO state VALUES(1,25,1);
+                CREATE TABLE requests (id TEXT PRIMARY KEY, value INTEGER, status TEXT, created REAL, session TEXT);
+                INSERT INTO requests VALUES('a', 28, 'pending', 9e9, NULL);
+                CREATE TABLE policy (id INTEGER PRIMARY KEY, revision INTEGER, document TEXT);""")
+            c.execute("INSERT INTO policy VALUES(1,4,?)", (json.dumps(old),))
+        c.close()
+        data = lab.snapshot()
+        self.assertEqual((data["revision"], data["policy"], data["pending"]), (5, self.document["policy"], []))
+        self.assertTrue(lab.halted())
+
+class Models(LabCase):
+    """--model and --network."""
+    def box(self, agent, *flags):
+        return session.chosen_box(self.document, agent, *flags)
+
+    def test_flags_override_lab_json_for_one_session(self):
+        self.assertEqual(self.box("claude"), self.document["sandboxes"]["claude"])
+        hosted = self.box("claude", "anthropic", "provider")
+        self.assertEqual((hosted["engine"], hosted["model"], hosted["host_services"], hosted["kit_hosts"]),
+                         ("anthropic", None, [], "block"))
+        self.assertEqual(self.box("codex", "openai", "all")["kit_hosts"], "keep")
+        for agent, model in (("claude", "openai"), ("codex", "anthropic"), ("claude", "gateway")):
+            with self.assertRaises(ValueError, msg=(agent, model)):
+                self.box(agent, model)
+        self.assertEqual(settings.load(), self.document)
+
+    def test_blocking_leaves_only_the_provider_of_a_hosted_engine(self):
+        self.fake.rules.append({"name": "kit:x", "resource_type": "network", "decision": "allow", "resources": [
+            "api.anthropic.com:443", "platform.claude.com:443", "claude.com:443", "github.com:443"]})
+        self.assertEqual(sandboxes.apply_blocks("x", self.box("claude", "anthropic", "provider")),
+                         ["localhost:17434", "github.com:443"])
+
+    def test_gateway_is_registered_and_replaced_when_edited(self):
+        self.document["gateway"] = {"url": "https://llm.corp.internal/v1", "wire": "anthropic", "model": "m1"}
+        settings.save(self.document)
+        box = self.box("claude", "gateway", "provider")
+        sandboxes.configure_host(box)
+        self.document["gateway"]["url"] = "https://other.example/v1"
+        settings.save(self.document)
+        sandboxes.configure_host(box)
+        self.assertEqual(json.loads(self.fake.settings["model.providers"])["agentlab-gateway"],
+                         {"url": "https://other.example/v1", "wire": "anthropic"})
+        sandboxes.attach("claude", box)
+        self.assertEqual(self.fake.calls[-1][-4:], ("--provider", "agentlab-gateway", "--model", "m1"))
+
+    def test_gateway_url_and_assistant_limits(self):
+        good = {"url": "https://llm.example/v1", "wire": "openai", "model": "m"}
+        for change in ({"url": "http://llm.example/v1"}, {"url": "https://u:p@llm.example/v1"},
+                       {"url": "https://llm.example/v1?key=x"}, {"wire": "grpc"}, {"model": "a b"}):
+            with self.assertRaises(ValueError, msg=change):
+                settings.validate_gateway({**good, **change})
+        with self.assertRaises(ValueError):
+            assistant.apply_changes(self.document, {"changes": [{"path": "gateway", "value": good}]})
+
+class Assistant(LabCase):
+    def test_proposals_are_allowlisted_and_not_saved(self):
+        proposed = assistant.apply_changes(self.document, {"changes": [
+            {"path": "sandboxes.codex.memory_mb", "value": 6144},
+            {"path": "sandboxes.codex.egress", "value": ["pypi.org:443"]}]})
+        self.assertEqual([c["sensitive"] for c in settings.diff(self.document, proposed)], [False, True])
+        self.assertEqual(settings.load(), self.document)
+        for change in ({"path": "sandboxes.codex.endpoint", "value": "x"}, {"path": "version", "value": 2},
+                       {"path": "sandboxes.codex.memory_mb", "value": "lots"},
+                       {"path": "sandboxes.codex.egress", "value": ["localhost:1"]}):
+            with self.assertRaises(ValueError, msg=change):
+                assistant.apply_changes(self.document, {"changes": [change]})
+        with self.assertRaises(ValueError):
+            assistant.apply_changes(self.document, {"changes": [], "command": "rm"})
+        self.assertEqual(assistant.parse('noise {"changes": []} noise'), {"changes": []})
+
+class Monitoring(LabCase):
+    def test_render(self):
+        grafana = copy.deepcopy(self.document["grafana"])
+        grafana.update(hidden_panels=["Sandbox"], refresh="30s", port=3005,
+                       alerts={"approval_age_fraction": 0.5, "denied_calls": 7, "window_minutes": 9})
+        env = render.render(grafana, self.tmp / "render")
+        board = (self.tmp / "render" / "dashboards" / "agentlab.json").read_text()
+        rules = (self.tmp / "render" / "alerts.yml").read_text()
+        self.assertNotIn("Sandbox", [p["title"] for p in json.loads(board)["panels"]])
+        self.assertIn("* 0.5)", rules)
+        self.assertIn("[9m])) > 7", rules)
+        self.assertNotIn("[5m]", rules + board)
+        self.assertEqual(env["GRAFANA_PORT"], "3005")
+
+    def test_exporter(self):
+        claude = self.connect("claude")
+        self.call(claude, "request_status", id="none")
+        self.call(claude, "notes__write_note", name="a", text="x")
+        lab.runtime_event("native_attached", {"session": "s1"})
+        metrics = exporter.collect(lab.DB)
+        for line in ("agentlab_database_available 1", "agentlab_pending_approvals 1",
+                     'agentlab_mcp_calls_total{tool="notes__write_note",result="pending"} 1', "agentlab_unclosed_sessions 1"):
+            self.assertIn(line, metrics)
+
+class Network(LabCase):
+    DEV = """Inter-|   Receive                |  Transmit
+ face |bytes packets |bytes packets
+    lo:  999 1 0 0 0 0 0 0  999 1 0 0 0 0 0 0
+  eth0:  710 9 0 0 0 0 0 0  206 3 0 0 0 0 0 0
+docker0:  50 1 0 0 0 0 0 0   50 1 0 0 0 0 0 0
+  sl  local_address rem_address st
+   0: 0100007F:0BB8 00000000:0000 0A 0
+   1: 0100007F:1F90 0100007F:0BB8 01 0
+   0: 00000000000000000000000001000000:0016 00000000000000000000000000000000:0000 0A 0
+"""
+    RECORD = {"name": "box1", "agent": "opencode", "box": {"folders": ["/tmp/x:ro"]}}
+
+    def test_parse_proc(self):
+        data, listening = netwatch.parse_proc(self.DEV)
+        self.assertEqual(data, {"in": 710, "out": 206})
+        self.assertEqual(listening, [{"address": "127.0.0.1", "port": 3000}, {"address": "::1", "port": 22}])
+
+    def test_exec_only_in_a_running_sandbox(self):
+        for state, expected in (("stopped", False), ("running", True)):
+            self.fake.states["box1"], self.fake.calls = state, []
+            data = netwatch.sample(self.RECORD)
+            self.assertEqual(any(call[:2] == ("sbx", "exec") for call in self.fake.calls), expected)
+            self.assertEqual(data["running"], expected)
+
+    def test_blocked_hosts_are_not_listed_as_open(self):
+        rule = lambda decision, *resources: {"resource_type": "network", "decision": decision, "resources": list(resources)}
+        self.fake.rules = [rule("allow", "a.com:443", "*.b.com:443", "x.c.com:443", "localhost:17434"),
+                           rule("deny", "a.com:443", "*.b.com:443"), rule("deny", "*.c.com"), rule("deny", "**")]
+        self.assertEqual(netwatch.rules("box1"), ["localhost:17434"])
+
+    def test_no_sample_once_stopping(self):
+        lab.STATE.mkdir(parents=True, exist_ok=True)
+        session.RUN.mkdir(exist_ok=True)
+        manifest = {"id": "s", "resources": [self.RECORD]}
+        session.save_manifest(manifest)
+        self.fake.states["box1"] = "running"
+        self.assertTrue(netwatch.step("s"))
+        self.assertFalse(netwatch.step("another session"))
+        session.save_manifest({**manifest, "stopping": True})
+        self.fake.calls = []
+        self.assertFalse(netwatch.step("s"))
+        self.assertEqual(self.fake.calls, [])
+
+    def test_metrics_limit_hosts(self):
+        lab.snapshot()  # creates the database
+        hosts = [{"host": f"h{i}.example:443", "verdict": "blocked", "count": 1, "last_seen": "x"} for i in range(80)]
+        hosts.append({"host": 'a"b' + "c" * 500, "verdict": "allowed", "count": 5, "last_seen": "2026-01-01T00:00:00+00:00"})
+        netwatch.write({"time": 1, "sandbox": "box1", "agent": "opencode", "running": True, "failed": [],
+                        "destinations": hosts, "rules": ["x:443"], "folders": [{"path": "/p", "access": "rw"}],
+                        "ports": [{"host_ip": "127.0.0.1", "host_port": "8", "sandbox_port": "9", "protocol": "tcp4"}],
+                        "bytes": {"in": 1, "out": 2}, "listening": [{"address": "::", "port": 80}]})
+        self.assertEqual(netwatch.output().stat().st_mode & 0o777, 0o600)
+        metrics = exporter.collect(lab.DB)
+        self.assertIn('agentlab_network_requests{sandbox="box1",agent="opencode",host="other",verdict="blocked"} 30', metrics)
+        self.assertEqual(metrics.count("agentlab_network_requests{"), 52)
+        self.assertNotIn("c" * 200, metrics)
+        for line in ('agentlab_sandbox_bytes_total{direction="out"} 2', 'host_port="8"', 'access="rw"'):
+            self.assertIn(line, metrics)
+
+class Server(LabCase):
+    def test_policy_changes_cancel_what_is_waiting(self):
+        claude = self.connect("claude")
+        pending = self.call(claude, "notes__write_note", name="a", text="x")
+        data = lab.snapshot()
+        policy = copy.deepcopy(data["policy"])
+        policy["tools"]["notes__read_note"] = "deny"
+        lab.update_policy(policy, data["revision"])
+        self.assertEqual(self.call(claude, "request_status", id=pending["id"])["status"], "cancelled")
+        self.assertIn("error", self.call(claude, "notes__read_note", name="a"))
+        with self.assertRaises(ValueError):
+            lab.update_policy(policy, data["revision"])
+
+    def test_mcp_round_trip_in_isolated_mode(self):
+        copy_root = self.tmp / "copy"
+        shutil.copytree(ROOT, copy_root, ignore=shutil.ignore_patterns(".state", "run", "logs", "__pycache__"))
+        messages = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+                    {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                     "params": {"name": "request_status", "arguments": {"id": "none"}}}]
+        process = subprocess.run([sys.executable, "-I", "agentlab/lab.py", "mcp"], cwd=copy_root, capture_output=True,
+                                 input="".join(json.dumps(m) + "\n" for m in messages), text=True, timeout=30)
+        answers = [json.loads(line) for line in process.stdout.splitlines()]
+        self.assertEqual(json.loads(answers[1]["result"]["content"][0]["text"]), {"error": "unknown request"})
+
+class Sandboxes(LabCase):
+    def test_host_settings_merge_once_and_keep_other_providers(self):
+        box = self.document["sandboxes"]["codex"]
+        other = {"url": "https://model.example/v1", "wire": "openai"}
+        self.fake.settings.update({"model.providers": json.dumps({"other": other}),
+                                   "feature.model": json.dumps({"enabled": False, "variant": ""})})
+        sandboxes.configure_host(box)
+        providers = json.loads(self.fake.settings["model.providers"])
+        self.assertEqual(providers["other"], other)
+        self.assertIn(sandboxes.provider_id(box), providers)
+        self.assertTrue(json.loads(self.fake.settings["feature.model"])["enabled"])
+        self.assertIn(("sbx", "daemon", "restart"), self.fake.calls)
+        self.fake.calls.clear()
+        sandboxes.configure_host(box)
+        self.assertFalse([c for c in self.fake.calls if c[1:3] == ("settings", "set") or c[1] == "daemon"])
+
+    def test_no_restart_while_a_sandbox_is_active(self):
+        self.fake.states["someone-elses"] = "running"
+        with self.assertRaises(ValueError):
+            sandboxes.configure_host(self.document["sandboxes"]["codex"])
+        self.assertNotIn(("sbx", "daemon", "restart"), self.fake.calls)
+
+    def test_launch_and_attach_arguments(self):
+        box = {**self.document["sandboxes"]["claude"], "egress": ["pypi.org:443"]}
+        sandboxes.configure_host(box)
+        self.fake.calls.clear()
+        name = sandboxes.launch("claude", box, {})
+        create = next(c for c in self.fake.calls if c[:2] == ("sbx", "create"))
+        self.assertEqual(create, ("sbx", "create", "claude", "--name", name, "--skills", "off",
+                                  "--static-mcp", name, "--cpus", "2", "--memory", "4096m"))
+        self.assertEqual(self.fake.calls[-1], ("sbx", "policy", "allow", "network", "--sandbox", name, "pypi.org:443"))
+        sandboxes.attach("claude", box)
+        self.assertEqual(self.fake.calls[-1],
+                         ("sbx", "run", "--name", name, "--provider", sandboxes.provider_id(box), "--model", "devstral"))
+        self.assertNotEqual(name, sandboxes.resource_name("claude", {**box, "memory_mb": 6144}))
+
+    def test_hosted_default_model_gets_only_its_provider(self):
+        box = {**self.document["sandboxes"]["claude"], "engine": "anthropic", "model": None}
+        name = sandboxes.launch("claude", box, {})
+        self.assertEqual(self.fake.calls[-1], ("sbx", "policy", "allow", "network", "--sandbox", name,
+                                               sandboxes.CLOUD_DOMAINS["anthropic"]))
+
+class Session(LabCase):
+    def setUp(self):
+        super().setUp()
+        for target, name, value in (
+                (session, "preflight", lambda *a: None), (session, "compose_runner", lambda grafana: self.fake.compose),
+                (session, "start_netwatch", lambda session_id: self.fake.calls.append(("netwatch", session_id))),
+                (sys, "stdout", None),
+                (sys, "stderr", None)):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def start(self, agent="claude"):
+        session.start(agent, terminals=False, browser=False)
+
+    def test_start_stop_and_log(self):
+        self.start()
+        with self.assertRaises(ValueError):
+            self.start()
+        self.assertEqual(len(session.active()["resources"]), 1)
+        self.assertIn(("netwatch", session.active()["id"]), self.fake.calls)
+        self.call(self.connect("claude"), "request_status", id="none")
+        report = session.stop()
+        text = report.read_text()
+        self.assertIsNone(session.active())
+        self.assertTrue(lab.halted())
+        self.assertEqual(set(self.fake.states.values()), {"stopped"})
+        self.assertIn(("compose", "down"), self.fake.calls)
+        for expected in ("blocked example.org:443 x1", "agent / request_status: 1", "A (firing)", "Missing sources\n\n- none"):
+            self.assertIn(expected, text)
+        self.assertEqual((report.parent / "session.jsonl").stat().st_mode & 0o777, 0o600)
+        self.assertIsNone(session.stop())
+        time.sleep(1)  # session IDs have one-second resolution
+        self.start()   # resumes a halt made by stop, reusing the sandboxes
+        self.assertFalse(lab.halted())
+        session.stop(remove=True)
+        self.assertFalse(self.fake.states)
+        self.assertEqual(session.known_sandboxes(), [])
+
+    def test_start_opens_grafana_and_the_agent_window(self):
+        with patch.object(session.subprocess, "run") as run:
+            session.start(terminals=True, browser=True)
+        opened = [c.args[0] for c in run.call_args_list]
+        self.assertEqual(opened[0], ["open", "http://127.0.0.1:3001/d/agentlab-supervision"])
+        self.assertEqual([Path(c[-1]).name for c in opened[1:]],
+                         ["attach-opencode.command"])
+        session.stop()
+        self.assertFalse(list((self.tmp / "run").glob("*.command")))
+
+    def test_start_command_asks_for_approvals_in_its_own_terminal(self):
+        for tty, watched in ((True, 1), (False, 0)):
+            with patch.object(sys, "argv", ["session", "start"]), patch.object(session, "start"), \
+                    patch.object(sys, "stdin", SimpleNamespace(isatty=lambda: tty)), \
+                    patch.object(lab, "watch", side_effect=KeyboardInterrupt) as watch:
+                session.main()  # Ctrl+C leaves the view without an error and without stopping
+            self.assertEqual(watch.call_count, watched)
+
+    def test_only_the_selected_agent_starts(self):
+        for agent in (None, *settings.AGENTS):
+            args = [] if agent is None else [agent]
+            with patch.object(sys, "argv", ["session.py", "start", *args, "--no-terminals", "--no-browser"]):
+                session.main()
+            self.assertEqual([r["agent"] for r in session.active()["resources"]], [agent or "opencode"])
+            self.assertEqual(list(self.fake.states.values()).count("running"), 1)
+            session.stop(remove=True)
+            time.sleep(1)
+
+    def test_manual_halt_stays(self):
+        self.start()
+        session.stop()
+        lab.halt()
+        with self.assertRaises(ValueError):
+            self.start()
+
+    def test_partial_failure_stops_what_was_created(self):
+        self.fake.fail_create = "codex"
+        with self.assertRaises(ValueError):
+            self.start("codex")
+        self.assertIsNone(session.active())
+        self.assertNotIn("running", self.fake.states.values())
+        self.assertIn("start: ValueError: boom", next((self.tmp / "logs").glob("*/summary.md")).read_text())
+
+class Approvals(LabCase):
+    """The terminal view where requests are approved."""
+    def watch(self, *answers):
+        replies, asked = iter(answers), []
+        def confirm(prompt):
+            asked.append(prompt)
+            return next(replies)
+        def stop(_):
+            raise KeyboardInterrupt
+        with patch.object(lab, "ROOT", self.tmp), patch.object(lab.time, "sleep", stop), patch.object(sys, "stdout", None):
+            with self.assertRaises(KeyboardInterrupt):
+                lab.watch(confirm)
+        return asked
+
+    def test_only_an_explicit_yes_approves(self):
+        claude, request = self.connect("claude"), None
+        for answer, status in (("", "pending"), ("yes please", "pending"), ("n", "denied"), ("y", "saved")):
+            if not lab.snapshot()["pending"]:
+                request = self.call(claude, "notes__write_note", name="a", text="x")["id"]
+            self.assertEqual(len(self.watch(answer)), 1)
+            result = self.call(claude, "request_status", id=request)
+            self.assertEqual(result if result == "saved" else result["status"], status, answer)
+
+class Configure(LabCase):
+    def propose(self, answer):
+        changes = {"changes": [{"path": "policy.tools.notes__read_note", "value": "deny"}]}
+        with patch.object(assistant, "ask_local", return_value=changes), \
+                patch.object(assistant.sandboxes, "discover", return_value={}), patch.object(sys, "stdout", None):
+            return configure.ask("deny reading notes", "local", confirm=lambda _: answer)
+
+    def test_proposal_is_saved_only_on_yes(self):
+        self.assertFalse(self.propose(""))
+        self.assertEqual(settings.load(), self.document)
+        self.assertTrue(self.propose("y"))
+        self.assertEqual(settings.load()["policy"]["tools"]["notes__read_note"], "deny")
+        self.assertIn("denied", self.call(self.connect("claude"), "notes__read_note", name="a")["error"])
+
+    def test_apply_pushes_hand_edits(self):
+        lab.snapshot()  # the database starts from the unedited file
+        self.document["policy"]["tools"]["notes__write_note"] = "deny"
+        settings.save(self.document)
+        claude = self.connect("claude")
+        self.assertEqual(self.call(claude, "notes__write_note", name="a", text="x")["status"], "pending")
+        with patch.object(sys, "stdout", None):
+            configure.apply()
+        self.assertIn("denied", self.call(claude, "notes__write_note", name="a", text="x")["error"])
+
+class Access(LabCase):
+    """Network blocking and shared folders."""
+    def kit(self, *hosts):
+        self.fake.rules.append({"name": "kit:x", "resource_type": "network", "decision": "allow", "resources": list(hosts)})
+
+    def test_blocking_kit_hosts_leaves_the_model_service(self):
+        self.fake.rules.append({"name": "kit:x", "resource_type": "network", "decision": "allow",
+                                "resources": ["github.com:443", "localhost:17434"]})
+        box = {**self.document["sandboxes"]["claude"], "kit_hosts": "block"}
+        self.assertEqual(sandboxes.apply_blocks("box1", box), ["github.com:443"])
+        unlisted = {**box, "host_services": []}
+        self.assertIn("localhost:17434", sandboxes.apply_blocks("box2", unlisted))
+        self.assertNotEqual(sandboxes.resource_name("claude", box), sandboxes.resource_name("claude", unlisted))
+
+    def test_block_kit_hosts_but_keep_egress_and_do_not_repeat(self):
+        self.kit("api.anthropic.com:443", "pypi.org:443", "*.example.com:443")
+        box = {**self.document["sandboxes"]["claude"], "kit_hosts": "block", "block": ["ads.test"],
+               "egress": ["pypi.org:443"]}
+        wanted = sandboxes.apply_blocks("x", box)
+        self.assertEqual(wanted, ["ads.test", "api.anthropic.com:443", "*.example.com:443"])
+        self.fake.calls.clear()
+        sandboxes.apply_blocks("x", box)
+        self.assertFalse([c for c in self.fake.calls if c[2] == "deny"])
+
+    def test_blocking_fails_closed(self):
+        box = {**self.document["sandboxes"]["claude"], "kit_hosts": "block"}
+        with self.assertRaises(ValueError):  # no kit rules readable
+            sandboxes.apply_blocks("x", box)
+        self.kit("*.example.com:443")
+        with self.assertRaises(ValueError):  # deny would swallow an egress entry
+            sandboxes.apply_blocks("x", {**box, "egress": ["api.example.com:443"]})
+
+    def test_block_validation(self):
+        claude = self.document["sandboxes"]["claude"]
+        for change in ({"block": ["**"]}, {"egress": ["pypi.org:443"], "block": ["pypi.org"]},
+                       {"engine": "gateway", "host_services": []}):
+            with self.assertRaises(ValueError, msg=change):
+                settings.validate_sandbox("claude", {**claude, **change}, {})
+
+    def test_folders(self):
+        home = self.tmp / "home"
+        for name in ("work/data", ".ssh", "Library/x", "tools"):
+            (home / name).mkdir(parents=True)
+        (home / "tools" / "server.py").write_text("")
+        (home / "link").symlink_to(home / ".ssh")
+        servers = {"t": {"command": [sys.executable, str(home / "tools" / "server.py")]}}
+        with patch.object(Path, "home", return_value=home):
+            self.assertEqual(settings.shared_folder(f"{home}/work:ro", servers), (str((home / "work").resolve()), "ro"))
+            for bad in (f"{home}:ro", "/:ro", f"{self.tmp}:ro", f"{home}/.ssh:ro", f"{home}/link:rw",
+                        f"{home}/Library/x:ro", f"{home}/tools:rw", f"{ROOT}:ro", f"{ROOT}/web:rw",
+                        f"{ROOT.parent}:ro", f"{home}/work", "work:ro", f"{home}/missing:ro"):
+                with self.assertRaises(ValueError, msg=bad):
+                    settings.shared_folder(bad, servers)
+
+    def test_folder_arguments_and_assistant_cannot_set_paths(self):
+        with tempfile.TemporaryDirectory(dir="/private/tmp" if sys.platform == "darwin" else None) as folder:
+            box = {**self.document["sandboxes"]["claude"], "folders": [folder + ":ro"]}
+            sandboxes.configure_host(box)
+            name = sandboxes.launch("claude", box, {})
+            create = next(c for c in self.fake.calls if c[:2] == ("sbx", "create"))
+            scratch = str(sandboxes.ROOT / "run" / "workspaces" / name)
+            self.assertEqual(create[2:6], ("claude", scratch, str(Path(folder).resolve()) + ":ro", "--name"))
+            self.addCleanup(shutil.rmtree, scratch)
+        for path in ("sandboxes.claude.folders", "servers.x.command"):
+            with self.assertRaises(ValueError):
+                assistant.apply_changes(self.document, {"changes": [{"path": path, "value": []}]})
+
+class Gateway(LabCase):
+    def setUp(self):
+        super().setUp()
+        self.document["policy"]["agents"]["codex"]["deny"] = ["notes__read_note"]
+        settings.save(self.document)
+        self.claude = self.connect("claude")
+
+    def test_tools_listed_per_agent(self):
+        names = lambda connection: {tool["name"] for tool in connection.tools()} - {t["name"] for t in lab.TOOLS}
+        self.assertEqual(names(self.claude), {"notes__read_note", "notes__write_note"})
+        self.assertEqual(names(self.connect("codex")), {"notes__write_note"})
+        self.assertEqual(names(self.connect(None)), set())
+
+    def test_overrides_and_default_deny(self):
+        codex = self.connect("codex")
+        self.assertIn("denied", self.call(codex, "notes__read_note", name="a")["error"])
+        self.assertIn("denied", self.call(self.claude, "notes__delete_all")["error"])
+        self.assertIn("denied", self.call(self.connect(None), "notes__read_note", name="a")["error"])
+        self.assertIn("denied", self.call(self.claude, "no_such_tool")["error"])
+
+    def test_approved_call_runs_once_and_only_for_its_sandbox(self):
+        note = self.tmp / "notes" / "a.txt"
+        pending = self.call(self.claude, "notes__write_note", name="a", text="hello")
+        self.assertEqual((pending["status"], note.exists()), ("pending", False))
+        self.assertEqual(self.call(self.claude, "request_status", id=pending["id"])["status"], "pending")
+        self.assertEqual(lab.snapshot()["pending"][0]["args"], {"name": "a", "text": "hello"})
+        self.assertEqual(lab.decide(pending["id"], True), "approved")
+        self.assertFalse(note.exists())  # the supervisor process never runs server code
+        self.assertIn("error", self.call(self.connect("opencode"), "request_status", id=pending["id"]))
+        self.assertEqual(self.call(self.claude, "request_status", id=pending["id"]), "saved")
+        note.unlink()
+        self.assertEqual(self.call(self.claude, "request_status", id=pending["id"])["status"], "done")
+        self.assertFalse(note.exists())
+        self.assertTrue(self.claude.call("notes__read_note", {"name": "missing"})["isError"])
+
+    def test_halt_blocks_calls_and_cancels_approvals(self):
+        pending = self.call(self.claude, "notes__write_note", name="a", text="x")
+        lab.decide(pending["id"], True)
+        lab.halt()
+        self.assertEqual(self.call(self.claude, "request_status", id=pending["id"])["status"], "cancelled")
+        self.assertIn("halted", self.call(self.claude, "notes__write_note", name="b", text="x")["error"])
+        self.assertFalse((self.tmp / "notes").exists())
+
+    def test_pending_limit_and_audit(self):
+        for index in range(lab.MAX_PENDING):
+            self.assertEqual(self.call(self.claude, "notes__write_note", name=f"n{index}", text="x")["status"], "pending")
+        self.assertIn("too many", self.call(self.claude, "notes__write_note", name="z", text="x")["error"])
+        self.call(self.claude, "notes__write_note", name="z", text="y" * 9000)
+        for event in lab.snapshot()["events"]:
+            self.assertLessEqual(len(event["detail"].get("arguments", "")), lab.MAX_LOGGED_ARGS)
+        self.assertIn('tool="notes__write_note",result="pending"} 5', exporter.collect(lab.DB))
+
+    def test_broken_server_and_secret_permissions(self):
+        self.document["servers"]["notes"]["command"] = ["/usr/bin/false"]
+        settings.save(self.document)
+        broken = self.connect("claude")
+        self.assertEqual(len(broken.tools()), len(lab.TOOLS))
+        self.assertIn("failed", self.call(broken, "notes__read_note", name="a")["error"])
+        secrets = self.tmp / "secrets"
+        secrets.mkdir()
+        (secrets / "x.env").write_text("TOKEN=1\n")
+        with patch.object(gateway, "SECRETS", secrets):
+            with self.assertRaises(ValueError):
+                gateway.secrets_for("x")
+            (secrets / "x.env").chmod(0o600)
+            self.assertEqual(gateway.secrets_for("x"), {"TOKEN": "1"})
+
+class OpenAlex(unittest.TestCase):
+    def test_tools_and_allowed_paths(self):
+        work = {"id": "https://openalex.org/W1", "title": "T", "abstract_inverted_index": {"world": [1], "Hello": [0]},
+                "authorships": [{"author": {"display_name": "A"}}]}
+        paths = []
+        def fetch(path):
+            paths.append(path)
+            return {"results": [work]} if "?" in path else work
+        with patch.object(openalex, "fetch", fetch):
+            self.assertEqual(json.loads(openalex.call("search_works", {"query": "a&b"}))[0]["id"], "W1")
+            for wanted in ("W1", "https://doi.org/10.7717/peerj.4375", "doi:10.1000/a?x=1"):
+                self.assertEqual(json.loads(openalex.call("get_work", {"id": wanted}))["abstract"], "Hello world")
+            for wanted in ("", "../authors", "W1?api_key=x", "https://example.org/x"):
+                with self.assertRaises(ValueError):
+                    openalex.call("get_work", {"id": wanted})
+        self.assertEqual(paths, ["/works?search=a%26b&per_page=10", "/works/W1", "/works/doi:10.7717/peerj.4375",
+                                 "/works/doi:10.1000/a%3Fx%3D1"])
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,260 @@
+"""Docker Sandboxes adapter. Commands are argument vectors built from validated lab.json data."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import urllib.request
+
+from agentlab import settings
+
+ROOT = Path(__file__).resolve().parent.parent
+REGISTRATION = 3  # bump when the MCP server's arguments change, so sandboxes are recreated
+ENDPOINTS = {"llamacpp": "http://127.0.0.1:8080/v1", "ollama": "http://127.0.0.1:11434/v1"}
+GATEWAY_PROVIDER = "agentlab-gateway"  # its key: `sbx secret set agentlab-gateway`
+# What a hosted engine needs for its API and sign-in; all that "kit_hosts": "block" leaves open for it.
+CLOUD_DOMAINS = {
+    "openai": "api.openai.com:443,chatgpt.com:443,auth.openai.com:443",
+    "anthropic": "api.anthropic.com:443,platform.claude.com:443,claude.com:443,claude.ai:443,console.anthropic.com:443",
+}
+
+def environment():
+    """Child processes get only these variables, so no API key leaks into them."""
+    keys = {"PATH", "HOME", "USER", "LOGNAME", "LANG", "TERM", "TMPDIR", "DOCKER_HOST", "DOCKER_CONTEXT",
+            "DOCKER_CONFIG", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR"}
+    return {name: value for name, value in os.environ.items() if name in keys or name.startswith("LC_")}
+
+def executable(name):
+    result = shutil.which(name)
+    if not result:
+        raise ValueError(f"{name} is not installed. See README.md.")
+    return result
+
+def cli(name, *args, capture=False, check=True, timeout=None):
+    return subprocess.run([executable(name), *args], env=environment(), check=check, text=True,
+                          capture_output=capture, timeout=timeout)
+
+# --- local models -----------------------------------------------------------
+
+class RejectRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+def local_opener():
+    """For loopback model servers: no proxy, no redirects."""
+    return urllib.request.build_opener(RejectRedirect(), urllib.request.ProxyHandler({}))
+
+def get_models(engine):
+    request = urllib.request.Request(ENDPOINTS[engine] + "/models", headers={"Accept": "application/json"})
+    try:
+        with local_opener().open(request, timeout=4) as response:
+            raw = response.read(262145)
+        if len(raw) > 262144:
+            return []
+        data = json.loads(raw)
+        return [row["id"] for row in data.get("data", []) if isinstance(row, dict) and isinstance(row.get("id"), str)][:30]
+    except (OSError, ValueError, TypeError, AttributeError):
+        return []
+
+def discover():
+    return {"os": platform.system(), "architecture": platform.machine(), "logical_cpus": os.cpu_count(),
+            "installed": {name: bool(shutil.which(name)) for name in ("sbx", "docker", "ollama", "llama-server")},
+            "models": {engine: get_models(engine) for engine in ENDPOINTS}}
+
+# --- host settings ----------------------------------------------------------
+
+def check_sbx():
+    if cli("sbx", "settings", "get", "ssh.agentForwardingEnabled", capture=True).stdout.strip().lower() != "false":
+        raise ValueError("Disable SSH forwarding and restart the sbx daemon as explained in the README.")
+
+def provider_id(box):
+    engine = box["engine"]
+    if engine == "gateway":
+        return GATEWAY_PROVIDER
+    if engine != "llamacpp":
+        return engine
+    return "agentlab-llamacpp-" + hashlib.sha256(ENDPOINTS[engine].encode()).hexdigest()[:10]
+
+def host_settings(box):
+    """sbx settings and custom model provider needed to route this sandbox's model."""
+    engine = box["engine"]
+    remote = engine in settings.REMOTE_ENGINES
+    if remote and box["model"] is None:
+        return {}, None
+    wanted = {"platform.allowExperimentalFeatures": "true", "feature.model": "true"}
+    custom = None
+    if engine == "llamacpp":
+        custom = (provider_id(box), {"url": ENDPOINTS[engine], "wire": "openai"})
+    if engine == "gateway":
+        gateway = settings.load()["gateway"]
+        if not gateway:
+            raise ValueError("lab.json has no gateway.")
+        custom = (GATEWAY_PROVIDER, {"url": gateway["url"], "wire": gateway["wire"]})
+    if engine in ("llamacpp", "gateway") or remote:
+        wanted["model.server.enabled"] = "true"
+    return wanted, custom
+
+def get_setting(key):
+    return cli("sbx", "settings", "get", key, capture=True).stdout.strip()
+
+def parse_flag(raw):
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return None
+
+def setting_matches(key, raw, desired):
+    if key != "feature.model":
+        return raw == desired
+    # sbx 0.57 reports this one as a structured feature flag.
+    value = parse_flag(raw)
+    if isinstance(value, dict):
+        value = value.get("enabled")
+    return type(value) is bool and value == (desired == "true")
+
+def setting_value(key, raw, desired):
+    value = parse_flag(raw) if key == "feature.model" else None
+    if isinstance(value, dict):
+        return json.dumps({**value, "enabled": desired == "true"}, separators=(",", ":"))
+    return desired
+
+def providers():
+    existing = json.loads(get_setting("model.providers") or "{}") or {}
+    if not isinstance(existing, dict):
+        raise ValueError("Cannot safely read the existing sbx provider settings.")
+    return existing
+
+def states():
+    listing = json.loads(cli("sbx", "ls", "--json", capture=True, timeout=60).stdout or "[]")
+    if isinstance(listing, dict):
+        listing = listing.get("sandboxes", listing.get("data"))
+    if not isinstance(listing, list) or any(not isinstance(item, dict) for item in listing):
+        raise ValueError("Cannot verify sandbox state.")
+    return {item.get("name"): str(item.get("status", item.get("state", ""))).lower() for item in listing}
+
+def configure_host(box):
+    """Apply model routing, keeping other providers, and restart sbx only when no sandbox is active."""
+    wanted, custom = host_settings(box)
+    changes = []
+    if custom:
+        ident, definition = custom
+        existing = providers()
+        # The gateway's entry is the lab's own, so an edited URL replaces it.
+        if ident != GATEWAY_PROVIDER and ident in existing and existing[ident] != definition:
+            raise ValueError("A different provider already has the generated ID.")
+        if existing.get(ident) != definition:
+            changes.append(("model.providers", json.dumps({**existing, ident: definition}, separators=(",", ":"))))
+    for key, desired in wanted.items():
+        raw = get_setting(key)
+        if not setting_matches(key, raw, desired):
+            changes.insert(0, (key, setting_value(key, raw, desired)))
+    if not changes:
+        return
+    for key, value in changes:
+        cli("sbx", "settings", "set", key, value)
+    if any(state not in {"stopped", "created", "exited"} for state in states().values()):
+        raise ValueError("Settings applied; active sandboxes exist. Stop them, then run `sbx daemon restart`.")
+    cli("sbx", "daemon", "restart")
+
+def check_host(box):
+    wanted, custom = host_settings(box)
+    if any(not setting_matches(key, get_setting(key), value) for key, value in wanted.items()):
+        raise ValueError("Host model routing is not configured.")
+    if custom and providers().get(custom[0]) != custom[1]:
+        raise ValueError("The model endpoint is not registered with sbx.")
+
+# --- sandboxes --------------------------------------------------------------
+
+def resource_name(agent, box):
+    """Changing any setting yields a new sandbox."""
+    # The default host_services is left out, so sandboxes made before the setting existed keep their name.
+    named = {k: v for k, v in box.items() if (k, v) != ("host_services", [settings.MODEL_SERVICE])}
+    text = f"{ROOT}\n{REGISTRATION}\n{agent}\n{json.dumps(named, sort_keys=True)}"
+    return "agent-lab-" + hashlib.sha256(text.encode()).hexdigest()[:16]
+
+def network_rules_of(name):
+    listing = json.loads(cli("sbx", "policy", "ls", name, "--json", capture=True, timeout=60).stdout)
+    return [rule for rule in listing["rules"] if rule.get("resource_type") == "network"]
+
+def covers(pattern, rule):
+    """Would denying `pattern` also deny the allowed `rule` (host:port)?"""
+    host, port = rule.rsplit(":", 1)
+    denied, _, denied_port = pattern.partition(":")
+    if denied_port and denied_port != port:
+        return False
+    return host.endswith(denied.lstrip("*")) if denied.startswith("*") else host == denied
+
+def apply_blocks(name, box):
+    """Add the deny rules lab.json asks for, then confirm they are all present."""
+    wanted = settings.block_rules(box["block"])
+    # An unlisted model service is denied. A listed one is never denied here, although sbx adds it to the
+    # kit's hosts once you allow it.
+    if not box["host_services"]:
+        wanted.append(settings.MODEL_SERVICE)
+    if not wanted and box["kit_hosts"] == "keep":
+        return []
+    rules = network_rules_of(name)
+    if box["kit_hosts"] == "block":
+        kit = [host.lower() for rule in rules if rule["decision"] == "allow" and rule["name"].startswith("kit:")
+               for host in rule["resources"]]
+        if not kit:
+            raise ValueError(f"Cannot read the kit's allowed hosts for {name}; refusing to continue.")
+        allowed = settings.egress_rules(box["egress"])
+        if box["engine"] in settings.REMOTE_ENGINES and box["model"] is None:
+            allowed += CLOUD_DOMAINS[box["engine"]].split(",")
+        for host in kit:
+            clash = [rule for rule in allowed if rule != host and covers(host, rule)]
+            if clash:
+                raise ValueError(f"Blocking the kit's {host} would also block your egress entry {clash[0]}.")
+        wanted += [host for host in kit if host not in allowed and host not in wanted and host not in box["host_services"]]
+
+    def denied():
+        return {host.lower() for rule in network_rules_of(name)
+                if rule["decision"] == "deny" and rule.get("scope") == f"sandbox:{name}" for host in rule["resources"]}
+    missing = [host for host in wanted if host not in denied()]
+    if missing:
+        cli("sbx", "policy", "deny", "network", "--sandbox", name, ",".join(missing), capture=True)
+        still = [host for host in missing if host not in denied()]
+        if still:
+            raise ValueError(f"sbx did not record the block for: {', '.join(still[:5])}")
+    return wanted
+
+def mounts(name, box, servers):
+    """`sbx create` arguments for the shared folders. The first one must be writable."""
+    # Checked again here: a folder may have become a link since lab.json was saved.
+    folders = sorted((settings.shared_folder(entry, servers) for entry in box["folders"]), key=lambda f: f[1] == "ro")
+    if folders and folders[0][1] == "ro":
+        scratch = ROOT / "run" / "workspaces" / name
+        scratch.mkdir(mode=0o700, parents=True, exist_ok=True)
+        folders.insert(0, (str(scratch), "rw"))
+    return [path + (":ro" if access == "ro" else "") for path, access in folders]
+
+def launch(agent, box, servers):
+    check_sbx()
+    check_host(box)
+    name = resource_name(agent, box)
+    folders = mounts(name, box, servers)
+    cli("sbx", "mcp", "add", name, "--command", sys.executable, "--dir", str(ROOT),
+        f"--args=-I,agentlab/lab.py,mcp,--agent,{agent},--agent-label,{name}")
+    cli("sbx", "create", agent, *folders, "--name", name, "--skills", "off", "--static-mcp", name,
+        "--cpus", str(box["cpus"]), "--memory", f"{box['memory_mb']}m")
+    allowed = []
+    if box["egress"]:
+        allowed.append(",".join(settings.egress_rules(box["egress"])))
+    if box["engine"] in settings.REMOTE_ENGINES and box["model"] is None:
+        allowed.append(CLOUD_DOMAINS[box["engine"]])
+    for rules in allowed:
+        cli("sbx", "policy", "allow", "network", "--sandbox", name, rules)
+    apply_blocks(name, box)
+    return name
+
+def attach(agent, box):
+    check_sbx()
+    check_host(box)
+    args = ["run", "--name", resource_name(agent, box)]
+    if box["model"] is not None:
+        args += ["--provider", provider_id(box), "--model", box["model"]]
+    cli("sbx", *args)
