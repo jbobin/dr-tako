@@ -207,7 +207,7 @@
       "id": 4,
       "type": "stat",
       "title": "Pending decisions",
-      "description": "Answer in the approvals window: python3 -m agentlab.lab watch",
+      "description": "Answer in the approvals window: agentlab approve",
       "datasource": {
         "type": "prometheus",
         "uid": "agentlab-prometheus"

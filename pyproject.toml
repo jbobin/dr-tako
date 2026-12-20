@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentlab"
+version = "0.5.0"
+description = "Supervised Docker Sandboxes for coding agents"
+readme = "README.md"
+requires-python = ">=3.10"
+
+[project.scripts]
+agentlab = "agentlab.cli:main"
+
+# Install with `pip install -e .`: the lab still reads lab.json, monitoring/ and servers/ from this folder.
+[tool.setuptools]
+packages = ["agentlab"]

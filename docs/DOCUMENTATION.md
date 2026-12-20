@@ -22,7 +22,7 @@ Agent Lab runs Claude Code, Codex and OpenCode in Docker Sandboxes, gives them s
 ```
                  Your Mac                                  Sandbox VMs
  ┌─────────────────────────────────────────┐        ┌──────────────────────┐
- │ start.sh terminal ─ you approve         │        │ Claude Code          │
+ │ agentlab run terminal ─ approve         │        │ Claude Code          │
  │        │                                │  MCP   │ Codex                │
  │   lab.py: policy + audit database  ◄────┼────────┤ OpenCode             │
  │        │                                │        │  (one VM each)       │
@@ -38,7 +38,7 @@ Agent Lab runs Claude Code, Codex and OpenCode in Docker Sandboxes, gives them s
 | Tool | An action an agent can request over MCP |
 | Policy | Which tools are allowed, need approval, or are denied |
 | Gateway server | Any MCP server you plug in; it runs on your Mac |
-| Session | Everything between `./start.sh` and `./stop.sh` |
+| Session | Everything between `agentlab run` and `agentlab stop` |
 
 **What is supervised:** MCP tool calls. **What is not:** whatever an agent does inside its own VM, including changes to folders you share with it.
 
@@ -48,11 +48,19 @@ Built and run on an Apple Silicon Mac with `sbx` 0.57.0.
 
 | Requirement | Notes |
 |---|---|
-| Python 3.10 or later | Standard library only; nothing to install |
+| Python 3.10 or later | Standard library only; `pip` installs the `agentlab` command |
 | Docker with Compose | For Grafana, Prometheus and the exporter |
 | [Docker Sandboxes](https://docs.docker.com/sandboxes-cli/install/) (`sbx`) | Run `sbx login` once |
 | llama.cpp on port 8080, or Ollama on port 11434 | Must serve the model named in `lab.json` |
 | Claude Code CLI (optional) | Only for the Claude assistant |
+
+Install the command once, from the lab's folder:
+
+```sh
+pip install -e .
+```
+
+This adds `agentlab` to that Python. It runs the code and reads the `lab.json` in this folder, so edits apply at once; if you move the folder, install again.
 
 Turn off SSH forwarding once. The lab refuses to start otherwise.
 
@@ -63,37 +71,37 @@ sbx daemon restart
 
 ### Host settings the lab changes
 
-For local models, `start.sh` sets `feature.model`, `model.server.enabled` and an entry in `model.providers`. These affect all of `sbx` on your Mac, not only the lab. It then restarts the `sbx` daemon, unless a sandbox is active, in which case it stops with a message. [Section 13](#13-uninstalling) shows how to undo this.
+For local models, `agentlab run` sets `feature.model`, `model.server.enabled` and an entry in `model.providers`. These affect all of `sbx` on your Mac, not only the lab. It then restarts the `sbx` daemon, unless a sandbox is active, in which case it stops with a message. [Section 13](#13-uninstalling) shows how to undo this.
 
 ## 3. Running a session
 
 ```sh
-./start.sh                 # start OpenCode (the default)
-./start.sh claude          # or codex: one agent per session
-./start.sh claude --model anthropic --network provider   # this session's model and network
-./start.sh --no-terminals  # do not open the agent window
-./start.sh --no-browser    # do not open Grafana
-./stop.sh                  # stop everything and write the session log
-./stop.sh --remove         # also delete the sandboxes and the work inside them
+agentlab run                                               # start OpenCode (the default)
+agentlab run claude                                        # or codex: one agent per session
+agentlab run claude --model anthropic --network provider   # this session's model and network
+agentlab run --no-terminals                                # do not open the agent window
+agentlab run --no-browser                                  # do not open Grafana
+agentlab stop                                              # stop everything and write the session log
+agentlab stop --remove                                     # also delete the sandboxes and the work inside them
 ```
 
-**What start does, in order:** checks requirements, applies the policy, configures model routing, starts Grafana and opens it, creates or reuses the chosen agent's sandbox, applies network blocks, opens its Terminal, then asks for approvals in the terminal where you ran it. If any step fails, it stops what it had started. Because that terminal stays busy, run `./stop.sh` from another one. Ctrl+C closes only the approvals view; the lab keeps running.
+**What start does, in order:** checks requirements, applies the policy, configures model routing, starts Grafana and opens it, creates or reuses the chosen agent's sandbox, applies network blocks, opens its Terminal, then asks for approvals in the terminal where you ran it. If any step fails, it stops what it had started. Because that terminal stays busy, run `agentlab stop` from another one. Ctrl+C closes only the approvals view; the lab keeps running.
 
 **First attach:** `sbx` asks whether each new sandbox may reach `localhost:17434`, its model service. Read the question and answer it in that agent's terminal.
 
-**First test:** with the example server, ask an agent *"Search OpenAlex for papers on sparse blind source separation."* The request appears in the `./start.sh` terminal, and Grafana counts it as pending. Answer `y` within 45 seconds and the agent gets the result directly; after that it collects it with `request_status`, and you may have to tell it to.
+**First test:** with the example server, ask an agent *"Search OpenAlex for papers on sparse blind source separation."* The request appears in the `agentlab run` terminal, and Grafana counts it as pending. Answer `y` within 45 seconds and the agent gets the result directly; after that it collects it with `request_status`, and you may have to tell it to.
 
-To switch agents, run `./stop.sh`, then start the other one. To reopen the agent during a session:
+To switch agents, run `agentlab stop`, then start the other one. To reopen the agent during a session:
 
 ```sh
-python3 -m agentlab.session attach opencode   # the agent you started
+agentlab attach opencode   # the agent you started
 ```
 
-**What stop does:** halts tool calls, stops the sandboxes, collects the log, then stops Grafana. Sandboxes and Grafana data are kept. If something cannot be stopped, it says so; run `./stop.sh` again.
+**What stop does:** halts tool calls, stops the sandboxes, collects the log, then stops Grafana. Sandboxes and Grafana data are kept. If something cannot be stopped, it says so; run `agentlab stop` again.
 
 ### When a sandbox is reused
 
-A sandbox's name is derived from the lab's folder and that agent's `sandboxes` settings. The same settings reuse the same sandbox and its contents. Changing any setting, or moving the folder, creates a **new** sandbox, which asks the model question again. Old ones remain until `./stop.sh --remove`.
+A sandbox's name is derived from the lab's folder and that agent's `sandboxes` settings. The same settings reuse the same sandbox and its contents. Changing any setting, or moving the folder, creates a **new** sandbox, which asks the model question again. Old ones remain until `agentlab stop --remove`.
 
 ## 4. Configuration reference
 
@@ -181,12 +189,12 @@ Example: both OpenAlex tools ask for approval, except that Codex may not search.
 
 ### Approving
 
-Answer in the `./start.sh` terminal, or use commands in any terminal:
+Answer in the `agentlab run` terminal, or use commands in any terminal:
 
 ```sh
-python3 -m agentlab.lab watch           # reopen the approvals view
-python3 -m agentlab.lab status
-python3 -m agentlab.lab approve <id>    # or deny <id>
+agentlab approve        # reopen the approvals view
+agentlab status
+agentlab approve <id>   # or deny <id>
 ```
 
 The agent's call waits up to 45 seconds for your answer; if you approve in time, it runs and returns its result. Otherwise the agent gets a request ID, and an approved call runs when the same sandbox next calls `request_status` with it. It runs once. Up to 5 requests may be pending per agent.
@@ -196,13 +204,13 @@ A request not answered within `approval_ttl_seconds` expires. So does an approve
 ### Halt
 
 ```sh
-python3 -m agentlab.lab halt
-python3 -m agentlab.lab resume
+agentlab halt
+agentlab resume
 ```
 
 Halt cancels waiting requests and refuses every tool call. It does not stop a sandbox or a call already running.
 
-`./stop.sh` halts too, and the next start resumes automatically. A halt **you** made stays until you run `resume`, and `start.sh` will refuse to start.
+`agentlab stop` halts too, and the next start resumes automatically. A halt **you** made stays until you run `resume`, and `agentlab run` will refuse to start.
 
 ## 6. Network and shared folders
 
@@ -226,7 +234,7 @@ Inspect the rules with `sbx policy ls <sandbox>`, and the traffic with `sbx poli
 
 ### Shared folders
 
-`folders` entries are absolute paths ending in `:ro` or `:rw`. The [README](../README.md#share-a-folder) shows how to share one, what is refused and the risk of `:rw`. The scratch folder that `sbx` needs when every share is `:ro` is in `run/workspaces/` and is not deleted by `./stop.sh --remove`.
+`folders` entries are absolute paths ending in `:ro` or `:rw`. The [README](../README.md#share-a-folder) shows how to share one, what is refused and the risk of `:rw`. The scratch folder that `sbx` needs when every share is `:ro` is in `run/workspaces/` and is not deleted by `agentlab stop --remove`.
 
 ## 7. Gateway servers
 
@@ -255,19 +263,19 @@ The [README](../README.md#mcp-servers) describes the OpenAlex example server, th
 
 ### Approvals view
 
-`start.sh` shows it in its own terminal; `python3 -m agentlab.lab watch` opens it in any other. For each waiting request it shows the agent, the tool, the full arguments and the time left, then asks:
+`agentlab run` shows it in its own terminal; `agentlab approve` opens it in any other. For each waiting request it shows the agent, the tool, the full arguments and the time left, then asks:
 
 ```
 Approve? [y = approve, n = deny, Enter = skip]
 ```
 
-Only `y` approves. Keys typed before the question appeared are discarded. A skipped request stays pending until it expires, and can still be answered with `python3 -m agentlab.lab approve <id>`. The view ends when the session does; if a question is open at that moment, press Enter. It is the only supervision screen besides Grafana; `python3 -m agentlab.lab status` lists recent events.
+Only `y` approves. Keys typed before the question appeared are discarded. A skipped request stays pending until it expires, and can still be answered with `agentlab approve <id>`. The view ends when the session does; if a question is open at that moment, press Enter. It is the only supervision screen besides Grafana; `agentlab status` lists recent events.
 
 ### Assistant
 
 ```sh
-python3 -m agentlab.configure ask "Deny Codex the OpenAlex search"
-python3 -m agentlab.configure ask "Raise the denied-calls alert to 5" --claude
+agentlab config ask "Deny Codex the OpenAlex search"
+agentlab config ask "Raise the denied-calls alert to 5" --claude
 ```
 
 It prints each change, marking those that alter access with `ACCESS`, and **saves only if you answer `y`**.
@@ -279,11 +287,11 @@ It prints each change, marking those that alter access with `ACCESS`, and **save
 
 The assistant cannot see or set server commands or folder paths. Proposals are recorded in the audit log, whether or not you accept them.
 
-`python3 -m agentlab.configure apply` pushes a hand-edited `lab.json` to the running lab: permissions and Grafana. A policy change cancels waiting requests.
+`agentlab config apply` pushes a hand-edited `lab.json` to the running lab: permissions and Grafana. A policy change cancels waiting requests.
 
 ## 9. Monitoring
 
-Grafana: `http://127.0.0.1:3001`, user `admin`, password in `monitoring/.grafana-password`. `start.sh` opens the Agent Lab dashboard in your browser; sign in once and let the browser remember. Grafana only reads: it shows how many requests wait, and you answer in the approvals view. It shows no arguments or request IDs.
+Grafana: `http://127.0.0.1:3001`, user `admin`, password in `monitoring/.grafana-password`. `agentlab run` opens the Agent Lab dashboard in your browser; sign in once and let the browser remember. Grafana only reads: it shows how many requests wait, and you answer in the approvals view. It shows no arguments or request IDs.
 
 **Panels:** Sandbox, Published ports, Blocked destinations, Pending decisions, Data in and out, Requests per destination, Allowed destinations, Blocked attempts, Allowed outbound rules, Published ports (into the sandbox), Listening inside the sandbox, Shared folders, Tool calls by tool, Firing alerts.
 
@@ -297,7 +305,7 @@ Grafana: `http://127.0.0.1:3001`, user `admin`, password in `monitoring/.grafana
 | Shared folders | the session record |
 | Bytes, listening ports | `/proc/net` read with `sbx exec` |
 
-`sbx exec` would start a stopped sandbox, so it is used only while the sandbox runs, and `stop` ends the collector before stopping it. If the agent exits between that check and the command, the sandbox runs again until `./stop.sh`. Bytes and listening ports come from inside the VM and can be falsified by an agent with root there. Request contents, URLs and per-destination volume are not recorded. Counts run from when the sandbox was created. At most 50 hosts per verdict are listed; the rest are summed as `other`.
+`sbx exec` would start a stopped sandbox, so it is used only while the sandbox runs, and `stop` ends the collector before stopping it. If the agent exits between that check and the command, the sandbox runs again until `agentlab stop`. Bytes and listening ports come from inside the VM and can be falsified by an agent with root there. Request contents, URLs and per-destination volume are not recorded. Counts run from when the sandbox was created. At most 50 hosts per verdict are listed; the rest are summed as `other`.
 
 | Alert | Fires when |
 |---|---|
@@ -318,7 +326,7 @@ The exporter and Prometheus are on a private Compose network. Grafana is also on
 
 ### Session log
 
-`./stop.sh` writes `logs/<session-id>/`:
+`agentlab stop` writes `logs/<session-id>/`:
 
 - `summary.md`: access granted, event counts, approvals, configuration changes, alerts, network hosts, errors, and any source that could not be read.
 - `session.jsonl`: one record per line with `time`, `source` (`audit`, `network`, `alert`, `container`) and details.
@@ -375,22 +383,22 @@ To reset the audit history, stop the lab and delete `.state/`. Session logs are 
 | Agent says OpenAlex (or another tool's service) is not reachable | It probably fetched the URL, which is blocked. Name the tool in your prompt, e.g. `openalex__search_works`; do not add the host to `egress` |
 | `model '…' is not served at …` | Start the model server, or change `model` |
 | `Disable SSH forwarding…` | Run the two commands in section 2 |
-| `The lab was halted by hand` | `python3 -m agentlab.lab resume` |
-| `A session is already recorded` | `./stop.sh` |
+| `The lab was halted by hand` | `agentlab resume` |
+| `A session is already recorded` | `agentlab stop` |
 | `active sandboxes exist` | Stop your other sandboxes, then `sbx daemon restart` |
 | `Grafana is not published on …` | The port is taken; change `grafana.port`. Do not type the password there |
 | Grafana rejects the password | The data volume keeps the first password. Delete the volume (section 13) |
 | `Shared folder is not an existing absolute directory` | Fix or remove the entry; every command that reads `lab.json` fails until you do |
 | `This folder may not be shared` | See the refused list in section 6 |
 | Codex or OpenCode warns about missing OpenAI credentials | Shown at creation. Whether it matters with a local model is not verified |
-| A gateway tool is missing | Check it is in `policy.tools` and not denied; look for `server_failed` in `python3 -m agentlab.lab status` |
+| A gateway tool is missing | Check it is in `policy.tools` and not denied; look for `server_failed` in `agentlab status` |
 | Grafana did not open | Open `http://127.0.0.1:3001/d/agentlab-supervision` yourself |
 | An approved call never ran | You answered after the 45 seconds it waits: the agent has to call `request_status` with its ID |
 
 ## 13. Uninstalling
 
 ```sh
-./stop.sh --remove
+agentlab stop --remove
 docker volume rm agentlab-observability_grafana-data agentlab-observability_prometheus-data
 ```
 
@@ -399,16 +407,17 @@ To undo the host settings, if you have no other use for them:
 ```sh
 sbx settings unset feature.model
 sbx settings unset model.server.enabled
-sbx settings unset model.providers    # removes ALL custom providers
+sbx settings unset model.providers   # removes ALL custom providers
 sbx daemon restart
 ```
 
-Then delete the lab's folder.
+Then run `pip uninstall agentlab` and delete the lab's folder.
 
 ## 14. Developer guide
 
 | File | Role |
 |---|---|
+| `agentlab/cli.py` | The `agentlab` command: its arguments and subcommands |
 | `agentlab/session.py` | Start, stop, attach |
 | `agentlab/configure.py` | Apply changes; assistant command |
 | `agentlab/sessionlog.py` | Collects and writes the session log |

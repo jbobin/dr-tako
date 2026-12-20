@@ -446,35 +446,13 @@ def status():
         print(f"  {time.strftime('%H:%M:%S', time.localtime(row['time']))}  {row['actor']:10} {row['action']:20} {json.dumps(row['detail'])}")
 
 def main():
+    """sbx starts each sandbox's MCP server this way. Your commands are in `agentlab` (cli.py)."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["status", "watch", "approve", "deny", "halt", "resume", "tools", "mcp"])
-    parser.add_argument("request", nargs="?", help="Request ID for approve or deny; server name for tools")
-    parser.add_argument("--agent", choices=settings.AGENTS, help=argparse.SUPPRESS)
-    parser.add_argument("--agent-label", help=argparse.SUPPRESS)
+    parser.add_argument("command", choices=["mcp"])
+    parser.add_argument("--agent", choices=settings.AGENTS)
+    parser.add_argument("--agent-label")
     args = parser.parse_args()
-    if args.command == "status":
-        status()
-    elif args.command == "watch":
-        try:
-            watch()
-        except (KeyboardInterrupt, EOFError):
-            print()
-    elif args.command in {"approve", "deny"}:
-        if not args.request:
-            parser.error("Provide the request ID.")
-        print(decide(args.request, args.command == "approve"))
-    elif args.command == "tools":
-        if not args.request:
-            parser.error("Provide the server name.")
-        server_tools(args.request)
-    elif args.command == "halt":
-        halt()
-        print("Tool calls halted; pending approvals cancelled.")
-    elif args.command == "resume":
-        resume()
-        print("Tool calls active; cancelled requests remain cancelled.")
-    else:
-        mcp(args.agent_label, args.agent)
+    mcp(args.agent_label, args.agent)
 
 if __name__ == "__main__":
     try:

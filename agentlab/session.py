@@ -1,6 +1,4 @@
-#!/usr/bin/env python3
 """Start and stop a whole lab session: sandboxes, Grafana and the session log."""
-import argparse
 import contextlib
 import copy
 import fcntl
@@ -120,7 +118,7 @@ def resume_if_stop_halted():
     if lab.halted():
         # A halt recorded after the one made by stop is the supervisor's own and stays.
         if not marker.exists() or marker.read_text().strip() != last_halt():
-            raise ValueError("The lab was halted by hand. Run `python3 -m agentlab.lab resume` first.")
+            raise ValueError("The lab was halted by hand. Run `agentlab resume` first.")
         lab.resume()
     marker.unlink(missing_ok=True)
 
@@ -175,7 +173,7 @@ def chosen_box(document, agent, model=None, network=None):
 
 def start(agent=DEFAULT_AGENT, terminals=True, browser=True, model=None, network=None):
     if active():
-        raise ValueError("A session is already recorded. Run ./stop.sh first.")
+        raise ValueError("A session is already recorded. Run `agentlab stop` first.")
     document = settings.load()
     grafana = document["grafana"]
     box = chosen_box(document, agent, model, network)
@@ -204,9 +202,9 @@ def start(agent=DEFAULT_AGENT, terminals=True, browser=True, model=None, network
         if manifest["monitoring"]:
             start_netwatch(manifest["id"])
         if terminals:
-            open_terminal(f"attach-{agent}", "-m", "agentlab.session", "attach", agent)
+            open_terminal(f"attach-{agent}", "-m", "agentlab.cli", "attach", agent)
         else:
-            print(f"Attach {agent}: python3 -m agentlab.session attach {agent}")
+            print(f"Attach {agent}: agentlab attach {agent}")
         print("On first attach sbx asks to let a sandbox reach its model service. Review and answer it in that terminal.")
     except BaseException as error:
         manifest["errors"].append(f"start: {type(error).__name__}: {error}"[:500])
@@ -218,15 +216,15 @@ def start(agent=DEFAULT_AGENT, terminals=True, browser=True, model=None, network
 
 def approvals_here():
     """Ask in the terminal that started the lab. Leaving this view does not stop anything."""
-    reopen = "python3 -m agentlab.lab watch"
+    reopen = "agentlab approve"
     if not sys.stdin.isatty():
         print(f"Approvals: {reopen}")
         return
-    print("Stop the lab with ./stop.sh from another terminal.")
+    print("Stop the lab with `agentlab stop` from another terminal.")
     try:
         lab.watch()
     except (KeyboardInterrupt, EOFError):
-        print(f"\nThe lab is still running. Approvals: {reopen}   Stop: ./stop.sh")
+        print(f"\nThe lab is still running. Approvals: {reopen}   Stop: agentlab stop")
 
 def attach(agent):
     record = next((r for r in (active() or {}).get("resources", []) if r["agent"] == agent), None)
@@ -308,40 +306,10 @@ def stop(remove=False):
     report = sessionlog.write(LOGS / manifest["id"], manifest, entries, missing, time.time())
     if still_running or not grafana_down:
         save_manifest(manifest)
-        print(f"Stop is incomplete; run ./stop.sh again. Log so far: {report}", file=sys.stderr)
+        print(f"Stop is incomplete; run `agentlab stop` again. Log so far: {report}", file=sys.stderr)
     else:
         (RUN / "session.json").unlink(missing_ok=True)
         print(f"Stopped. Session log: {report}")
     for item in errors + missing:
         print(f"  note: {item}", file=sys.stderr)
     return report
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["start", "stop", "attach"])
-    parser.add_argument("name", nargs="?", choices=settings.AGENTS, help=f"Agent (start defaults to {DEFAULT_AGENT})")
-    parser.add_argument("--model", choices=MODELS, help="Where the model runs (start only; default: lab.json)")
-    parser.add_argument("--network", choices=list(NETWORKS), help="Only what the model needs, or all the kit's hosts")
-    parser.add_argument("--no-terminals", action="store_true", help="Do not open the agent window")
-    parser.add_argument("--no-browser", action="store_true", help="Do not open Grafana")
-    parser.add_argument("--remove", action="store_true", help="Also delete the lab's sandboxes and the work inside them")
-    args = parser.parse_args()
-    if args.command == "start":
-        start(args.name or DEFAULT_AGENT, terminals=not args.no_terminals, browser=not args.no_browser,
-              model=args.model, network=args.network)
-        approvals_here()
-    elif args.command == "stop":
-        stop(remove=args.remove)
-    elif not args.name:
-        parser.error("attach needs an agent name.")
-    else:
-        attach(args.name)
-
-if __name__ == "__main__":
-    try:
-        main()
-    except KeyboardInterrupt:
-        print("\nInterrupted.", file=sys.stderr)
-    except (ValueError, OSError, subprocess.SubprocessError) as error:
-        print(f"Error: {error}", file=sys.stderr)
-        sys.exit(1)

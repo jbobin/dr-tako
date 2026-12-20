@@ -3,24 +3,25 @@
 Claude Code, Codex and OpenCode in Docker Sandboxes, Grafana for supervision, configured by `lab.json`. The agents get supervised MCP tools from any MCP server you plug into the gateway.
 
 ```sh
-./start.sh            # OpenCode (default), Grafana (opened in your browser), an agent Terminal; approvals are asked here
-./start.sh claude     # Claude Code instead
-./start.sh codex      # Codex instead
-./stop.sh             # stop everything and write logs/<session>/summary.md and session.jsonl
-./stop.sh --remove    # also delete the sandboxes, including any work inside them
+pip install -e .         # once, from the lab's folder: adds the `agentlab` command
+agentlab run             # OpenCode (default), Grafana (opened in your browser), an agent Terminal; approvals are asked here
+agentlab run claude      # Claude Code instead
+agentlab run codex       # Codex instead
+agentlab stop            # stop everything and write logs/<session>/summary.md and session.jsonl
+agentlab stop --remove   # also delete the sandboxes, including any work inside them
 ```
 
-`start.sh` stays open to ask for approvals, so run `./stop.sh` from another terminal. Ctrl+C there closes only the approvals view. It accepts `--no-terminals` (no agent window) and `--no-browser`. Full reference: [DOCUMENTATION.md](docs/DOCUMENTATION.md).
+The commands work from any folder and use this folder's `lab.json`; `agentlab --help` lists them all. `agentlab run` stays open to ask for approvals, so run `agentlab stop` from another terminal. Ctrl+C there closes only the approvals view. It accepts `--no-terminals` (no agent window) and `--no-browser`. Full reference: [DOCUMENTATION.md](docs/DOCUMENTATION.md).
 
 ## Use your own account or gateway
 
 `lab.json` uses your local model. Two flags change that for one session:
 
 ```sh
-./start.sh claude --model anthropic                  # Anthropic; only its API and sign-in hosts are opened
-./start.sh codex  --model openai                     # OpenAI, likewise
-./start.sh claude --model gateway                    # your company's LLM gateway
-./start.sh codex  --model openai --network all       # also the agent kit's other hosts (GitHub and others)
+agentlab run claude --model anthropic              # Anthropic; only its API and sign-in hosts are opened
+agentlab run codex  --model openai                 # OpenAI, likewise
+agentlab run claude --model gateway                # your company's LLM gateway
+agentlab run codex  --model openai --network all   # also the agent kit's other hosts (GitHub and others)
 ```
 
 `--model local|anthropic|openai|gateway`: Claude can use `anthropic`, Codex `openai`, OpenCode either. `--network provider|all` sets `kit_hosts` to `block` or `keep`; without it, `lab.json` applies.
@@ -53,11 +54,11 @@ Set up your credential once. The lab never reads it.
 - llama.cpp on `127.0.0.1:8080` or Ollama on `127.0.0.1:11434`, serving the configured model.
 - SSH forwarding off: `sbx settings set ssh.agentForwardingEnabled false && sbx daemon restart`.
 
-`start.sh` turns on sbx model routing (host-wide `feature.model`, `model.server.enabled` and a `model.providers` entry) and restarts the sbx daemon if no sandbox is active.
+`agentlab run` turns on sbx model routing (host-wide `feature.model`, `model.server.enabled` and a `model.providers` entry) and restarts the sbx daemon if no sandbox is active.
 
 **First attach:** sbx asks whether each new sandbox may reach `localhost:17434`, its model service. Review and answer in that agent's terminal. Changing a sandbox's settings creates a new sandbox, which asks again.
 
-Then try the example server: *"Search OpenAlex for papers on sparse blind source separation."* The call waits for your answer in the **`./start.sh` terminal**, and Grafana shows it waiting. Answer `y` within 45 seconds and the agent gets the result directly. After that, it gets a request id; tell it to call `request_status` if it does not do so itself.
+Then try the example server: *"Search OpenAlex for papers on sparse blind source separation."* The call waits for your answer in the **`agentlab run` terminal**, and Grafana shows it waiting. Answer `y` within 45 seconds and the agent gets the result directly. After that, it gets a request id; tell it to call `request_status` if it does not do so itself.
 
 ## Examples
 
@@ -68,10 +69,10 @@ Each example says what to change and what to run. In the `lab.json` snippets, ch
 This is `lab.json` as shipped.
 
 ```sh
-./start.sh
+agentlab run
 ```
 
-In the OpenCode window, ask: *"Use openalex__search_works to find papers on sparse blind source separation."* The `./start.sh` terminal then shows:
+In the OpenCode window, ask: *"Use openalex__search_works to find papers on sparse blind source separation."* The `agentlab run` terminal then shows:
 
 ```
 opencode asks for openalex__search_works  (id 883d76046a6459f2, expires in 299s)
@@ -82,12 +83,12 @@ This call runs on your Mac.
 Approve? [y = approve, n = deny, Enter = skip]
 ```
 
-Answer `y` and the result comes back to the agent. If you answer after 45 seconds, tell it: *"Call request_status with that id."* From another terminal, `./stop.sh` ends the session.
+Answer `y` and the result comes back to the agent. If you answer after 45 seconds, tell it: *"Call request_status with that id."* From another terminal, `agentlab stop` ends the session.
 
 ### 2. Use Claude Code with your Claude account
 
 ```sh
-./start.sh claude --model anthropic
+agentlab run claude --model anthropic
 ```
 
 In the Claude Code window, type `/login` and follow it. To use an API key instead, run `sbx secret set anthropic` once before starting.
@@ -95,9 +96,9 @@ In the Claude Code window, type `/login` and follow it. To use an API key instea
 ### 3. Use Codex with an OpenAI API key or ChatGPT account
 
 ```sh
-sbx secret set openai            # API key; or: sbx secret set openai --oauth
-./stop.sh                        # if a session is running
-./start.sh codex --model openai
+sbx secret set openai   # API key; or: sbx secret set openai --oauth
+agentlab stop           # if a session is running
+agentlab run codex --model openai
 ```
 
 ### 4. Let the agent work on a project folder
@@ -110,7 +111,7 @@ Share the project read-only and give it a second folder for its output:
 
 ```sh
 mkdir -p /Users/you/results
-./start.sh
+agentlab run
 ```
 
 Then ask: *"Read /Users/you/project and write a summary to /Users/you/results/summary.md."* Treat what it wrote as untrusted before you run any of it.
@@ -137,12 +138,12 @@ Let OpenCode read a paper's record without asking, and forbid Codex to search:
 }
 ```
 
-This goes under `policy`. While the lab runs, apply it with `python3 -m agentlab.configure apply`.
+This goes under `policy`. While the lab runs, apply it with `agentlab config apply`.
 
 ### 7. Change a setting by asking
 
 ```sh
-python3 -m agentlab.configure ask "Give OpenCode 8 GB of memory and make approvals wait 10 minutes"
+agentlab config ask "Give OpenCode 8 GB of memory and make approvals wait 10 minutes"
 ```
 
 It prints each change and saves only if you answer `y`.
@@ -150,22 +151,22 @@ It prints each change and saves only if you answer `y`.
 ### 8. Stop an agent's tool calls, then look at what happened
 
 ```sh
-python3 -m agentlab.lab halt      # no tool call runs, and waiting requests are cancelled
-python3 -m agentlab.lab status    # recent calls and decisions
-python3 -m agentlab.lab resume
-./stop.sh                         # prints the path of the session's summary.md
+agentlab halt     # no tool call runs, and waiting requests are cancelled
+agentlab status   # recent calls and decisions
+agentlab resume
+agentlab stop     # prints the path of the session's summary.md
 ```
 
-`halt` does not stop the sandbox itself; `./stop.sh` does.
+`halt` does not stop the sandbox itself; `agentlab stop` does.
 
 ## Configuration
 
 Edit `lab.json`, or ask an assistant (local llama.cpp, or Claude through your `claude` login, which sends the request, settings and host facts to Anthropic):
 
 ```sh
-python3 -m agentlab.configure ask "Give Codex 6 GB"   # shows the changes, saves only if you answer y
-python3 -m agentlab.configure ask "..." --claude
-python3 -m agentlab.configure apply                   # after editing lab.json by hand, while the lab runs
+agentlab config ask "Give Codex 6 GB"   # shows the changes, saves only if you answer y
+agentlab config ask "..." --claude
+agentlab config apply                   # after editing lab.json by hand, while the lab runs
 ```
 
 | Section | Contents | Takes effect |
@@ -216,8 +217,8 @@ An agent sees none of your files unless you list a folder for it.
      "folders": ["/Users/you/project:ro", "/Users/you/results:rw"]
    }
    ```
-   Change only `folders` and keep the agent's other fields. The folders must already exist, and `~` is not expanded. Only you can set this; `python3 -m agentlab.configure ask` cannot.
-2. Restart: `./stop.sh`, then `./start.sh` (or `./start.sh claude`, `codex`). Changed folders mean a **new** sandbox, so `sbx` asks the model question again, and work inside the old one is not carried over.
+   Change only `folders` and keep the agent's other fields. The folders must already exist, and `~` is not expanded. Only you can set this; `agentlab config ask` cannot.
+2. Restart: `agentlab stop`, then `agentlab run` (or `agentlab run claude`, `codex`). Changed folders mean a **new** sandbox, so `sbx` asks the model question again, and work inside the old one is not carried over.
 3. The folder is in the VM under the same path. To check, take the sandbox name from `sbx ls`:
    ```sh
    sbx exec <sandbox> ls /Users/you/project
@@ -250,9 +251,9 @@ The gateway runs a stdio MCP server **on your Mac, with your permissions, outsid
 
 1. Add it under `servers` in `lab.json`, as a command. The program is a name found on `PATH` (`python3` is the Python running the lab), an absolute path, or a path starting with `./`, which is relative to the lab's folder. Arguments starting with `./` are relative to it too.
 2. Put its key in `secrets/<name>.env` (`KEY=value`, `chmod 600`).
-3. List its tools: `python3 -m agentlab.lab tools <name>`.
+3. List its tools: `agentlab tools <name>`.
 4. Add the ones you want to `policy.tools` as `<name>__<tool>`, with `allow` or `approval`. Unlisted tools are denied.
-5. Restart: `./stop.sh`, then `./start.sh`.
+5. Restart: `agentlab stop`, then `agentlab run`.
 
 Add your entries to the existing `servers` and `policy.tools` objects. To give a tool to one agent only, see [Permissions](#permissions).
 
@@ -278,7 +279,7 @@ Uses [GitHub's MCP server](https://github.com/github/github-mcp-server) in Docke
        "ghcr.io/github/github-mcp-server", "stdio", "--read-only"]}
    }
    ```
-4. Run `python3 -m agentlab.lab tools github` to see the exact tool names, then add some to `policy.tools`:
+4. Run `agentlab tools github` to see the exact tool names, then add some to `policy.tools`:
    ```json
    "github__get_me": "approval",
    "github__get_file_contents": "approval",
@@ -296,11 +297,11 @@ A call to an `approval` tool waits up to 45 seconds for your answer and then ret
 ## Supervising from a terminal
 
 ```sh
-python3 -m agentlab.lab watch           # reopen the approvals view that start.sh shows
-python3 -m agentlab.lab status
-python3 -m agentlab.lab approve <id>    # or deny
-python3 -m agentlab.lab halt            # no tool call runs until `resume`
-python3 -m agentlab.lab resume
+agentlab approve        # reopen the approvals view that `run` shows
+agentlab status
+agentlab approve <id>   # or deny
+agentlab halt           # no tool call runs until `resume`
+agentlab resume
 ```
 
 ## Limits
@@ -318,6 +319,7 @@ python3 -m agentlab.lab resume
 
 | Path | Contents |
 |---|---|
+| `agentlab/cli.py` | the `agentlab` command |
 | `agentlab/session.py`, `sessionlog.py` | start, stop, attach, session log |
 | `agentlab/netwatch.py` | ports and traffic of the sandbox, for Grafana |
 | `agentlab/configure.py`, `assistant.py` | LLM proposals and applying changes |

@@ -1,9 +1,5 @@
-#!/usr/bin/env python3
 """Change lab.json: ask an LLM for a proposal, or push hand edits to a running lab."""
-import argparse
 import json
-import subprocess
-import sys
 
 from agentlab import assistant
 from agentlab import lab
@@ -57,26 +53,3 @@ def ask(request, backend, confirm=input):
     if any(change["path"].startswith("sandboxes.") for change in result["changes"]):
         print("Sandbox changes take effect at the next start.")
     return True
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True)
-    proposal = commands.add_parser("ask", help="Describe a change in plain language")
-    proposal.add_argument("request")
-    proposal.add_argument("--claude", action="store_true",
-                          help="Use Claude (sends the request, settings and host facts to Anthropic)")
-    commands.add_parser("apply", help="Push your hand edits of lab.json to the running lab")
-    args = parser.parse_args()
-    if args.command == "ask":
-        ask(args.request, "claude" if args.claude else "local")
-    else:
-        apply()
-
-if __name__ == "__main__":
-    try:
-        main()
-    except (KeyboardInterrupt, EOFError):
-        print("\nNothing saved.", file=sys.stderr)
-    except (ValueError, OSError, subprocess.SubprocessError) as error:
-        print(f"Error: {error}", file=sys.stderr)
-        sys.exit(1)

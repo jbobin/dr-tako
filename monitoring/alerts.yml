@@ -22,7 +22,7 @@ groups:
           severity: warning
         annotations:
           summary: "A pending approval is approaching expiry"
-          description: "Answer in the approvals window: python3 -m agentlab.lab watch"
+          description: "Answer in the approvals window: agentlab approve"
       - alert: AgentLabPolicyErrors
         expr: sum(increase(agentlab_mcp_calls_total{result="denied_or_error"}[5m])) > 2
         for: 10s

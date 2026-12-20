@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "monitoring"))
 sys.path.insert(0, str(ROOT / "servers"))
-from agentlab import assistant, configure, gateway, lab, netwatch, sandboxes, session, settings
+from agentlab import assistant, cli, configure, gateway, lab, netwatch, sandboxes, session, settings
 import exporter
 import openalex
 import render
@@ -449,21 +449,41 @@ class Session(LabCase):
 
     def test_start_command_asks_for_approvals_in_its_own_terminal(self):
         for tty, watched in ((True, 1), (False, 0)):
-            with patch.object(sys, "argv", ["session", "start"]), patch.object(session, "start"), \
+            with patch.object(session, "start"), \
                     patch.object(sys, "stdin", SimpleNamespace(isatty=lambda: tty)), \
                     patch.object(lab, "watch", side_effect=KeyboardInterrupt) as watch:
-                session.main()  # Ctrl+C leaves the view without an error and without stopping
+                cli.main(["run"])  # Ctrl+C leaves the view without an error and without stopping
             self.assertEqual(watch.call_count, watched)
 
     def test_only_the_selected_agent_starts(self):
         for agent in (None, *settings.AGENTS):
             args = [] if agent is None else [agent]
-            with patch.object(sys, "argv", ["session.py", "start", *args, "--no-terminals", "--no-browser"]):
-                session.main()
+            cli.main(["run", *args, "--no-terminals", "--no-browser"])
             self.assertEqual([r["agent"] for r in session.active()["resources"]], [agent or "opencode"])
             self.assertEqual(list(self.fake.states.values()).count("running"), 1)
             session.stop(remove=True)
             time.sleep(1)
+
+    def test_commands(self):
+        output = []
+        with patch.object(sys, "stdout", SimpleNamespace(write=output.append, flush=lambda: None)):
+            cli.main([])
+            cli.main(["halt"])
+            self.assertTrue(lab.halted())
+            cli.main(["resume"])
+            self.assertFalse(lab.halted())
+            cli.main(["run", "claude", "--no-terminals", "--no-browser"])
+            pending = self.call(self.connect("claude"), "notes__write_note", name="a", text="x")["id"]
+            cli.main(["status"])
+            cli.main(["deny", pending])
+            cli.main(["stop"])
+        text = "".join(output)
+        for expected in ("usage: agentlab", "Start an agent", pending, "denied", "Stopped."):
+            self.assertIn(expected, text)
+        self.assertIsNone(session.active())
+        with self.assertRaises(SystemExit) as failed:
+            cli.main(["deny", "no-such-request"])
+        self.assertEqual(failed.exception.code, 1)
 
     def test_manual_halt_stays(self):
         self.start()
