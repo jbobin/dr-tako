@@ -338,7 +338,8 @@ agentlab resume
 - Supervision covers MCP tools only. What an agent runs inside its VM, including on shared folders, is not supervised or logged.
 - Only MCP tools are forwarded by the gateway, not resources or prompts.
 - Single user.
-- **Partly verified:** OpenCode has called the OpenAlex tool through a local model. Approvals, both quick and late, are checked by `tests/live_smoke.py` with a test client. Copilot's and Cursor's tool connection was checked in their sandboxes, without signing in; Claude Code, Codex, Copilot and Cursor have not called a tool in a real session, nor is it known how long each waits for a tool call.
+- **Verified live:** OpenCode with a local model (devstral through llama.cpp), checked on 2026-12-21 on macOS: it called the OpenAlex tool through the gateway; an approval 10 s after the request returned the result directly; an approval 55 s after returned a pending id, and the agent's `request_status` call then collected the result. Both approvals are in the session log. `--ro` was checked on a real sandbox: reads work, writes fail with "Read-only file system". The model took 15 to 20 s to issue the call, so it adds to the wait. 
+- **Not verified:** Claude Code, Codex, Copilot and Cursor have not called a tool in a real session, nor is it known how long each waits. Copilot's and Cursor's connection was checked in their sandboxes, without signing in.
 
 ## Sandboxes and data
 

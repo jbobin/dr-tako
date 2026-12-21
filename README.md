@@ -41,7 +41,7 @@ daemon if no sandbox is running.
   Review what the agent changed before you run any of it, including hooks and scripts.
 - Only MCP tool calls are supervised and logged. Commands and file edits inside the sandbox are not.
 - With a hosted or gateway model, your prompts and what the agent reads leave your computer.
-- Claude Code, Codex, Copilot and Cursor have not yet called a tool in a real session. See [Limits](docs/GUIDE.md#limits).
+- OpenCode with a local model is checked end to end; Claude Code, Codex, Copilot and Cursor have not yet called a tool in a real session. See [Limits](docs/GUIDE.md#limits).
 
 ## Everyday commands
 

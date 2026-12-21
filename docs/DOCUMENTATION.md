@@ -399,7 +399,7 @@ To reset the audit history, stop the lab and delete `~/.agentlab/state/`. Sessio
 - The audit log is not tamper-proof.
 - Single user.
 
-**Partly verified:** OpenCode has called the OpenAlex tool from inside its sandbox through a local model. The other agents have not called a tool in a real session (Copilot's and Cursor's connection was checked in their sandboxes, without signing in), nor is it known how long each waits. Remote servers are tested against a local test server only. `tests/live_smoke.py` checks approvals, quick and late, through sbx's gateway with a test client.
+**Verified live:** OpenCode with a local model (devstral through llama.cpp), checked on 2026-12-21 on macOS: it called the OpenAlex tool through the gateway; an approval 10 s after the request returned the result directly; an approval 55 s after returned a pending id, and the agent's `request_status` call then collected the result. Both approvals are in the session log. `--ro` was checked on a real sandbox: reads work, writes fail with "Read-only file system". The model took 15 to 20 s to issue the call, so it adds to the wait. **Not verified:** Claude Code, Codex, Copilot and Cursor have not called a tool in a real session, nor is it known how long each waits (Copilot's and Cursor's connection was checked in their sandboxes, without signing in). Remote servers are tested against a local test server only. Linux: unit tests only.
 
 ## 12. Troubleshooting
 
@@ -424,6 +424,7 @@ To reset the audit history, stop the lab and delete `~/.agentlab/state/`. Sessio
 | A gateway tool is missing | Check it is in `policy.tools` and not denied; look for `server_failed` in `agentlab status` |
 | Grafana did not open | Open `http://127.0.0.1:3001/d/agentlab-supervision` yourself |
 | An approved call never ran | You answered after the 45 seconds it waits: the agent has to call `request_status` with its ID |
+| Running an agent with `sbx exec` ignores the lab's model and is blocked from the agent's own | Start the agent with `agentlab attach`, or `sbx run --name <sandbox> --provider … --model …`, which select the model |
 
 ## 13. Uninstalling
 
