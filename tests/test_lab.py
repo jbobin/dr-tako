@@ -784,6 +784,179 @@ class CloneSessions(Session):
 for name in [n for n in vars(Session) if n.startswith("test_")]:
     setattr(CloneSessions, name, None)
 
+class Housekeeping(Session):
+    """Notifications, prune, uninstall and the sbx version warning. Inherits Session's fakes."""
+    def stale(self, name="agent-lab-stale", share="rw", project=None):
+        """A sandbox of the lab that no settings use any more."""
+        self.fake.states[name] = "stopped"
+        session.save_known(session.known_sandboxes() + [name])
+        session.write_json(session.RUN / "origins.json", {**session.origins(), name: {
+            "agent": "claude", "model": "local", "network": "model", "project": project or str(self.project), "share": share}})
+        return name
+
+    def terminal(self, answer):
+        return patch.object(session.sys, "stdin", SimpleNamespace(isatty=lambda: True)), patch("builtins.input", lambda _: answer)
+
+    def test_prune_deletes_only_what_nothing_uses(self):
+        self.start()
+        session.stop()
+        current = session.known_sandboxes()[0]
+        stale = self.stale()
+        self.assertEqual(list(session.unused_sandboxes()), [stale])
+        session.prune(yes=True)
+        self.assertEqual(session.known_sandboxes(), [current])
+        self.assertIn(current, self.fake.states)
+        self.assertNotIn(stale, self.fake.states)
+
+    def test_prune_asks_and_refuses_without_a_terminal(self):
+        stale = self.stale()
+        with self.assertRaises(ValueError):
+            session.prune()
+        tty, answer = self.terminal("n")
+        with tty, answer:
+            session.prune()
+        self.assertIn(stale, self.fake.states)
+        tty, answer = self.terminal("y")
+        with tty, answer:
+            session.prune()
+        self.assertNotIn(stale, self.fake.states)
+
+    def test_prune_never_deletes_a_running_sessions_sandbox(self):
+        self.start()
+        running = newest()["resources"][0]["name"]
+        session.prune(yes=True)
+        self.assertIn(running, self.fake.states)
+
+    def test_prune_keeps_a_clone_it_could_not_fetch(self):
+        repo = self.project / "repo"
+        (repo / ".git").mkdir(parents=True)
+        stale = self.stale(share="clone", project=str(repo))
+        self.fake.fail_fetch = True
+        with self.assertRaises(SystemExit):
+            session.prune(yes=True)
+        self.assertIn(stale, self.fake.states)
+        self.assertIn(stale, session.known_sandboxes())
+        self.fake.fail_fetch = False
+        session.prune(yes=True)
+        self.assertNotIn(stale, self.fake.states)
+        self.assertTrue([c for c in self.fake.calls if c[0] == "git" and "fetch" in c])
+
+    def test_stop_all_remove_keeps_an_unfetched_clone_when_nothing_runs(self):
+        repo = self.project / "repo"
+        (repo / ".git").mkdir(parents=True)
+        stale = self.stale(share="clone", project=str(repo))
+        self.fake.fail_fetch = True
+        session.stop(remove=True, everything=True)
+        self.assertIn(stale, self.fake.states)
+
+    def providers(self, **entries):
+        self.fake.settings["model.providers"] = json.dumps(entries)
+
+    def test_uninstall_removes_only_the_labs_providers(self):
+        self.providers(**{"agentlab-llamacpp-x": {"u": 1}, "mine": {"u": 2}})
+        stale = self.stale()
+        session.uninstall(yes=True)
+        self.assertEqual(json.loads(self.fake.settings["model.providers"]), {"mine": {"u": 2}})
+        self.assertNotIn(stale, self.fake.states)
+        self.assertIn(("compose", "down", "--volumes"), self.fake.calls)
+        settings_changed = [c for c in self.fake.calls if c[:3] == ("sbx", "settings", "set")]
+        self.assertEqual([c[3] for c in settings_changed], ["model.providers"])  # feature.model is left alone
+
+    def test_uninstall_asks_first(self):
+        self.providers(**{"agentlab-llamacpp-x": {"u": 1}})
+        stale = self.stale()
+        tty, answer = self.terminal("")
+        with tty, answer:
+            session.uninstall()
+        self.assertIn(stale, self.fake.states)
+        self.assertIn("agentlab-llamacpp-x", self.fake.settings["model.providers"])
+        self.assertFalse([c for c in self.fake.calls if c[0] == "compose"])
+
+    def test_uninstall_reports_a_failing_step_and_exits_non_zero(self):
+        self.providers()
+        def broken(*args, **kwargs):
+            raise ValueError("docker compose down failed: nope")
+        with patch.object(self.fake, "compose", broken), self.assertRaises(SystemExit):
+            session.uninstall(yes=True)
+
+    def test_uninstall_keeps_an_unfetched_clone(self):
+        self.providers()
+        repo = self.project / "repo"
+        (repo / ".git").mkdir(parents=True)
+        stale = self.stale(share="clone", project=str(repo))
+        self.fake.fail_fetch = True
+        with self.assertRaises(SystemExit):
+            session.uninstall(yes=True)
+        self.assertIn(stale, self.fake.states)
+
+    def waiting_request(self):
+        claude = self.connect("claude")
+        self.call(claude, "notes__write_note", name="a", text="SECRET-ARGUMENT")
+
+    def watch(self, notify, *answers):
+        replies = iter(answers)
+        def stop(_):
+            raise KeyboardInterrupt
+        with patch.object(lab.time, "sleep", stop), patch.object(sys, "stdout", None):
+            with self.assertRaises(KeyboardInterrupt):
+                lab.watch(lambda prompt: next(replies), notify=notify)
+
+    def test_notification_names_agent_and_tool_not_the_arguments_once_per_request(self):
+        self.waiting_request()
+        seen = []
+        self.watch(lambda title, message: seen.append((title, message)), "")
+        self.assertEqual(len(seen), 1)
+        self.assertIn("claude", seen[0][1])
+        self.assertIn("notes__write_note", seen[0][1])
+        self.assertNotIn("SECRET-ARGUMENT", "".join(seen[0]))
+        self.watch(lambda title, message: seen.append((title, message)), "")  # skipped earlier, a new view: notified again
+        self.assertEqual(len(seen), 2)
+
+    def test_no_notification_when_turned_off(self):
+        self.waiting_request()
+        self.watch(None, "")  # no error, nothing to call
+
+    def test_macos_passes_the_text_as_arguments(self):
+        calls = []
+        with patch.object(desktop.sys, "platform", "darwin"), patch.object(desktop.subprocess, "run", lambda *a, **k: calls.append(a[0])):
+            desktop.notify("Approval needed", 'x" & (do shell script "id") & "')
+        command, = calls
+        self.assertEqual(command[0], "osascript")
+        self.assertNotIn("do shell script", command[2])  # the script itself holds no text of the request
+        self.assertEqual(command[-1], 'x" & (do shell script "id") & "')
+
+    def test_linux_needs_a_display_and_notify_send(self):
+        calls = []
+        run = lambda *a, **k: calls.append(a[0])
+        with patch.object(desktop.sys, "platform", "linux"), patch.object(desktop.subprocess, "run", run):
+            with patch.dict(desktop.os.environ, {}, clear=True):
+                desktop.notify("t", "m")
+            self.assertEqual(calls, [])
+            with patch.dict(desktop.os.environ, {"DISPLAY": ":0"}), patch.object(desktop.shutil, "which", lambda name: None):
+                desktop.notify("t", "m")
+            self.assertEqual(calls, [])
+            with patch.dict(desktop.os.environ, {"DISPLAY": ":0"}), patch.object(desktop.shutil, "which", lambda name: "/bin/" + name):
+                desktop.notify("-t", "m")
+        self.assertEqual(calls, [["notify-send", "--", "-t", "m"]])
+
+    def test_the_commands_take_no_notify(self):
+        parsed = cli.parser()
+        self.assertTrue(parsed.parse_args(["run", "--no-notify"]).no_notify)
+        self.assertTrue(parsed.parse_args(["approve", "--no-notify"]).no_notify)
+        self.assertTrue(parsed.parse_args(["sandboxes", "prune", "--yes"]).yes)
+        self.assertTrue(parsed.parse_args(["uninstall", "--yes"]).yes)
+
+    def test_doctor_warns_about_an_sbx_that_was_not_tested(self):
+        def report(version):
+            checks = [{"id": "binary-version", "name": "v", "status": "pass", "message": version}]
+            fake = lambda *args, **kwargs: result(json.dumps({"checks": checks}))
+            with patch.object(sandboxes, "cli", fake), patch.object(sandboxes, "get_setting", lambda key: "false"), \
+                    patch.object(doctor.shutil, "which", lambda name: "/bin/" + name), patch.object(doctor.sys, "platform", "darwin"):
+                return list(doctor.sbx_checks())
+        self.assertFalse([r for r in report("v0.57.3") if r[0] == "warn"])
+        for version in ("v0.58.0", "v1.0.0"):
+            self.assertTrue([r for r in report(version) if r[0] == "warn" and "not tested" in r[1]], version)
+
 class Platforms(LabCase):
     def run_as(self, platform, display, programs=()):
         with patch.object(desktop.sys, "platform", platform), patch.dict(os.environ, {"DISPLAY": display}), \

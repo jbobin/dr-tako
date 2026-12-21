@@ -405,11 +405,11 @@ def mcp(label=None, agent=None):
             worker.join()
         session.pool.close()
 
-def watch(confirm=input, interval=1.0, only=None):
+def watch(confirm=input, interval=1.0, only=None, notify=None):
     """The approvals window: show each waiting request in full and ask. Only "y" approves. `only` limits it
     to one sandbox. It ends when what it watched has stopped."""
     wanted = lambda: (only in running()) if only else bool(running())
-    in_session, skipped = wanted(), set()
+    in_session, skipped, notified = wanted(), set(), set()
     print("APPROVALS. Requests from the agents appear here. Ctrl+C closes this view.")
     with database() as c:
         _, policy = current_policy(c)
@@ -423,6 +423,12 @@ def watch(confirm=input, interval=1.0, only=None):
                 continue
             # json.dumps escapes control characters, so arguments cannot rewrite the screen.
             folder = running().get(row["session"])
+            if row["id"] not in notified:
+                notified.add(row["id"])
+                print("\a", end="", flush=True)  # the bell works when notifications are not allowed
+                if notify:
+                    notify("Approval needed", f"{row['agent'] or 'An agent'}{f' in {os.path.basename(folder)}' if folder else ''}"
+                                              f" asks for {row['tool']}")
             print(f"\n{row['agent'] or 'unknown agent'}{f' in {folder}' if folder else ''} asks for {row['tool']}  (id {row['id']}, "
                   f"expires in {max(0, int(row['expires_at'] - time.time()))}s)")
             print(json.dumps(row["args"], indent=2))

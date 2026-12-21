@@ -312,7 +312,7 @@ def _start(agent, terminals, browser, model, network, project, share):
         raise
     return manifest
 
-def approvals_here(manifest):
+def approvals_here(manifest, notify=True):
     """Ask, for this session's sandbox, in the terminal that started it. Leaving this view does not stop anything."""
     reopen = "agentlab approve"
     if not sys.stdin.isatty():
@@ -320,7 +320,7 @@ def approvals_here(manifest):
         return
     print("Stop the lab with `agentlab stop` from another terminal.")
     try:
-        lab.watch(only=next(iter(sandbox_names([manifest])), None))
+        lab.watch(only=next(iter(sandbox_names([manifest])), None), notify=desktop.notify if notify else None)
     except (KeyboardInterrupt, EOFError):
         print(f"\nThe lab is still running. Approvals: {reopen}   Stop: agentlab stop")
 
@@ -361,6 +361,95 @@ def list_sandboxes():
             use = "older settings" + (f", was in {origin['project']}" if origin and origin["project"] else "")
         print(f"{name}  {state} {use}")
 
+def unused_sandboxes():
+    """The lab's sandboxes that no session runs and no settings use any more: {name: origin or None}."""
+    made, busy = origins(), sandbox_names(sessions())
+    return {name: made.get(name) for name in known_sandboxes()
+            if name not in busy and not (made.get(name) and current(name, made[name]))}
+
+def keep_unfetched_clones(names):
+    """Fetch the commits of clones about to be deleted. Returns (names safe to delete, names kept)."""
+    made, safe, kept = origins(), [], []
+    for name in names:
+        origin = made.get(name)
+        if origin and origin.get("share") == "clone" and origin.get("project"):
+            record = {"name": name, "box": {"folders": [f"{origin['project']}:clone"]}}
+            if fetch_clones({"resources": [record]}):
+                kept.append(name)
+                continue
+        safe.append(name)
+    return safe, kept
+
+def confirmed(question, yes):
+    if yes:
+        return True
+    if not sys.stdin.isatty():
+        raise ValueError("This needs your answer in a terminal; add --yes to go ahead without asking.")
+    return input(f"{question} [y/N] ").strip().lower() == "y"
+
+def prune(yes=False):
+    """Delete the sandboxes that nothing uses any more, after fetching the commits of clones."""
+    with lab_lock():
+        old = unused_sandboxes()
+        if not old:
+            print("Nothing to prune: every sandbox is in use or current.")
+            return
+        states = sandboxes.states()
+        for name, origin in old.items():
+            print(f"{name}  {states.get(name, 'gone'):10} " + (f"{origin['agent']} in {origin['project']}" if origin else "no record"))
+        if not confirmed(f"Delete {len(old)} sandbox(es) and the work inside them?", yes):
+            print("Nothing deleted.")
+            return
+        safe, kept = keep_unfetched_clones(list(old))
+        errors = []
+        remove_sandboxes(errors, safe)
+        for name in kept:
+            errors.append(f"kept {name}: its clone's commits could not be fetched")
+        print("\n".join(errors) or f"Removed {len(safe)} sandbox(es).")
+        if errors:
+            sys.exit(1)
+
+def uninstall(yes=False):
+    """Remove everything the lab put on this computer, except your data folder and the sbx settings other tools may use."""
+    with lab_lock():
+        running, known = sessions(), known_sandboxes()
+        lab_providers = [name for name in sandboxes.providers() if name.startswith("agentlab-")]
+        print("This will:\n"
+              f"  - stop {len(running)} running session(s)\n"
+              f"  - delete {len(known)} sandbox(es) of the lab and the work inside them (clone commits are fetched first)\n"
+              "  - delete the Grafana and Prometheus Docker volumes (shared by every data folder: dashboards, history)\n"
+              f"  - remove {len(lab_providers)} sbx model provider(s) starting `agentlab-`: {', '.join(lab_providers) or 'none'}\n"
+              f"It keeps {paths.HOME} (settings, logs, secrets) and your other sbx settings.")
+        if not confirmed("Go ahead?", yes):
+            print("Nothing changed.")
+            return
+    errors = []
+    try:
+        if running:
+            stop(everything=True, remove=True)
+    except ValueError as error:
+        errors.append(str(error))
+    with lab_lock():
+        safe, kept = keep_unfetched_clones(known_sandboxes())
+        remove_sandboxes(errors, safe)
+        errors.extend(f"kept {name}: its clone's commits could not be fetched" for name in kept)
+        try:
+            compose_runner(settings.load()["grafana"])("down", "--volumes", timeout=300)
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            errors.append(f"Docker volumes: {error}")
+        try:
+            remaining = {name: value for name, value in sandboxes.providers().items() if not name.startswith("agentlab-")}
+            if len(remaining) != len(sandboxes.providers()):
+                sandboxes.cli("sbx", "settings", "set", "model.providers", json.dumps(remaining, separators=(",", ":")))
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            errors.append(f"sbx providers: {error}")
+    print("\n".join(errors) or "Removed the lab's sandboxes, volumes and providers.")
+    print("What is left for you, if nothing else uses it:\n"
+          "  sbx settings unset feature.model && sbx settings unset model.server.enabled && sbx daemon restart\n"
+          f"  pip uninstall agentlab\n  rm -r {shlex.quote(str(paths.HOME))}")
+    if errors:
+        sys.exit(1)
+
 def remove_named(names):
     """Delete some of the lab's sandboxes, never any other."""
     known = known_sandboxes()
@@ -399,8 +488,10 @@ def stop(remove=False, everything=False, folder=None):
             elif not everything:
                 print("No session is running. To delete every sandbox of the lab: agentlab stop --all --remove")
             else:
+                safe, kept = keep_unfetched_clones(known_sandboxes())
                 errors = []
-                remove_sandboxes(errors)
+                remove_sandboxes(errors, safe)
+                errors.extend(f"kept {name}: its clone's commits could not be fetched" for name in kept)
                 print("\n".join(errors) or "Removed the lab's sandboxes.")
             return []
         chosen = running if everything or len(running) == 1 else [m for m in running if m.get("project") == folder]
@@ -412,8 +503,10 @@ def stop(remove=False, everything=False, folder=None):
             halt_for_stop([])  # no call may run while the sandboxes are going down
         reports = [_stop(manifest, remove) for manifest in chosen]
         if everything and remove:
+            safe, kept = keep_unfetched_clones([n for n in known_sandboxes() if n not in sandbox_names(sessions())])
             errors = []
-            remove_sandboxes(errors, [n for n in known_sandboxes() if n not in sandbox_names(sessions())])
+            remove_sandboxes(errors, safe)
+            errors.extend(f"kept {name}: its clone's commits could not be fetched" for name in kept)
             print("\n".join(errors), end="" if not errors else "\n")
         return reports
 

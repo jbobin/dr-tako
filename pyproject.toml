@@ -23,3 +23,12 @@ packages = ["agentlab", "agentlab.monitoring", "agentlab.servers"]
 [tool.setuptools.package-data]
 agentlab = ["default-lab.json"]
 "agentlab.monitoring" = ["*.yaml", "*.yml", "dashboards/*.json", "provisioning/*/*.yml"]
+
+[tool.ruff.lint]
+# Real errors only: syntax, undefined and unused names. Some lines are long on purpose, and one-line
+# `name = lambda ...` helpers are a style the code uses (E731).
+select = ["E4", "E7", "E9", "F"]
+ignore = ["E731"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E402"]  # the tests add the source folder to sys.path before importing it

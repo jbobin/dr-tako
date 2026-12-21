@@ -200,6 +200,12 @@ Engines `openai`, `anthropic` and `gateway` are covered in [Use your own account
 
 Grafana is at `http://127.0.0.1:3001`, user `admin`, password in `~/.agentlab/grafana-password`.
 
+## Notifications
+
+When an agent's request needs your approval, the terminal that ran `agentlab run` or `agentlab approve` rings its bell and shows a desktop notification: "claude in my-project asks for notes__write_note". It never shows the call's arguments; read them in the terminal before you answer. `--no-notify` turns the notification off.
+
+It comes from that terminal only: if you pressed Ctrl+C there, run `agentlab approve` again. The first time, macOS may ask whether Terminal can send notifications; without that permission only the bell sounds. On Linux it needs a graphical session and `notify-send`.
+
 ## Permissions
 
 `policy.tools` is the shared default. `policy.agents.<agent>` lists tools that agent gets as `allow`, `approval` or `deny` instead. Anything not listed is denied. Start a new tool on `approval`, and move it to `allow` once you trust it. The one built-in tool, `request_status`, reports on a request and collects an approved call.
@@ -390,6 +396,6 @@ agentlab resume
 
 ## Sandboxes and data
 
-`agentlab sandboxes ls` lists the lab's sandboxes and which settings use each; `agentlab sandboxes rm <name>` deletes one, with the work inside it.
+`agentlab sandboxes ls` lists the lab's sandboxes and which settings use each; `agentlab sandboxes rm <name>` deletes one, with the work inside it; `agentlab sandboxes prune` deletes all the ones nothing uses any more, after asking. `agentlab uninstall` removes everything the lab put on your computer except your data folder; see the [reference](DOCUMENTATION.md#13-uninstalling).
 
 An earlier copy of the lab kept its data in the source folder. The first command copies it to `~/.agentlab/` and leaves the originals. Its sandboxes are not reused.

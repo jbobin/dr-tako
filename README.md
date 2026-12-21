@@ -53,6 +53,8 @@ daemon if no sandbox is running.
 | `agentlab stop [--all] [--remove]` | stop; `--remove` also deletes the sandbox and the work inside it |
 | `agentlab setup` / `project` / `config ask "…"` | choose the model, per-folder settings, change settings |
 | `agentlab sandboxes ls` | the sandboxes the lab has made |
+| `agentlab sandboxes prune` | delete the ones nothing uses any more |
+| `agentlab uninstall` | remove the lab's sandboxes, volumes and providers |
 
 Settings and data are in `~/.agentlab/` (`AGENTLAB_HOME` to change it). `agentlab --help` lists everything.
 
@@ -60,7 +62,7 @@ Settings and data are in `~/.agentlab/` (`AGENTLAB_HOME` to change it). `agentla
 
 - [Guide](docs/GUIDE.md): accounts and gateways, examples, sharing folders, adding MCP servers, several projects.
 - [Reference](docs/DOCUMENTATION.md): every setting, how it works, security model, troubleshooting.
-- [Changelog](CHANGELOG.md).
+- [Changelog](CHANGELOG.md), [Security](SECURITY.md), [Contributing](CONTRIBUTING.md).
 
 Tests: `python3 -m unittest discover tests` (offline). `python3 tests/live_smoke.py` checks network refusal, tool
 reload and approvals in a real, temporary sandbox.

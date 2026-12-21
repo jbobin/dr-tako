@@ -7,6 +7,7 @@ import sys
 
 from agentlab import __version__
 from agentlab import configure
+from agentlab import desktop
 from agentlab import doctor
 from agentlab import lab
 from agentlab import paths
@@ -34,6 +35,7 @@ def parser():
     folder.add_argument("--no-folder", action="store_true", help="do not share the current folder")
     run.add_argument("--no-terminals", action="store_true", help="do not open the agent window")
     run.add_argument("--no-browser", action="store_true", help="do not open Grafana")
+    run.add_argument("--no-notify", action="store_true", help="no desktop notification when a request waits")
 
     stop = command(commands, "stop", "Stop the session (this folder's, if several run) and write its log")
     stop.add_argument("--all", action="store_true", help="stop every session")
@@ -46,6 +48,7 @@ def parser():
 
     approve = command(commands, "approve", "Answer approval requests as they arrive, or approve one by id")
     approve.add_argument("id", nargs="?")
+    approve.add_argument("--no-notify", action="store_true", help="no desktop notification when a request waits")
     command(commands, "deny", "Deny a waiting request").add_argument("id")
 
     command(commands, "setup", "Choose the model the agents use")
@@ -61,6 +64,10 @@ def parser():
     verbs = boxes.add_subparsers(dest="action", metavar="action", required=True)
     command(verbs, "ls", "List them and say which settings use each")
     command(verbs, "rm", "Delete some, with the work inside them").add_argument("names", nargs="+", metavar="name")
+    command(verbs, "prune", "Delete the ones no session and no settings use any more").add_argument(
+        "--yes", action="store_true", help="do not ask")
+    command(commands, "uninstall", "Remove the lab's sandboxes, volumes and sbx providers").add_argument(
+        "--yes", action="store_true", help="do not ask")
 
     config = command(commands, "config", "Change lab.json")
     actions = config.add_subparsers(dest="action", metavar="action", required=True)
@@ -86,8 +93,12 @@ def dispatch(args):
     if name == "sandboxes":
         if args.action == "ls":
             session.list_sandboxes()
+        elif args.action == "prune":
+            session.prune(args.yes)
         else:
             session.remove_named(args.names)
+    elif name == "uninstall":
+        session.uninstall(args.yes)
     elif name == "setup":
         wizard.choose_model()
     elif name == "doctor":
@@ -101,14 +112,14 @@ def dispatch(args):
         manifest = session.start(args.agent, terminals=not args.no_terminals, browser=not args.no_browser,
                       model=args.model, network=args.network, project=os.getcwd(),
                       share=None if args.no_folder else "clone" if args.clone else "ro" if args.ro else "rw")
-        session.approvals_here(manifest)
+        session.approvals_here(manifest, notify=not args.no_notify)
     elif name == "stop":
         session.stop(remove=args.remove, everything=args.all, folder=os.path.realpath(os.getcwd()))
     elif name == "attach":
         session.attach(args.agent, args.session, os.path.realpath(os.getcwd()))
     elif name == "approve" and not args.id:
         try:
-            lab.watch()
+            lab.watch(notify=None if args.no_notify else desktop.notify)
         except (KeyboardInterrupt, EOFError):
             print()
     elif name in ("approve", "deny"):

@@ -11,6 +11,10 @@
 - Per-project settings, kept outside the project.
 - Linux support (unit tests only so far).
 - `agentlab run --clone` and `/path:clone` folders: the agent works on a private copy of a Git repository; `stop` fetches its commits into `refs/sandboxes/`.
+- Desktop notification (and bell) when a request waits; `--no-notify` turns it off.
+- `agentlab sandboxes prune` and `agentlab uninstall`; clones with unfetched commits are never deleted by `stop --all --remove`, `prune` or `uninstall`.
+- `agentlab doctor` warns when `sbx` is not the version the lab was tested with (0.57).
+- SECURITY.md, CONTRIBUTING.md and `ruff` in CI.
 - `image` and `ports` sandbox settings: your own container image, and ports published on 127.0.0.1. The port alert ignores listed ports.
 - CeCILL 2.1 license, test workflow.
 

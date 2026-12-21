@@ -1,4 +1,4 @@
-"""What differs between macOS and Linux on the desktop: opening a terminal window and the browser."""
+"""What differs between macOS and Linux on the desktop: opening a terminal window and the browser, and notifications."""
 import os
 import shutil
 import subprocess
@@ -35,3 +35,19 @@ def open_browser(url):
         subprocess.run(["open", url], check=False)
     elif _graphical() and shutil.which("xdg-open"):  # without a display it could start a text browser here
         _start("xdg-open", url)
+
+# The text travels as arguments, never inside the script, so no character in it can run as AppleScript.
+APPLESCRIPT = "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run"
+
+def notify(title, message):
+    """Best effort desktop notification. Callers pass no more than they would show on screen."""
+    title, message = str(title)[:60], str(message)[:120]
+    try:
+        if sys.platform == "darwin":
+            subprocess.run(["osascript", "-e", APPLESCRIPT, title, message], check=False, timeout=10,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif _graphical() and shutil.which("notify-send"):
+            subprocess.run(["notify-send", "--", title, message], check=False, timeout=10,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        pass

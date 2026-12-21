@@ -1,5 +1,10 @@
 """Run inside a sandbox: speak MCP to sbx's gateway, answering its pings. argv: JSON list of [method, params]."""
-import json, os, sys, threading, time, urllib.request
+import json
+import os
+import sys
+import threading
+import time
+import urllib.request
 URL, session = os.environ["MCP_GATEWAY_URL"], {}
 def headers():
     return {"Content-Type": "application/json", "Accept": "application/json, text/event-stream", **session}

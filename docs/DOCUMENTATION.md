@@ -118,7 +118,7 @@ agentlab attach opencode   # the agent you started
 
 ### When a sandbox is reused
 
-A sandbox's name is derived from the data folder and that agent's settings, including the shared folders, so each project has its own. The same settings reuse the same sandbox and its contents. Changing any setting, or using another `AGENTLAB_HOME`, creates a **new** sandbox, which asks the model question again. Old ones remain until you delete them: `agentlab sandboxes ls` lists them, `agentlab sandboxes rm <name>` deletes one, and `agentlab stop --all --remove` deletes all.
+A sandbox's name is derived from the data folder and that agent's settings, including the shared folders, so each project has its own. The same settings reuse the same sandbox and its contents. Changing any setting, or using another `AGENTLAB_HOME`, creates a **new** sandbox, which asks the model question again. Old ones remain until you delete them: `agentlab sandboxes ls` lists them, `agentlab sandboxes rm <name>` deletes one, `agentlab sandboxes prune` deletes every one that no session and no settings use any more (it asks first; `--yes` skips the question), and `agentlab stop --all --remove` deletes all. Clones whose commits cannot be fetched into your repository are never deleted by any of them.
 
 ## 4. Configuration reference
 
@@ -432,20 +432,20 @@ To reset the audit history, stop the lab and delete `~/.agentlab/state/`. Sessio
 ## 13. Uninstalling
 
 ```sh
-agentlab stop --all --remove
-docker volume rm agentlab-observability_grafana-data agentlab-observability_prometheus-data
+agentlab uninstall
 ```
 
-To undo the host settings, if you have no other use for them:
+It lists what it will do and asks once (`--yes` skips the question). Then it stops every session, deletes the lab's sandboxes and the work inside them (after fetching the commits of clones; a clone that cannot be fetched is kept), deletes the Grafana and Prometheus Docker volumes (**shared by every data folder**) and removes from `sbx`'s `model.providers` only the entries whose name starts with `agentlab-`. Other providers stay. Anything that fails is listed and the command exits with an error.
+
+It does not touch settings that other tools may use, nor your data folder. It prints what is left for you to run:
 
 ```sh
 sbx settings unset feature.model
 sbx settings unset model.server.enabled
-sbx settings unset model.providers   # removes ALL custom providers
 sbx daemon restart
+pip uninstall agentlab
+rm -r ~/.agentlab        # settings, logs, secrets, audit database
 ```
-
-Then run `pip uninstall agentlab`, and delete `~/.agentlab/` (your settings, logs and secrets) and the source folder.
 
 ## 14. Developer guide
 
@@ -462,7 +462,7 @@ Then run `pip uninstall agentlab`, and delete `~/.agentlab/` (your settings, log
 | `agentlab/gateway.py` | MCP client for upstream servers |
 | `agentlab/assistant.py` | LLM proposals |
 | `agentlab/paths.py` | Code and data locations, first-run setup |
-| `agentlab/desktop.py` | Opening a terminal window and the browser, on macOS and Linux |
+| `agentlab/desktop.py` | Opening a terminal window and the browser, and desktop notifications, on macOS and Linux |
 | `agentlab/wizard.py` | `agentlab setup`: choosing the model |
 | `agentlab/doctor.py` | `agentlab doctor` |
 | `agentlab/default-lab.json` | Settings of a new data folder |
@@ -476,7 +476,7 @@ python3 -m unittest discover tests
 
 `python3 tests/live_smoke.py` runs a live check in a temporary `shell` sandbox: network refusal, tool reload and approvals. It uses a copy of the lab and removes the sandbox afterwards.
 
-`.github/workflows/tests.yml` runs the unit tests on Ubuntu and macOS once the repository is on GitHub. The version number is in `agentlab/__init__.py` only.
+`.github/workflows/tests.yml` runs `ruff check .` (real errors only: syntax, unused and undefined names; the rules are in `pyproject.toml`) and the unit tests on Ubuntu and macOS once the repository is on GitHub. See also [CONTRIBUTING](../CONTRIBUTING.md) and [SECURITY](../SECURITY.md). The version number is in `agentlab/__init__.py` only.
 
 **Changing things**
 

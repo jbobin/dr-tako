@@ -9,6 +9,8 @@ from agentlab import gateway
 from agentlab import sandboxes
 from agentlab import settings
 
+TESTED_SBX = "0.57"  # the sbx major.minor the lab was last verified against
+
 def sbx_checks():
     """(state, text) pairs; state is "ok", "warn" or "fail"."""
     if not shutil.which("sbx"):
@@ -22,9 +24,12 @@ def sbx_checks():
     for check in bad:
         hint = check.get("hint") or "see `sbx diagnose`"
         yield check["status"], f"sbx, {check['name']}: {check['message']}. {hint}"
+    version = next((check["message"] for check in checks if check["id"] == "binary-version"), "?")
     if not bad:
-        version = next((check["message"] for check in checks if check["id"] == "binary-version"), "?")
         yield "ok", f"sbx {version}: daemon healthy, signed in"
+    if version.lstrip("v").split(".")[:2] != TESTED_SBX.split("."):
+        yield "warn", (f"sbx {version} was not tested with this lab ({TESTED_SBX}.x). If something fails, "
+                       "run `python3 tests/live_smoke.py` from the source folder.")
     forwarding = sandboxes.get_setting("ssh.agentForwardingEnabled").lower()
     if forwarding != "false":
         yield "fail", ("SSH agent forwarding is on: sbx settings set ssh.agentForwardingEnabled false "
