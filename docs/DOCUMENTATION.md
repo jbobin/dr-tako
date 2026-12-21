@@ -411,7 +411,7 @@ To reset the audit history, stop the lab and delete `~/.agentlab/state/`. Sessio
 | Anything at start | `agentlab doctor` |
 | `Cannot share the current folder` | Run from a project folder, or add `--no-folder` |
 | `opencode mcp list` shows no server just after start | Ask again after a few seconds |
-| Agent says OpenAlex (or another tool's service) is not reachable | It probably fetched the URL, which is blocked. Name the tool in your prompt, e.g. `openalex__search_works`; do not add the host to `egress` |
+| Agent says OpenAlex (or another tool's service) is not reachable | It probably fetched the URL, which is blocked. Name the tool in your prompt, e.g. `openalex__search_works`; do not add the host to `egress`. To open other hosts on purpose: [Give an agent internet access](GUIDE.md#give-an-agent-internet-access) |
 | `model '…' is not served at …` | Start the model server, or change `model` |
 | `Disable SSH forwarding…` | Run the two commands in section 2 |
 | `The lab was halted by hand` | `agentlab resume` |

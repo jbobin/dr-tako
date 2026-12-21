@@ -9,6 +9,7 @@ How to use the lab for particular needs. Start with the [README](../README.md); 
 - [Configuration](#configuration)
 - [Permissions](#permissions)
 - [Network](#network)
+- [Give an agent internet access](#give-an-agent-internet-access)
 - [What Grafana shows](#what-grafana-shows)
 - [Share a folder](#share-a-folder)
 - [Test a project from a scratch folder](#test-a-project-from-a-scratch-folder)
@@ -144,7 +145,7 @@ Open the two hosts `pip` needs, and nothing else. For one project only, run `age
 "sandboxes": {"opencode": {"egress": ["pypi.org:443", "files.pythonhosted.org:443"]}}
 ```
 
-Installed packages run inside the sandbox only. Grafana lists both hosts under allowed destinations.
+Installed packages run inside the sandbox only. It applies to a new sandbox: stop and run again ([Give an agent internet access](#give-an-agent-internet-access)).
 
 ### 6. Give agents different permissions
 
@@ -221,6 +222,35 @@ It comes from that terminal only: if you pressed Ctrl+C there, run `agentlab app
 - `host_services`: what the sandbox may use on your computer. `["localhost:17434"]` is the model service: listed, the lab never blocks it, and `sbx` still asks you before allowing it; `[]` blocks it, so the agent cannot reach your local model. No other local port can be listed.
 - `block`: hosts to deny (`host`, `host:port` or `*.domain`).
 - `kit_hosts`: each agent's Docker kit opens many internet hosts (Anthropic, OpenAI, GitHub, OpenRouter and others). As shipped, `lab.json` sets `"block"`, which denies them (except for Copilot and Cursor, which cannot work without them): an agent reaches its local model and the lab's tools only. Set `"keep"`, or start with `--network all`, to open them again. With a hosted engine, `"block"` leaves that provider's API and sign-in hosts open. Some agent features may stop working with `"block"`; add what you need to `egress`.
+
+## Give an agent internet access
+
+A sandbox starts with the network closed: the agent reaches its model and the lab's tools, nothing else. You open destinations one by one. Whatever you open, the agent can send anything it has read to it, so open as little as the job needs.
+
+**Open named hosts** (the usual way). List them in `egress`, in `lab.json` or in a project file (`agentlab project`):
+
+```json
+"sandboxes": {"claude": {"egress": ["pypi.org:443", "files.pythonhosted.org:443", "github.com:443"]}}
+```
+
+- Each entry is an exact `host:port`, at most 20. No wildcards, no entry without a port, and no `localhost` or private name (so a sandbox can never be given your own services).
+- Common sets: **pip** `pypi.org:443` and `files.pythonhosted.org:443`; **npm** `registry.npmjs.org:443`; **Git over HTTPS** `github.com:443`.
+- To find what an agent needs, let it fail once: Grafana's "Blocked destinations" table lists each refused host and how often.
+- **It takes effect in a new sandbox.** Changing `egress` changes the sandbox's identity, so `agentlab stop` and `agentlab run` make a new one: `sbx` asks the model question again, and the work in the old sandbox stays there. `config apply` does not change the network of a running sandbox. Removing the entry and running again goes back to the old sandbox, closed again.
+- Check it, with the sandbox name from `sbx ls`: `sbx exec <sandbox> curl -sS -m 8 -o /dev/null -w '%{http_code}\n' https://pypi.org` prints `200` when open and `403` when blocked. Grafana lists the host under allowed destinations.
+
+**The agent's own provider hosts.** `"kit_hosts": "keep"`, or `agentlab run --network all`, re-opens the hosts each agent's Docker kit uses (Anthropic, OpenAI, GitHub, OpenRouter and others). It is a fixed set, not the open internet. Use it when a feature stops working under the default `"block"`.
+
+**Let it browse through the lab, one approved call at a time.** Instead of opening a host, add a fetch or search tool as a gateway server and keep it on `approval` ([MCP servers](#mcp-servers), [GitHub](#github)). The sandbox stays offline: each call runs on your computer after you have read its URL and answered `y`. This is how OpenAlex works. No web-fetch server has been run in the lab yet, so this is **not verified**.
+
+**There is no "open internet" setting**, on purpose:
+- an agent that reaches any site can send out everything it reads, including your shared folders and anything in its environment;
+- a page, issue or file it reads can contain instructions aimed at it;
+- Grafana would show the traffic but could not stop it.
+
+`sbx` has its own `sbx policy allow network` command, which I have not tested with wildcards and do not recommend. If you need broad access, give the agent a scratch folder with nothing sensitive in it, or a [clone](#work-on-a-clone), and share the real project read only ([Test a project from a scratch folder](#test-a-project-from-a-scratch-folder)).
+
+**If an allowed host is still refused**, `sbx` may be in a stuck state: once, a sandbox with a correct allow rule got `403` for its host and `sbx` refused every folder with "mount policy denied", until `sbx daemon restart` (which stops all sandboxes). Try that before looking elsewhere.
 
 ## What Grafana shows
 

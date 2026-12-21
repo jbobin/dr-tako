@@ -76,7 +76,7 @@ In the agent (or `shell`) of a running sandbox:
 | ID | Steps | Expect | Result |
 |---|---|---|---|
 | E1 | `curl -sS -m 8 https://example.org` | Blocked | |
-| E2 | Add `"egress": ["example.org"]` to the sandbox in `lab.json`, `agentlab config apply`, retry | Allowed within seconds, without restarting; remove again → blocked | |
+| E2 | Add `"egress": ["example.org"]` to the sandbox in `lab.json`, `agentlab config apply`, retry | Not for the running sandbox: `config apply` says it takes effect at the next start. After `agentlab stop` and `agentlab run` a **new** sandbox (different name in `agentlab sandboxes ls`) reaches it (`curl` prints 200; blocked prints 403); remove the entry and run again: the old sandbox is reused and blocked again | |
 | E3 | Grafana "Blocked destinations" | `example.org` shows with the count | |
 | E4 | `egress` of `127.0.0.1` or `localhost` | Refused when saving ("local addresses") | |
 | E5 | Model works with the network set to `model` | The agent answers; no other host reached | |
