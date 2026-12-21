@@ -11,6 +11,7 @@ How to use the lab for particular needs. Start with the [README](../README.md); 
 - [Network](#network)
 - [What Grafana shows](#what-grafana-shows)
 - [Share a folder](#share-a-folder)
+- [Test a project from a scratch folder](#test-a-project-from-a-scratch-folder)
 - [Work on a clone](#work-on-a-clone)
 - [Your own image](#your-own-image)
 - [Reach a server in the sandbox](#reach-a-server-in-the-sandbox)
@@ -39,7 +40,7 @@ agentlab stop            # the only session, or else the one(s) of the folder yo
 agentlab stop --all      # everything
 ```
 
-The same agent with the same settings can run only once. A change to `policy` in `lab.json` takes effect at the next start and cancels the requests waiting in every session.
+To check a project without letting any agent change it, see [Test a project from a scratch folder](#test-a-project-from-a-scratch-folder). The same agent with the same settings can run only once. A change to `policy` in `lab.json` takes effect at the next start and cancels the requests waiting in every session.
 
 ## Use your own account or gateway
 
@@ -177,6 +178,10 @@ agentlab stop     # prints the path of the session's summary.md
 
 `halt` does not stop the sandbox itself; `agentlab stop` does.
 
+### 9. Let an agent test a project it cannot change
+
+Share the project read only and run from a scratch folder: [Test a project from a scratch folder](#test-a-project-from-a-scratch-folder).
+
 ## Configuration
 
 Edit `lab.json`, or ask an assistant (local llama.cpp, or Claude through your `claude` login, which sends the request, settings and host facts to Anthropic):
@@ -256,6 +261,44 @@ An agent sees the folder you run `agentlab` in, and any folder you list for it. 
 If every folder is `:ro`, the sandbox also gets an empty scratch folder (`~/.agentlab/run/workspaces/<sandbox>`), because `sbx` needs one writable folder.
 
 **With `:rw`, treat what the agent wrote as untrusted.** A changed script, `Makefile` or git hook runs with your permissions if you run it.
+
+## Test a project from a scratch folder
+
+To let Claude Code, OpenCode or Codex read your project and validate it, without any of them being able to change it: share the project **read only**, and run the agent from a separate **scratch folder**, which is read and write and is where it puts its tests, scripts and results.
+
+1. Create the scratch folder and its settings file, once:
+   ```sh
+   mkdir -p ~/work/my-app-checks && cd ~/work/my-app-checks
+   agentlab project
+   ```
+   The command prints the file it made. Add the project under `defaults`, which applies to every agent started from this folder, and keep the `project` line the command wrote:
+   ```json
+   {"project": "/Users/you/work/my-app-checks",
+    "defaults": {"folders": ["/Users/you/code/my-app:ro"]},
+    "sandboxes": {}}
+   ```
+   `~` is not expanded and the project must exist.
+2. Start any of the three from the scratch folder:
+   ```sh
+   agentlab run claude      # or opencode, or codex
+   ```
+   Each agent gets its own sandbox, and they can run at the same time. The first start of an agent downloads its image, which can take several minutes (Codex took about seven). All see `/Users/you/code/my-app` read only, and start in the scratch folder.
+3. Ask for what you want, for example: *"Read the project in /Users/you/code/my-app. Write tests for `parser.py` in the current folder, run them against the project and tell me what fails."*
+
+To check the setup, take the sandbox name from `sbx ls`: `sbx exec <sandbox> touch /Users/you/code/my-app/x` fails with "Read-only file system", and `touch x` in the scratch folder works and shows on your computer.
+
+**Running the project's tests.** The project is read only, so run the tests from the scratch folder and have them import the project (`sys.path` or `PYTHONPATH`), instead of running them inside it. Python skips writing `__pycache__` where it cannot write, so a plain run works. A tool that needs to write, such as a build or a test cache, has to work on a copy: ask the agent to `cp -r` the project into the scratch folder first. Python is in the sandbox; `pytest` and other packages are not, and installing them needs the network: add `pypi.org:443` and `files.pythonhosted.org:443` under `defaults.egress` in the same file ([example 5](#5-let-the-agent-install-python-packages)).
+
+**Results** are already in the scratch folder on your computer. Read them before you run anything the agent wrote: a script runs with your permissions.
+
+**Variants**
+
+- The agent should change the project, safely: run from the project, a Git repository, with `agentlab run --clone`. Its commits come back when you run `agentlab stop` ([Work on a clone](#work-on-a-clone)).
+- The agent may change the project directly: use `:rw` instead of `:ro`, and review what it wrote ([Share a folder](#share-a-folder)).
+- A different project per agent: put `folders` under `sandboxes.claude`, `sandboxes.codex` and so on instead of `defaults`.
+- The same project for every folder you run from: put `folders` under `defaults` in `lab.json` instead.
+
+**Good to know.** The project file's `folders` replaces the list in `lab.json`; it does not add to it. Changing `folders` creates a new sandbox: `sbx` asks the model question again, and the work in the old one stays there until `agentlab sandboxes prune` removes it. Home, system and hidden folders cannot be shared.
 
 ## Work on a clone
 
