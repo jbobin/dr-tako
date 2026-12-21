@@ -37,7 +37,7 @@ daemon if no sandbox is running.
 
 ## Before you use it on real work
 
-- **`run` shares the folder you are in with the agent, read and write.** Add `--ro` for read only, or `--no-folder`.
+- **`run` shares the folder you are in with the agent, read and write.** Add `--ro` for read only, `--clone` for a private copy of a Git repository (safest), or `--no-folder`.
   Review what the agent changed before you run any of it, including hooks and scripts.
 - Only MCP tool calls are supervised and logged. Commands and file edits inside the sandbox are not.
 - With a hosted or gateway model, your prompts and what the agent reads leave your computer.

@@ -1,4 +1,5 @@
 """lab.json: the single, strictly validated configuration of sandboxes, permissions and Grafana."""
+import copy
 import hashlib
 import ipaddress
 import json
@@ -32,7 +33,9 @@ BUILTIN_TOOLS = ("request_status",)  # every other tool comes from a server in l
 POLICY_VERSION = 2
 MODES = ("allow", "approval", "deny")
 SANDBOX_FIELDS = ("engine", "model", "cpus", "memory_mb", "context_tokens", "egress", "host_services", "kit_hosts",
-                  "block", "folders")
+                  "block", "folders", "image", "ports")
+# Fields added later: a file without them means these values, and they are left out of the file when they are these.
+OPTIONAL_FIELDS = {"image": None, "ports": []}
 # A gateway tool is "<server>__<tool>". Server names have no "_", so the split is unambiguous.
 SERVER_NAME = r"[a-z0-9][a-z0-9-]{0,23}"
 EXTERNAL_TOOL = SERVER_NAME + r"__[A-Za-z0-9_-]{1,64}"
@@ -137,8 +140,8 @@ def server_paths(servers):
 
 def shared_folder(entry, servers):
     """Check one "/abs/path:ro|rw" entry and return (resolved path, access)."""
-    if not isinstance(entry, str) or entry.count(":") != 1 or not entry.endswith((":ro", ":rw")):
-        raise ValueError('Shared folders look like "/absolute/path:ro" or "/absolute/path:rw".')
+    if not isinstance(entry, str) or entry.count(":") != 1 or not entry.endswith((":ro", ":rw", ":clone")):
+        raise ValueError('Shared folders look like "/absolute/path:ro", ":rw" or ":clone".')
     text, access = entry.split(":")
     if not text.startswith("/") or not os.path.isdir(text):
         raise ValueError(f"Shared folder is not an existing absolute directory: {text}")
@@ -155,6 +158,8 @@ def shared_folder(entry, servers):
             if (any(part.startswith(".") for part in inner)
                     or (sys.platform == "darwin" and inner[0].lower() == "library")):
                 raise ValueError(refuse + " (hidden folders and ~/Library hold credentials).")
+    if access == "clone" and not any((parent / ".git").exists() for parent in (path, *path.parents)):
+        raise ValueError(f"A clone needs a Git repository: {text} is not in one.")
     # The lab's code and data, the Python that runs it, and server code all run or are trusted on your computer.
     for protected in (paths.code(), paths.HOME, Path(sys.prefix), *server_paths(servers)):
         if _inside(path, protected) or _inside(protected, path):
@@ -195,6 +200,16 @@ def validate_sandbox(agent, box, servers):
         raise ValueError(f"{where}.folders must list at most 8 folders.")
     for entry in box["folders"]:
         shared_folder(entry, servers)
+    clones = [entry for entry in box["folders"] if entry.endswith(":clone")]
+    if len(clones) > 1 or (clones and box["folders"][0] != clones[0]):
+        raise ValueError(f"{where}.folders: at most one folder may be a :clone, and it must come first.")
+    image = box["image"]
+    if image is not None and not (isinstance(image, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}", image)):
+        raise ValueError(f"{where}.image must be null or an image reference such as myteam/tools:1.")
+    ports = box["ports"]
+    if (not isinstance(ports, list) or len(ports) > 8 or len(set(ports)) != len(ports)
+            or any(type(port) is not int or not 1024 <= port <= 65535 for port in ports)):
+        raise ValueError(f"{where}.ports must list at most 8 different ports from 1024 to 65535.")
 
 def validate_url(url, where):
     """https, or plain http to this machine. A key goes in secrets/, never in the URL."""
@@ -326,6 +341,7 @@ def expand(document):
         if not isinstance(defaults, dict):
             raise ValueError("defaults must be an object.")
         given = _objects(document.get("sandboxes", {}), "sandboxes")
+        defaults = {**OPTIONAL_FIELDS, **defaults}
         document["sandboxes"] = {**given, **{agent: {**agent_defaults(agent, defaults), **given.get(agent, {})}
                                              for agent in AGENTS}}
     else:
@@ -333,6 +349,10 @@ def expand(document):
         if isinstance(given, dict) and isinstance(given.get("claude"), dict):  # written before the newer agents
             document["sandboxes"] = {**{agent: agent_defaults(agent, given["claude"]) for agent in OWN_ACCOUNT_AGENTS},
                                      **given}
+    boxes = document.get("sandboxes")
+    if isinstance(boxes, dict):  # files written before these fields existed
+        document["sandboxes"] = {agent: {**copy.deepcopy(OPTIONAL_FIELDS), **box} if isinstance(box, dict) else box
+                                 for agent, box in boxes.items()}
     policy = document.get("policy")
     if isinstance(policy, dict):
         given = _objects(policy.get("agents", {}), "policy.agents")
@@ -344,9 +364,10 @@ def compact(document):
     """The reverse of expand: the most common value of each sandbox field becomes its default."""
     boxes = document["sandboxes"]
     values = {key: [json.dumps(boxes[agent][key]) for agent in MODEL_AGENTS] for key in SANDBOX_FIELDS}
-    defaults = {key: json.loads(max(found, key=found.count)) for key, found in values.items()}
+    full = {key: json.loads(max(found, key=found.count)) for key, found in values.items()}
     differences = {agent: {key: value for key, value in boxes[agent].items()
-                           if value != agent_defaults(agent, defaults)[key]} for agent in AGENTS}
+                           if value != agent_defaults(agent, full)[key]} for agent in AGENTS}
+    defaults = {key: value for key, value in full.items() if key not in OPTIONAL_FIELDS or value != OPTIONAL_FIELDS[key]}
     agents = {agent: {mode: names for mode, names in modes.items() if names}
               for agent, modes in document["policy"]["agents"].items()}
     policy = {key: value for key, value in document["policy"].items() if key != "agents"}
@@ -414,7 +435,7 @@ def leaves(document, prefix=""):
 
 def sensitive(path):
     """Settings that change what an agent can reach or do."""
-    return path.startswith(("policy.", "servers.", "gateway")) or path.endswith((".egress", ".folders", ".block", ".kit_hosts", ".host_services"))
+    return path.startswith(("policy.", "servers.", "gateway")) or path.endswith((".egress", ".folders", ".block", ".kit_hosts", ".host_services", ".image", ".ports"))
 
 def diff(old, new):
     before, after = leaves(old), leaves(new)

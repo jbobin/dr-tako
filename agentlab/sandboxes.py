@@ -178,7 +178,8 @@ def check_host(box):
 def resource_name(agent, box):
     """Changing any setting yields a new sandbox."""
     # The default host_services is left out, so sandboxes made before the setting existed keep their name.
-    named = {k: v for k, v in box.items() if (k, v) != ("host_services", [settings.MODEL_SERVICE])}
+    named = {k: v for k, v in box.items() if (k, v) != ("host_services", [settings.MODEL_SERVICE])
+             and (k not in settings.OPTIONAL_FIELDS or v != settings.OPTIONAL_FIELDS[k])}
     text = f"{paths.HOME}\n{REGISTRATION}\n{agent}\n{json.dumps(named, sort_keys=True)}"
     return "agent-lab-" + hashlib.sha256(text.encode()).hexdigest()[:16]
 
@@ -230,14 +231,21 @@ def apply_blocks(name, box, agent=None):
     return wanted
 
 def mounts(name, box, servers):
-    """`sbx create` arguments for the shared folders. The first one must be writable."""
+    """`sbx create` arguments for the shared folders, and whether the first is a clone. The first one must be
+    writable, which a clone is: the agent works in its own copy."""
     # Checked again here: a folder may have become a link since lab.json was saved.
     folders = sorted((settings.shared_folder(entry, servers) for entry in box["folders"]), key=lambda f: f[1] == "ro")
     if folders and folders[0][1] == "ro":
         scratch = paths.RUN / "workspaces" / name
         scratch.mkdir(mode=0o700, parents=True, exist_ok=True)
         folders.insert(0, (str(scratch), "rw"))
-    return [path + (":ro" if access == "ro" else "") for path, access in folders]
+    # sbx wants the clone's folder without ":ro": it makes the source read only itself, and refuses ":ro" there.
+    return [path + (":ro" if access == "ro" else "") for path, access in folders], \
+        any(access == "clone" for _, access in folders)
+
+# The program each agent's image must hold, for the check on a custom image.
+AGENT_PROGRAMS = {"claude": "claude", "codex": "codex", "opencode": "opencode", "copilot": "copilot",
+                  "cursor": "cursor-agent"}
 
 # Cursor's kit is the one that does not connect the agent to sbx's MCP gateway, so the lab writes the entry.
 CURSOR_SETUP = """test -n "$MCP_GATEWAY_URL" && mkdir -p ~/.cursor && test ! -e ~/.cursor/mcp.json && cat > ~/.cursor/mcp.json <<END
@@ -253,12 +261,16 @@ def launch(agent, box, servers):
     check_sbx()
     check_host(box)
     name = resource_name(agent, box)
-    folders = mounts(name, box, servers)
+    folders, clone = mounts(name, box, servers)
     register_tools(name, agent)
     # Denied from the first instant. The kit's own hosts are only known once the sandbox exists.
     denied = settings.block_rules(box["block"]) + ([] if box["host_services"] else [settings.MODEL_SERVICE])
     cli("sbx", "create", agent, *folders, "--name", name, "--skills", "off", "--static-mcp", name,
         "--cpus", str(box["cpus"]), "--memory", f"{box['memory_mb']}m",
+        # sbx has its own image store: an image loaded with `sbx template load` is used, else it is pulled.
+        *(["-t", box["image"], "--pull", "missing"] if box["image"] else []),
+        *(["--clone"] if clone else []),
+        *(part for port in box["ports"] for part in ("--publish", f"127.0.0.1:{port}:{port}")),
         *(part for host in denied for part in ("--deny-network", host)))
     allowed = []
     if box["egress"]:
@@ -268,6 +280,12 @@ def launch(agent, box, servers):
     for rules in allowed:
         cli("sbx", "policy", "allow", "network", "--sandbox", name, rules)
     apply_blocks(name, box, agent)
+    if box["image"] and agent in AGENT_PROGRAMS:
+        found = cli("sbx", "exec", name, "sh", "-c", f"command -v {AGENT_PROGRAMS[agent]}", capture=True, check=False,
+                    timeout=120)
+        if found.returncode:
+            print(f"Warning: image {box['image']} has no `{AGENT_PROGRAMS[agent]}`, so {agent} will not start in it. "
+                  f"Build it FROM the image sbx uses for {agent} (shown by `sbx create`).")
     if agent == "cursor":
         cli("sbx", "exec", name, "sh", "-c", CURSOR_SETUP, capture=True, timeout=300)
     return name

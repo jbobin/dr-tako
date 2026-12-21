@@ -45,6 +45,11 @@ def ports(name):
     return [{key: str(item.get(key, "")) for key in ("host_ip", "host_port", "sandbox_port", "protocol")}
             for item in sbx_json("port", "ls", name) or []]
 
+def declared(published, allowed):
+    """Mark the ports lab.json asked for: on 127.0.0.1, with the same number inside. Others are not expected."""
+    return [{**port, "declared": port["host_ip"] == "127.0.0.1" and port["host_port"] == port["sandbox_port"]
+             and port["host_port"].isdigit() and int(port["host_port"]) in allowed} for port in published]
+
 def address(text):
     """The kernel writes addresses as hex, byte-swapped in 32-bit words."""
     raw = bytes.fromhex(text)
@@ -88,7 +93,7 @@ def sample(record, project=None):
 
     data["destinations"] = read("policy log", lambda: destinations(name), [])
     data["rules"] = read("policy rules", lambda: rules(name), [])
-    data["ports"] = read("published ports", lambda: ports(name), [])
+    data["ports"] = read("published ports", lambda: declared(ports(name), record["box"].get("ports", [])), [])
     data["running"] = read("sandbox state", lambda: sandboxes.states().get(name) == "running", False)
     data["bytes"], data["listening"] = None, []
     if data["running"]:

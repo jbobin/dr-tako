@@ -79,6 +79,7 @@ For local models, `agentlab run` sets `feature.model`, `model.server.enabled` an
 agentlab run                                               # OpenCode (the default), on the current folder
 agentlab run --ro                                          # share the current folder read only
 agentlab run --no-folder                                   # share nothing
+agentlab run --clone                                       # work on a private clone of this Git repository
 agentlab run claude                                        # or codex, copilot, cursor, shell
 agentlab run claude --model anthropic --network provider   # this session's model and network
 agentlab run --no-terminals                                # do not open the agent window
@@ -113,7 +114,7 @@ To reopen the agent during a session:
 agentlab attach opencode   # the agent you started
 ```
 
-**What stop does:** halts tool calls (or, with other sessions running, cancels this one's requests), stops the sandbox, collects the log, and stops Grafana after the last session. Sandboxes and Grafana data are kept. If something cannot be stopped, it says so; run `agentlab stop` again.
+**What stop does:** fetches the commits of a `--clone` session into your repository (the host's remote exists only while the sandbox runs), halts tool calls (or, with other sessions running, cancels this one's requests), stops the sandbox, collects the log, and stops Grafana after the last session. Sandboxes and Grafana data are kept. If something cannot be stopped, it says so; run `agentlab stop` again.
 
 ### When a sandbox is reused
 
@@ -151,7 +152,9 @@ A sandbox's name is derived from the data folder and that agent's settings, incl
 | `host_services` | `[]` or `["localhost:17434"]` | The model service on your computer: listed (and allowed when `sbx` asks) or blocked |
 | `kit_hosts` | `keep`, `block` | Keep or deny the hosts built into the agent |
 | `block` | up to 50 hosts | Hosts to deny |
-| `folders` | up to 8 `/path:ro` or `/path:rw` | Folders of yours to share |
+| `folders` | up to 8 `/path:ro`, `/path:rw` or `/path:clone` | Folders of yours to share. `:clone` (a Git repository, first, at most one): the agent works on a private copy; see the [guide](GUIDE.md#work-on-a-clone) |
+| `image` | null or an image reference | Container image instead of the agent's own; must contain the agent. [Guide](GUIDE.md#your-own-image) |
+| `ports` | up to 8 ports, 1024 to 65535 | Sandbox ports published on `127.0.0.1` of your computer, with the same number |
 
 `context_tokens` does not resize your model server; set the server's own context to match.
 
@@ -336,7 +339,7 @@ Grafana: `http://127.0.0.1:3001`, user `admin`, password in `~/.agentlab/grafana
 | `AgentLabDatabaseUnavailable` | The audit database cannot be read for 30 s |
 | `AgentLabApprovalWaiting` | A request is near expiry |
 | `AgentLabPolicyErrors` | More than `denied_calls` refused or failed calls in the window |
-| `AgentLabPortPublished` | A port is published into the sandbox |
+| `AgentLabPortPublished` | A port is published into the sandbox that `ports` does not list |
 | `AgentLabNetworkCollectorStale` | No observation for more than a minute |
 
 Alerts appear in Grafana; nothing is sent anywhere.

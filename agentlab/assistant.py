@@ -81,7 +81,7 @@ def ask_claude(payload):
 def editable(document):
     """What the assistant may see and set: never commands or folder paths."""
     return {path: value for path, value in settings.leaves(document).items()
-            if not path.startswith(("servers.", "gateway")) and not path.endswith(".folders")}
+            if not path.startswith(("servers.", "gateway")) and not path.endswith((".folders", ".image", ".ports"))}
 
 def apply_changes(current, answer):
     changes = answer.get("changes") if isinstance(answer, dict) and set(answer) == {"changes"} else None

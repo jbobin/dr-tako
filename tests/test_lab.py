@@ -43,7 +43,7 @@ class Fake:
     """Stands in for sbx and docker compose."""
     def __init__(self):
         self.calls, self.states, self.settings, self.fail_create = [], {}, {}, None
-        self.rules = []
+        self.rules, self.refs, self.fail_fetch = [], [], False
 
     def cli(self, *args, **kwargs):
         self.calls.append(args)
@@ -64,6 +64,11 @@ class Fake:
         if args[:4] == ("sbx", "policy", "deny", "network"):
             self.rules.append({"name": "local", "scope": "sandbox:" + args[5], "resource_type": "network",
                                "decision": "deny", "resources": args[6].split(",")})
+        if args[0] == "git":
+            if "fetch" in args and self.fail_fetch:
+                raise ValueError("no such remote")
+            if "for-each-ref" in args:
+                return result(self.refs.pop(0) if self.refs else "")
         if args[:2] == ("sbx", "ls"):
             return result(json.dumps([{"name": n, "status": s} for n, s in self.states.items()]))
         if args[:3] == ("sbx", "policy", "log"):
@@ -614,6 +619,170 @@ class SeveralSessions(Session):
 
 for name in [n for n in vars(Session) if n.startswith("test_")]:
     setattr(SeveralSessions, name, None)
+
+class Generic(LabCase):
+    """A custom image, published ports and clone mode."""
+    def repository(self, name="repo"):
+        folder = self.tmp / name
+        (folder / ".git").mkdir(parents=True)
+        return str(folder.resolve())
+
+    def box(self, **changes):
+        return {**self.document["sandboxes"]["claude"], **changes}
+
+    def test_new_fields_are_validated(self):
+        servers = self.document["servers"]
+        settings.validate_sandbox("claude", self.box(image="myteam/tools:1.2", ports=[3000, 8000]), servers)
+        for bad in ({"image": "-x"}, {"image": "has space"}, {"image": ""}, {"image": 3}, {"ports": [80]},
+                    {"ports": [3000, 3000]}, {"ports": ["3000"]}, {"ports": [True]}, {"ports": list(range(3000, 3009))},
+                    {"ports": 3000}):
+            with self.assertRaises(ValueError, msg=bad):
+                settings.validate_sandbox("claude", self.box(**bad), servers)
+
+    def test_clone_folders(self):
+        repo, servers = self.repository(), self.document["servers"]
+        self.assertEqual(settings.shared_folder(f"{repo}:clone", servers), (repo, "clone"))
+        other = self.repository("other")
+        settings.validate_sandbox("claude", self.box(folders=[f"{repo}:clone", f"{other}:ro"]), servers)
+        for bad in ([f"{other}:ro", f"{repo}:clone"], [f"{repo}:clone", f"{other}:clone"]):
+            with self.assertRaisesRegex(ValueError, "at most one"):
+                settings.validate_sandbox("claude", self.box(folders=bad), servers)
+        with self.assertRaisesRegex(ValueError, "Git repository"):
+            settings.shared_folder(f"{self.project}:clone", servers)
+        with self.assertRaises(ValueError):  # the same refusals as :ro and :rw
+            settings.shared_folder("/etc:clone", servers)
+
+    def test_older_files_load_and_stay_short(self):
+        document = copy.deepcopy(self.document)
+        for box in document["sandboxes"].values():
+            del box["image"], box["ports"]
+        self.assertEqual(settings.validate(settings.expand(document))["sandboxes"]["claude"]["ports"], [])
+        short = settings.compact(self.document)
+        self.assertFalse({"image", "ports"} & set(short["defaults"]))
+        self.assertEqual(settings.expand(short), self.document)
+        changed = copy.deepcopy(self.document)
+        changed["sandboxes"]["codex"].update(image="a/b:1", ports=[4000])
+        self.assertEqual(settings.expand(settings.compact(changed)), changed)
+        self.assertEqual(settings.compact(changed)["sandboxes"]["codex"], {"image": "a/b:1", "ports": [4000]})
+
+    def test_existing_sandboxes_keep_their_names(self):
+        for agent in settings.AGENTS:
+            box = self.document["sandboxes"][agent]
+            plain = {k: v for k, v in box.items() if k not in settings.OPTIONAL_FIELDS}
+            self.assertEqual(sandboxes.resource_name(agent, box), sandboxes.resource_name(agent, plain))
+            for change in ({"image": "a:1"}, {"ports": [3000]}):
+                self.assertNotEqual(sandboxes.resource_name(agent, {**box, **change}), sandboxes.resource_name(agent, box))
+
+    def test_the_assistant_and_the_diff_treat_them_as_access(self):
+        self.assertFalse([p for p in assistant.editable(self.document) if p.endswith((".image", ".ports"))])
+        self.assertTrue(all(settings.sensitive(f"sandboxes.claude.{key}") for key in ("image", "ports", "folders")))
+
+    def test_create_arguments(self):
+        repo = self.repository()
+        box = self.box(image="myteam/tools:1", ports=[3000, 8000], folders=[f"{repo}:clone"])
+        sandboxes.configure_host(box)
+        sandboxes.launch("claude", box, self.document["servers"])
+        create = next(c for c in self.fake.calls if c[:2] == ("sbx", "create"))
+        self.assertEqual(create[3], repo)  # sbx refuses ":ro" on a clone's folder
+        self.assertEqual(create.count("--clone"), 1)
+        self.assertEqual(create[create.index("-t"):create.index("-t") + 4], ("-t", "myteam/tools:1", "--pull", "missing"))
+        self.assertEqual([create[i + 1] for i, a in enumerate(create) if a == "--publish"],
+                         ["127.0.0.1:3000:3000", "127.0.0.1:8000:8000"])
+        self.assertFalse(list((paths.RUN / "workspaces").glob("*")))  # a clone is writable: no scratch folder
+        self.fake.calls.clear()
+        sandboxes.launch("claude", self.box(), self.document["servers"])
+        create = next(c for c in self.fake.calls if c[:2] == ("sbx", "create"))
+        self.assertFalse({"-t", "--pull", "--clone", "--publish"} & set(create))
+
+    def test_an_image_without_the_agent_is_reported(self):
+        real = self.fake.cli
+        for code, warned in ((0, False), (1, True)):
+            def cli(*args, **kwargs):
+                if args[:2] == ("sbx", "exec"):
+                    return SimpleNamespace(stdout="", stderr="", returncode=code)
+                return real(*args, **kwargs)
+            output = []
+            box = self.box(image="a:1", ports=[3000 + code])
+            sandboxes.configure_host(box)
+            with patch.object(sandboxes, "cli", cli), \
+                    patch.object(sys, "stdout", SimpleNamespace(write=output.append, flush=lambda: None)):
+                sandboxes.launch("claude", box, self.document["servers"])
+            self.assertEqual("no `claude`" in "".join(output) or "has no `claude`" in "".join(output), warned)
+
+    def test_only_unexpected_ports_are_flagged(self):
+        port = lambda host, number, inner=None: {"host_ip": host, "host_port": str(number), "sandbox_port": str(inner or number),
+                                                  "protocol": "tcp4"}
+        found = netwatch.declared([port("127.0.0.1", 3000), port("0.0.0.0", 3000), port("127.0.0.1", 3001),
+                                   port("127.0.0.1", 3000, 80)], [3000])
+        self.assertEqual([p["declared"] for p in found], [True, False, False, False])
+        lab.snapshot()
+        netwatch.write({"time": 1, "where": "w", "sandbox": "box1", "agent": "claude", "running": True, "failed": [],
+                        "destinations": [], "rules": [], "folders": [], "bytes": None, "listening": [], "ports": found})
+        metrics = exporter.collect(lab.DB)
+        self.assertEqual(metrics.count('declared="true"'), 1)
+        self.assertEqual(metrics.count('declared="false"'), 3)
+        alerts = (ROOT / "agentlab" / "monitoring" / "alerts.yml").read_text()
+        self.assertIn('agentlab_published_port{declared="false"}', alerts)
+
+    def test_clone_flag(self):
+        for other in ("--ro", "--no-folder"):
+            with self.assertRaises(SystemExit):
+                cli.main(["run", "--clone", other])
+        with patch.object(session, "start") as start, patch.object(session, "approvals_here"):
+            cli.main(["run", "--clone"])
+        self.assertEqual(start.call_args.kwargs["share"], "clone")
+        origin = {"agent": "claude", "project": "/p", "share": "clone", "model": None, "network": None}
+        self.assertIn("--clone", session.command_for(origin))
+
+class CloneSessions(Session):
+    """Inherits Session's fakes; only its own tests run."""
+    def clone_session(self, remove=False):
+        repo = self.project / "repo"
+        (repo / ".git").mkdir(parents=True)
+        session.start("claude", terminals=False, browser=False, project=str(repo), share="clone")
+        return str(repo.resolve()), newest()["resources"][0]["name"]
+
+    def test_commits_are_fetched_before_the_sandbox_stops(self):
+        repo, name = self.clone_session()
+        self.fake.refs = ["", f"abc refs/sandboxes/{name}/main\n"]
+        output = []
+        with patch.object(sys, "stdout", SimpleNamespace(write=output.append, flush=lambda: None)):
+            session.stop()
+        calls = [c for c in self.fake.calls if c[0] == "git" and "fetch" in c or c[:3] == ("sbx", "stop", name)]
+        self.assertEqual([c[0] for c in calls], ["git", "sbx"])
+        self.assertEqual(calls[0][1:3], ("-C", repo))
+        self.assertIn(f"{calls[0][-1]}", f"sandbox-{name}")
+        self.assertIn(f"HEAD..refs/sandboxes/{name}/main", "".join(output))
+
+    def test_an_unfetched_clone_is_never_removed(self):
+        repo, name = self.clone_session()
+        self.fake.fail_fetch = True
+        session.stop(remove=True)
+        self.assertIn(name, self.fake.states)  # still there, stopped
+        self.assertEqual(self.fake.states[name], "stopped")
+        self.assertIn(name, session.known_sandboxes())
+        self.assertIn("could not be fetched", next((self.tmp / "logs").glob("*/summary.md")).read_text())
+
+    def test_a_clone_that_was_never_created_is_not_fetched(self):
+        self.fake.fail_create = "claude"
+        repo = self.project / "repo"
+        (repo / ".git").mkdir(parents=True)
+        with self.assertRaises(ValueError):
+            session.start("claude", terminals=False, browser=False, project=str(repo), share="clone")
+        self.assertFalse([c for c in self.fake.calls if c[0] == "git"])
+        self.assertIn("start: ValueError: boom", next((self.tmp / "logs").glob("*/summary.md")).read_text())
+        self.assertNotIn("could not be fetched", next((self.tmp / "logs").glob("*/summary.md")).read_text())
+
+    def test_a_stopped_clone_is_started_for_the_fetch(self):
+        repo, name = self.clone_session()
+        self.fake.states[name] = "stopped"
+        session.stop()
+        order = [c[:3] for c in self.fake.calls if c[:3] in (("sbx", "exec", name),) or c[:1] == ("git",)]
+        self.assertEqual(order[0], ("sbx", "exec", name))
+        self.assertEqual(order[-1][0], "git")
+
+for name in [n for n in vars(Session) if n.startswith("test_")]:
+    setattr(CloneSessions, name, None)
 
 class Platforms(LabCase):
     def run_as(self, platform, display, programs=()):

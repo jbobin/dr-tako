@@ -11,6 +11,9 @@ How to use the lab for particular needs. Start with the [README](../README.md); 
 - [Network](#network)
 - [What Grafana shows](#what-grafana-shows)
 - [Share a folder](#share-a-folder)
+- [Work on a clone](#work-on-a-clone)
+- [Your own image](#your-own-image)
+- [Reach a server in the sandbox](#reach-a-server-in-the-sandbox)
 - [MCP servers](#mcp-servers)
 - [Supervising from a terminal](#supervising-from-a-terminal)
 - [Limits](#limits)
@@ -247,6 +250,50 @@ An agent sees the folder you run `agentlab` in, and any folder you list for it. 
 If every folder is `:ro`, the sandbox also gets an empty scratch folder (`~/.agentlab/run/workspaces/<sandbox>`), because `sbx` needs one writable folder.
 
 **With `:rw`, treat what the agent wrote as untrusted.** A changed script, `Makefile` or git hook runs with your permissions if you run it.
+
+## Work on a clone
+
+`agentlab run --clone` is the safest way to let an agent change a Git repository. The agent gets its own copy, at the same path, on a disk of its own. Your folder is mounted inside as read only, so nothing the agent does can touch your working tree.
+
+```sh
+cd ~/code/my-project          # a Git repository
+agentlab run --clone
+agentlab stop                 # fetches the agent's commits into your repository first
+git log --oneline HEAD..refs/sandboxes/<sandbox>/main     # printed by stop; review, then merge or cherry-pick
+```
+
+- The commits arrive as `refs/sandboxes/<sandbox>/<branch>`. Nothing is merged or checked out for you. What the agent committed is untrusted: read it before you run it, including scripts, hooks and build files.
+- Uncommitted work inside the sandbox is not fetched. Tell the agent to commit.
+- `sbx` gives the host a remote `sandbox-<name>` **only while the sandbox runs**. So `stop` fetches first, starting the sandbox if it had stopped, and `stop --remove` never deletes a clone whose commits could not be fetched.
+- To make it the default for a project, put `"folders": ["/path/to/project:clone"]` in that project's file (`agentlab project`). The clone must be the first folder, and only one is allowed.
+
+## Your own image
+
+By default each agent uses the image `sbx` provides. To add tools, build your own and name it in `image`, in `lab.json` or the project file (`agentlab project`):
+
+```json
+"opencode": {"image": "myteam/tools:1"}
+```
+
+- `sbx` keeps its own image store. Either push the image to a registry, or load it from Docker's:
+  ```sh
+  docker save myteam/tools:1 -o tools.tar && sbx template load tools.tar
+  ```
+- **The image replaces the agent's, so it must contain the agent.** Build it `FROM` the image `sbx` uses for that agent (`sbx create` prints it under "Image", for instance `docker.io/sbx/shell:latest`). The lab warns when the agent's program is missing.
+- An image is code that runs in the sandbox, but `sbx` pulls it on your computer, outside the sandbox's network rules. Use images you trust.
+- A changed `image` means a new sandbox.
+
+## Reach a server in the sandbox
+
+To open a dev server the agent starts, list its port in `ports`, in `lab.json` or the project file:
+
+```json
+"opencode": {"ports": [3000]}
+```
+
+The lab publishes `127.0.0.1:3000` to port 3000 in the sandbox, on your computer only (up to 8 ports, 1024 to 65535). Anything on your computer can then talk to that server, so do not publish a port the agent serves your files on.
+
+Grafana's "Published ports" table has an "In lab.json" column. The `AgentLabPortPublished` alert fires only for ports you did **not** list, such as one published by hand with `sbx port publish`. `sbx` stops forwarding a port when the sandbox stops.
 
 ## MCP servers
 

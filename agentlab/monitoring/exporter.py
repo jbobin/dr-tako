@@ -66,7 +66,8 @@ def sandbox_metrics(data, add):
     one("sandbox_listening_port", "gauge", "TCP ports listening inside the sandbox.",
         [({"address": label(p["address"]), "port": p["port"]}, 1) for p in data["listening"][:MAX_ITEMS]])
     one("published_port", "gauge", "Ports published from the host into the sandbox.",
-        [({key: label(p[key]) for key in ("host_ip", "host_port", "sandbox_port", "protocol")}, 1)
+        [({**{key: label(p[key]) for key in ("host_ip", "host_port", "sandbox_port", "protocol")},
+           "declared": str(bool(p.get("declared"))).lower()}, 1)
          for p in data["ports"][:MAX_ITEMS]])
     one("allow_rule", "gauge", "Destinations the sandbox is allowed to contact.",
         [({"resource": label(r)}, 1) for r in data["rules"][:MAX_ITEMS]])

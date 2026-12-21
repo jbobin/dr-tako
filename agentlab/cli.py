@@ -29,6 +29,8 @@ def parser():
     run.add_argument("--network", choices=list(session.NETWORKS), help="only what the model needs, or all the kit's hosts")
     folder = run.add_mutually_exclusive_group()
     folder.add_argument("--ro", action="store_true", help="share the current folder read only (default: read and write)")
+    folder.add_argument("--clone", action="store_true",
+                        help="the agent works on a private clone of this Git repository; commits come back at `stop`")
     folder.add_argument("--no-folder", action="store_true", help="do not share the current folder")
     run.add_argument("--no-terminals", action="store_true", help="do not open the agent window")
     run.add_argument("--no-browser", action="store_true", help="do not open Grafana")
@@ -98,7 +100,7 @@ def dispatch(args):
             wizard.choose_model()
         manifest = session.start(args.agent, terminals=not args.no_terminals, browser=not args.no_browser,
                       model=args.model, network=args.network, project=os.getcwd(),
-                      share=None if args.no_folder else "ro" if args.ro else "rw")
+                      share=None if args.no_folder else "clone" if args.clone else "ro" if args.ro else "rw")
         session.approvals_here(manifest)
     elif name == "stop":
         session.stop(remove=args.remove, everything=args.all, folder=os.path.realpath(os.getcwd()))

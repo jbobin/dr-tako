@@ -567,14 +567,16 @@
               "host_port": "Host port",
               "sandbox_port": "Sandbox port",
               "protocol": "Protocol",
-              "where": "Sandbox"
+              "where": "Sandbox",
+              "declared": "In lab.json"
             },
             "indexByName": {
               "host_ip": 0,
               "host_port": 1,
               "sandbox_port": 2,
               "protocol": 3,
-              "where": 9
+              "where": 9,
+              "declared": 4
             }
           }
         }

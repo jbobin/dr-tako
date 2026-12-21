@@ -89,7 +89,8 @@ def summary(manifest, entries, missing, ended):
     for record in manifest["resources"]:
         box = record["box"]
         overrides = {mode: names for mode, names in manifest["overrides"][record["agent"]].items() if names}
-        access.append(f"- {record['agent']}: model {box['engine']} {box['model'] or '(agent default)'}; folders {box['folders'] or 'none'}; egress {box['egress'] or 'none'}; "
+        access.append(f"- {record['agent']}: model {box['engine']} {box['model'] or '(agent default)'}; folders {box['folders'] or 'none'}; image {box.get('image') or 'default'}; "
+                      f"published ports {box.get('ports') or 'none'}; egress {box['egress'] or 'none'}; "
                       f"host services {box.get('host_services') or 'none'}; "
                       f"kit hosts {box['kit_hosts']}; also blocked {box['block'] or 'none'}; "
                       f"policy overrides {overrides or 'none'}")

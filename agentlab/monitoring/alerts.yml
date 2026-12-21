@@ -31,11 +31,11 @@ groups:
         annotations:
           summary: "Repeated denied or erroneous MCP calls"
       - alert: AgentLabPortPublished
-        expr: agentlab_published_port and (timestamp(agentlab_published_port) > time() - 15)
+        expr: agentlab_published_port{declared="false"} and (timestamp(agentlab_published_port{declared="false"}) > time() - 15)
         labels:
           severity: warning
         annotations:
-          summary: "A port on the host is published into the sandbox"
+          summary: "A port on the host is published into the sandbox, and lab.json did not ask for it"
       - alert: AgentLabNetworkCollectorStale
         expr: time() - agentlab_network_sample_timestamp_seconds > 60
         for: 30s

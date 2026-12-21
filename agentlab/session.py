@@ -87,7 +87,7 @@ def current(name, origin):
 def command_for(origin):
     words = ["agentlab run", origin["agent"], f"--model {origin['model']}" if origin["model"] else "",
              f"--network {origin['network']}" if origin["network"] else "",
-             "--ro" if origin["share"] == "ro" else "", "--no-folder" if not origin["share"] else ""]
+             {"ro": "--ro", "clone": "--clone"}.get(origin["share"], ""), "--no-folder" if not origin["share"] else ""]
     return " ".join(word for word in words if word) + (f" in {origin['project']}" if origin["project"] else "")
 
 @contextlib.contextmanager
@@ -216,7 +216,7 @@ MODELS = ("local", *settings.REMOTE_ENGINES, "gateway")
 NETWORKS = {"provider": "block", "all": "keep"}  # --network -> kit_hosts
 
 def chosen_box(document, agent, model=None, network=None, project=None, share=None):
-    """The agent's lab.json settings, then the project's, then this session's flags. `share` ("rw" or "ro")
+    """The agent's lab.json settings, then the project's, then this session's flags. `share` ("rw", "ro" or "clone")
     adds the project folder, first so the agent starts in it."""
     box = copy.deepcopy(document["sandboxes"][agent])
     if project:
@@ -284,7 +284,11 @@ def _start(agent, terminals, browser, model, network, project, share):
             if browser and not shown:
                 desktop.open_browser(url)
         if project and share:
-            print(f"Sharing {project} ({'read and write' if share == 'rw' else 'read only'}) with {agent}.")
+            how = {"rw": "read and write", "ro": "read only", "clone": "as a private clone"}[share]
+            print(f"Sharing {project} ({how}) with {agent}.")
+            if share == "clone":
+                print("  The folder itself is read only for the agent. Its commits are fetched into your repository "
+                      "when you run `agentlab stop`, under refs/sandboxes/; nothing is merged for you.")
             if share == "rw":
                 print("  Treat what it changes there as untrusted: review it before you run any of it, "
                       "including hooks and scripts.")
@@ -298,7 +302,8 @@ def _start(agent, terminals, browser, model, network, project, share):
         if not (terminals and open_terminal(f"attach-{name}", "-m", "agentlab.cli", "attach", agent,
                                              "--session", manifest["id"])):
             print(f"Attach {agent}: agentlab attach {agent}")
-        print("On first attach sbx asks to let a sandbox reach its model service. Review and answer it in that terminal.")
+        if box["host_services"]:
+            print("On first attach sbx asks to let a sandbox reach its model service. Review and answer it in that terminal.")
     except BaseException as error:
         manifest["errors"].append(f"start: {type(error).__name__}: {error}"[:500])
         save_manifest(manifest)
@@ -420,6 +425,40 @@ def halt_for_stop(errors):
     except Exception as error:
         errors.append(f"halt tool calls: {type(error).__name__}: {error}"[:500])
 
+def clone_refs(repository, name):
+    found = sandboxes.cli("git", "-C", repository, "for-each-ref", "--format=%(objectname) %(refname)",
+                          f"refs/sandboxes/{name}/", capture=True, timeout=60).stdout
+    return {line.split(" ", 1)[1]: line.split(" ", 1)[0] for line in found.splitlines() if " " in line}
+
+def fetch_clones(manifest):
+    """Bring a clone's commits into your repository. The host's remote for a sandbox exists only while it runs, so
+    this happens before it is stopped. Returns the sandboxes whose commits could not be fetched."""
+    failed = []
+    for record in manifest["resources"]:
+        first = (record["box"]["folders"] or [""])[0]
+        if not first.endswith(":clone"):
+            continue
+        repository, name = first.rsplit(":", 1)[0], record["name"]
+        try:
+            if name not in sandboxes.states():
+                continue  # it was never created: nothing to fetch
+            if sandboxes.states().get(name) != "running":
+                sandboxes.cli("sbx", "exec", name, "true", capture=True, timeout=120)  # starts it, and its remote
+            before = clone_refs(repository, name)
+            sandboxes.cli("git", "-C", repository, "fetch", "--quiet", f"sandbox-{name}", capture=True, timeout=300)
+            changed = [ref for ref, sha in clone_refs(repository, name).items() if before.get(ref) != sha]
+        except Exception as error:
+            failed.append(name)
+            print(f"Could not fetch the commits of {name} into {repository}: {error}", file=sys.stderr)
+            continue
+        if changed:
+            print(f"Fetched new commits from the clone of {repository}. Review them, then merge if you want:")
+            for ref in changed:
+                print(f"  git -C {shlex.quote(repository)} log --oneline HEAD..{ref}")
+        else:
+            print(f"The clone of {repository} has no new commits.")
+    return failed
+
 def _stop(manifest, remove=False):
     errors = manifest["errors"]
     others = [other for other in sessions() if other["id"] != manifest["id"]]
@@ -445,6 +484,7 @@ def _stop(manifest, remove=False):
             for name in names:
                 (lab.STATE / "network" / f"{name}.json").unlink(missing_ok=True)
     step("stop network collector", end_netwatch)
+    unfetched = step("fetch clones", lambda: fetch_clones(manifest)) or []
     for name in names:
         step(f"stop {name}", lambda: sandboxes.cli("sbx", "stop", name, check=False, capture=True, timeout=180))
     still_running = []
@@ -462,8 +502,10 @@ def _stop(manifest, remove=False):
     grafana_down = True
     if manifest["monitoring"] and not any(other["monitoring"] for other in others):
         grafana_down = compose is not None and step("stop Grafana", lambda: compose("down")) is not None
+    for name in unfetched:
+        errors.append(f"kept {name}: its clone's commits could not be fetched; fetch them, then `agentlab sandboxes rm {name}`")
     if remove and not still_running:
-        step("remove sandboxes", lambda: remove_sandboxes(errors, names))
+        step("remove sandboxes", lambda: remove_sandboxes(errors, [n for n in names if n not in unfetched]))
     for name in names:
         (RUN / f"attach-{name}.command").unlink(missing_ok=True)
     report = sessionlog.write(LOGS / manifest["id"], manifest, entries, missing, time.time())
