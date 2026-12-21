@@ -6,7 +6,8 @@ import shutil
 
 PACKAGE = Path(__file__).resolve().parent
 SOURCE = PACKAGE.parent  # a source checkout when it holds pyproject.toml, else site-packages
-HOME = Path(os.environ.get("AGENTLAB_HOME") or "~/.agentlab").expanduser().resolve()
+DEFAULT_HOME = Path("~/.agentlab").expanduser().resolve()
+HOME = Path(os.environ.get("AGENTLAB_HOME") or DEFAULT_HOME).expanduser().resolve()
 CONFIG = HOME / "lab.json"
 STATE = HOME / "state"
 RUN = HOME / "run"
@@ -28,14 +29,15 @@ def _adopt(server):
 
 def prepare(config):
     """On first use, fill the data folder: copy what an earlier version kept in the source folder, else start
-    from the default settings. Nothing is moved or deleted."""
+    from the default settings. Nothing is moved or deleted. Only the default folder is filled from the old layout:
+    a folder you name starts empty, whatever the source folder still holds."""
     if "," in str(HOME):
         raise ValueError("AGENTLAB_HOME may not contain a comma.")
     HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
     if config.exists():
         return
     old = SOURCE / "lab.json"
-    if not (old.is_file() and (SOURCE / "pyproject.toml").is_file()):
+    if HOME != DEFAULT_HOME or not (old.is_file() and (SOURCE / "pyproject.toml").is_file()):
         shutil.copyfile(PACKAGE / "default-lab.json", config)
         (HOME / "choose-model").touch()  # `agentlab run` asks which model to use
         print(f"Created {config} with the default settings.")
@@ -46,7 +48,9 @@ def prepare(config):
     for source, target in (("logs", "logs"), ("secrets", "secrets")):
         if (SOURCE / source).is_dir():
             shutil.copytree(SOURCE / source, HOME / target, dirs_exist_ok=True)
-    for source, target in ((".state/lab.sqlite", "state/lab.sqlite"), ("run/resources.json", "run/resources.json"),
+    # halted-by-stop goes with the database: it says that a halt in it was made by `stop`, not by hand.
+    for source, target in ((".state/lab.sqlite", "state/lab.sqlite"), ("run/halted-by-stop", "run/halted-by-stop"),
+                           ("run/resources.json", "run/resources.json"),
                            ("monitoring/.grafana-password", "grafana-password")):
         if (SOURCE / source).is_file() and not (HOME / target).exists():
             (HOME / target).parent.mkdir(mode=0o700, parents=True, exist_ok=True)

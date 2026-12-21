@@ -875,12 +875,14 @@ class DataFolder(LabCase):
         (source / ".state" / "lab.sqlite").write_text("db")
         (source / "logs" / "one" / "summary.md").write_text("log")
         (source / "run" / "resources.json").write_text('["agent-lab-old"]')
+        (source / "run" / "halted-by-stop").write_text("7\n")
         (source / "monitoring" / ".grafana-password").write_text("pw")
         return source
 
     def prepare(self, source):
         config = paths.HOME / "lab.json"
-        with patch.object(paths, "SOURCE", source), patch.object(sys, "stdout", None):
+        with patch.object(paths, "SOURCE", source), patch.object(paths, "DEFAULT_HOME", paths.HOME), \
+                patch.object(sys, "stdout", None):
             paths.prepare(config)
         return json.loads(config.read_text())
 
@@ -889,10 +891,19 @@ class DataFolder(LabCase):
         document = self.prepare(source)
         self.assertEqual(document["servers"]["openalex"]["command"][-1], "agentlab.servers.openalex")
         self.assertEqual(document["servers"]["mine"]["command"], ["python3", str(source / "tools" / "mine.py")])
-        for name in ("state/lab.sqlite", "logs/one/summary.md", "run/resources.json", "grafana-password"):
+        for name in ("state/lab.sqlite", "logs/one/summary.md", "run/resources.json", "run/halted-by-stop",
+                     "grafana-password"):
             self.assertTrue((paths.HOME / name).is_file(), name)
         self.assertTrue((source / "lab.json").is_file())
         self.assertEqual(self.prepare(source), document)  # only once
+
+    def test_a_named_folder_never_takes_the_old_layout(self):
+        source = self.old_checkout()
+        config = paths.HOME / "lab.json"
+        with patch.object(paths, "SOURCE", source), patch.object(paths, "DEFAULT_HOME", self.tmp / "elsewhere"), \
+                patch.object(sys, "stdout", None):
+            paths.prepare(config)
+        self.assertEqual(sorted(p.name for p in paths.HOME.iterdir()), ["choose-model", "lab.json"])
 
     def test_first_run_without_an_old_layout_uses_the_defaults(self):
         document = self.prepare(self.tmp / "site-packages")
