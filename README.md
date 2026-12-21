@@ -62,6 +62,7 @@ Settings and data are in `~/.agentlab/` (`AGENTLAB_HOME` to change it). `agentla
 
 - [Guide](docs/GUIDE.md): accounts and gateways, examples, sharing folders, adding MCP servers, several projects.
 - [Reference](docs/DOCUMENTATION.md): every setting, how it works, security model, troubleshooting.
+- [Manual test plan](docs/MANUAL_TESTS.md): what to run by hand, agent by agent.
 - [Changelog](CHANGELOG.md), [Security](SECURITY.md), [Contributing](CONTRIBUTING.md).
 
 Tests: `python3 -m unittest discover tests` (offline). `python3 tests/live_smoke.py` checks network refusal, tool
