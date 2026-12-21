@@ -343,7 +343,7 @@ Uses [GitHub's MCP server](https://github.com/github/github-mcp-server) in Docke
    ```
 2. Create a [fine-grained token](https://github.com/settings/personal-access-tokens) limited to the repositories you need, with read-only permissions. The second command waits for you to paste the token:
    ```sh
-   mkdir -p ~/.agentlab/secrets
+   mkdir -p ~/.agentlab/secrets      # or $AGENTLAB_HOME/secrets
    read -rs TOKEN
    (umask 077; printf 'GITHUB_PERSONAL_ACCESS_TOKEN=%s\n' "$TOKEN" > ~/.agentlab/secrets/github.env); unset TOKEN
    ```
@@ -368,7 +368,7 @@ Titles, abstracts, issues and file contents returned by these servers are writte
 
 **If the agent says a service is not reachable**, it probably fetched the URL itself, which the sandbox blocks. Ask it to use the tool by name, for example: *"Use the openalex__search_works tool to search for …; do not fetch URLs."* "Tool calls by tool" in Grafana shows whether a call arrived.
 
-Remote servers are tested against a test server on your computer, not a real service.
+Remote servers are tested against a test server on your computer, not a real service. The GitHub server has not yet been run with a real agent: see the [manual tests](MANUAL_TESTS.md#m-an-agent-that-finds-code-on-github-p2).
 
 A call to an `approval` tool waits up to 45 seconds for your answer and then returns its result. If you take longer, the agent gets a request ID, and its next `request_status` after you approve runs the call once. Arguments are logged (first 2000 characters); results are not.
 
