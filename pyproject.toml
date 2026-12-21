@@ -21,7 +21,7 @@ version = {attr = "agentlab.__version__"}
 packages = ["agentlab", "agentlab.monitoring", "agentlab.servers"]
 
 [tool.setuptools.package-data]
-agentlab = ["default-lab.json"]
+agentlab = ["default-lab.json", "briefing.md"]
 "agentlab.monitoring" = ["*.yaml", "*.yml", "dashboards/*.json", "provisioning/*/*.yml"]
 
 [tool.ruff.lint]

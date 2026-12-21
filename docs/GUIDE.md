@@ -7,6 +7,7 @@ How to use the lab for particular needs. Start with the [README](../README.md); 
 - [Use your own account or gateway](#use-your-own-account-or-gateway)
 - [Examples](#examples)
 - [Configuration](#configuration)
+- [Configure with an LLM](#configure-with-an-llm)
 - [Permissions](#permissions)
 - [Network](#network)
 - [Give an agent internet access](#give-an-agent-internet-access)
@@ -206,6 +207,26 @@ Engines `openai`, `anthropic` and `gateway` are covered in [Use your own account
 
 Grafana is at `http://127.0.0.1:3001`, user `admin`, password in `~/.agentlab/grafana-password`.
 
+## Configure with an LLM
+
+Three ways, from smallest to largest:
+
+- **`agentlab config ask "Give Codex 6 GB"`**: one request, one proposal. It cannot set folders, images or ports.
+- **`agentlab config chat`**: a conversation. An assistant that has read the lab's [briefing](../agentlab/briefing.md) (what each setting means, what widening it risks, recipes, the rules) asks you what you want to do, one question at a time, then proposes changes.
+  ```sh
+  agentlab config chat             # edits lab.json, with your local model
+  agentlab config chat --project   # edits this folder's project settings instead
+  agentlab config chat --claude    # Claude does the talking (see Privacy)
+  ```
+  You start by saying what you want ("Claude Code on my project at `/Users/you/code/app`, read only, and pip allowed"). At the end the lab shows each change. **Ordinary changes are confirmed together; each access change (folders, `egress`, ports, image, permissions, host services) is confirmed on its own**, so you can accept the memory change and refuse the hosts. `/quit` stops with nothing saved. Sandbox changes apply to a new sandbox at the next `agentlab run`.
+- **The briefing in another tool.** `agentlab/briefing.md` is a plain file. Give it to Claude Code or any chat ("read this, interview me, and give me the JSON for `lab.json`"), paste the result into the file, and run `agentlab doctor`, which validates it.
+
+What the assistant is and is not: it is untrusted. It can only name settings that exist, the lab refuses refused folders, local hosts and wildcards whatever it says, and it cannot change server commands or the gateway. It saves nothing itself.
+
+**Privacy.** With the local model (the default) nothing leaves your computer. With `--claude`, the lab first tells you what is sent (the settings, facts about this computer, everything you type) and asks. Do not type secrets into either. The audit log keeps the accepted changes, not the conversation.
+
+**Quality.** A small local model can ask clumsy questions; it was checked on five scenarios with `devstral` (project read only plus scratch folder, safe Git editing, pip and npm only, a dev-server port, and a request for the whole internet and home folder, which it refused). If it drifts, use `--claude`, or edit the file by hand.
+
 ## Notifications
 
 When an agent's request needs your approval, the terminal that ran `agentlab run` or `agentlab approve` rings its bell and shows a desktop notification: "claude in my-project asks for notes__write_note". It never shows the call's arguments; read them in the terminal before you answer. `--no-notify` turns the notification off.
@@ -278,7 +299,7 @@ An agent sees the folder you run `agentlab` in, and any folder you list for it. 
      "folders": ["/Users/you/project:ro", "/Users/you/results:rw"]
    }
    ```
-   Change only `folders` and keep the agent's other fields. The folders must already exist, and `~` is not expanded. Only you can set this; `agentlab config ask` cannot.
+   Change only `folders` and keep the agent's other fields. The folders must already exist, and `~` is not expanded. Only you can set this; `agentlab config ask` cannot, and `agentlab config chat` asks you about each folder first.
 2. Restart: `agentlab stop`, then `agentlab run` (or `agentlab run claude`, `codex`). Changed folders mean a **new** sandbox, so `sbx` asks the model question again, and work inside the old one is not carried over.
 3. The folder is in the VM under the same path. To check, take the sandbox name from `sbx ls`:
    ```sh

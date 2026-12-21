@@ -75,6 +75,10 @@ def parser():
     ask.add_argument("request")
     ask.add_argument("--claude", action="store_true",
                      help="use Claude (sends the request, settings and host facts to Anthropic)")
+    chat = command(actions, "chat", "Configure by conversation: an assistant interviews you, you confirm each change")
+    chat.add_argument("--claude", action="store_true",
+                      help="use Claude (sends your messages, the settings and host facts to Anthropic)")
+    chat.add_argument("--project", action="store_true", help="edit this folder's project settings instead of lab.json")
     command(actions, "apply", "Push your hand edits of lab.json to the running lab")
     return top
 
@@ -135,6 +139,8 @@ def dispatch(args):
         print("Tool calls active; cancelled requests remain cancelled.")
     elif name == "tools":
         lab.server_tools(args.server)
+    elif args.action == "chat":
+        configure.chat("claude" if args.claude else "local", os.path.realpath(os.getcwd()) if args.project else None)
     elif args.action == "ask":
         configure.ask(args.request, "claude" if args.claude else "local")
     else:

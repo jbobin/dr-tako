@@ -216,6 +216,166 @@ class Assistant(LabCase):
             assistant.apply_changes(self.document, {"changes": [], "command": "rm"})
         self.assertEqual(assistant.parse('noise {"changes": []} noise'), {"changes": []})
 
+class Interview(LabCase):
+    """`agentlab config chat`: a scripted model, the real validation and the real confirmations."""
+    def setUp(self):
+        super().setUp()
+        self.sent, self.queue = [], iter(())
+        self.folder, self.code = self.tmp / "proj", self.tmp / "code"
+        self.folder.mkdir()
+        self.code.mkdir()
+        self.real_turn = assistant.chat_turn
+        def turn(history, message, context, backend="local"):
+            self.sent.append((len(history), message, context, backend))
+            return next(self.queue)
+        for target, name, value in ((assistant, "chat_turn", turn), (sandboxes, "discover", lambda: {"os": "Test"})):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def script(self, *replies):
+        self.queue = iter(replies)
+
+    def talk(self, answers=(), confirms=(), project=None, backend="local"):
+        answered, confirmed, out = iter(["I want to set up an agent", *answers]), iter(confirms), []
+        with patch.object(sys, "stdout", SimpleNamespace(write=out.append, flush=lambda: None)):
+            result = configure.chat(backend, project, ask=lambda prompt: next(answered),
+                                    confirm=lambda prompt: next(confirmed))
+        return result, "".join(out)
+
+    def say(self, text, changes=None, done=False):
+        return {"say": text, "changes": changes, "done": done}
+
+    def test_the_conversation_saves_what_you_confirm(self):
+        self.script(self.say("Which agent?"), self.say("Summary. Agree?"),
+                    self.say("Done.", [{"path": "sandboxes.codex.memory_mb", "value": 6144},
+                                       {"path": "sandboxes.codex.egress", "value": ["pypi.org:443"]},
+                                       {"path": "sandboxes.codex.folders", "value": [f"{self.folder}:ro"]}], True))
+        saved, output = self.talk(["codex", "yes"], ["y", "y", "y"])
+        self.assertTrue(saved)
+        box = settings.load()["sandboxes"]["codex"]
+        self.assertEqual((box["memory_mb"], box["egress"], box["folders"]), (6144, ["pypi.org:443"], [f"{self.folder}:ro"]))
+        self.assertIn("ACCESS sandboxes.codex.egress", output)
+        self.assertEqual([length for length, *_ in self.sent], [0, 2, 4])  # history grows; the lab's facts go first only
+        self.assertEqual(self.sent[0][1], "I want to set up an agent")
+        self.assertEqual(self.sent[0][2]["scope"], "lab")
+
+    def test_every_access_change_needs_its_own_yes(self):
+        self.script(self.say("ok", [{"path": "sandboxes.codex.memory_mb", "value": 6144},
+                                    {"path": "sandboxes.codex.egress", "value": ["pypi.org:443"]},
+                                    {"path": "sandboxes.codex.folders", "value": [f"{self.folder}:rw"]}], True))
+        self.talk([], ["y", "n", "y"])  # ordinary, egress refused, folders accepted
+        box = settings.load()["sandboxes"]["codex"]
+        self.assertEqual((box["memory_mb"], box["egress"], box["folders"]), (6144, [], [f"{self.folder}:rw"]))
+
+    def test_nothing_is_saved_without_a_yes_or_when_you_quit(self):
+        change = [{"path": "sandboxes.codex.memory_mb", "value": 6144}]
+        self.script(self.say("ok", change, True))
+        self.assertFalse(self.talk([], ["n"])[0])
+        self.script(self.say("Which agent?"))
+        self.assertFalse(self.talk(["/quit"])[0])
+        self.assertEqual(settings.load(), self.document)
+
+    def test_a_refused_proposal_goes_back_to_the_model(self):
+        self.script(self.say("ok", [{"path": "sandboxes.codex.folders", "value": ["/:rw"]}], True),
+                    self.say("Sorry, which folder?"), self.say("done", [], True))
+        saved, output = self.talk(["/quit"])
+        self.assertFalse(saved)
+        self.assertIn("The lab refused", output)
+        self.assertIn("The lab refused your changes", self.sent[1][1])
+        for path, value in (("servers.openalex.command", ["rm"]), ("sandboxes.codex.endpoint", "x"), ("version", 9)):
+            self.script(self.say("ok", [{"path": path, "value": value}], True), self.say("?"))
+            self.assertFalse(self.talk(["/quit"])[0], path)
+        self.assertEqual(settings.load(), self.document)
+
+    def test_the_conversation_is_capped(self):
+        self.script(*[self.say("more?")] * 40)
+        saved, output = self.talk(["x"] * 40)
+        self.assertFalse(saved)
+        self.assertIn("too long", output)
+        self.assertEqual(len(self.sent), assistant.MAX_TURNS)
+
+    def test_a_changed_lab_json_is_not_overwritten(self):
+        self.script(self.say("ok", [{"path": "sandboxes.codex.memory_mb", "value": 6144}], True))
+        def meanwhile(prompt):
+            other = settings.load()
+            other["sandboxes"]["claude"]["cpus"] = 3
+            settings.save(other)
+            return "y"
+        with patch.object(sys, "stdout", SimpleNamespace(write=lambda text: None, flush=lambda: None)):
+            with self.assertRaises(ValueError):
+                configure.chat("local", None, ask=lambda p: "set up codex", confirm=meanwhile)
+        self.assertEqual(settings.load()["sandboxes"]["codex"]["memory_mb"], self.document["sandboxes"]["codex"]["memory_mb"])
+
+    def test_the_project_scope_writes_this_folders_file(self):
+        project = str(self.folder)
+        self.script(self.say("ok", [{"path": "defaults.folders", "value": [f"{self.code}:ro"]},
+                                    {"path": "sandboxes.claude.egress", "value": ["pypi.org:443"]}], True))
+        saved, _ = self.talk([], ["y", "y"], project=project)
+        self.assertTrue(saved)
+        written = json.loads(settings.project_file(project).read_text())
+        self.assertEqual(written["defaults"]["folders"], [f"{self.code}:ro"])
+        self.assertEqual(written["sandboxes"]["claude"]["egress"], ["pypi.org:443"])
+        self.assertEqual(self.sent[0][2]["scope"], "project")
+        self.assertEqual(settings.load(), self.document)  # lab.json untouched
+        # an invalid project proposal (two clones) is refused before anything is written
+        self.script(self.say("ok", [{"path": "defaults.folders", "value": [f"{self.code}:clone", f"{self.folder}:clone"]}], True),
+                    self.say("?"))
+        self.assertFalse(self.talk(["/quit"], [], project=project)[0])
+        self.assertEqual(json.loads(settings.project_file(project).read_text()), written)
+
+    def test_claude_needs_a_yes_before_anything_is_sent(self):
+        self.script(self.say("never"))
+        saved, output = self.talk([], ["n"], backend="claude")
+        self.assertFalse(saved)
+        self.assertEqual(self.sent, [])
+        self.assertIn("Anthropic", output)
+
+    def test_replies_are_checked(self):
+        check = assistant.check_turn
+        self.assertEqual(check({"say": "hi", "changes": None, "done": False})["done"], False)
+        for bad in ({}, {"say": ""}, {"say": "x", "done": "yes"}, {"say": "x", "extra": 1}, {"say": "x", "changes": "no"},
+                    {"say": "y" * 5000}, "text", {"say": "x", "changes": [0] * 100, "done": True}):
+            with self.assertRaises(ValueError, msg=str(bad)[:30]):
+                check(bad)
+
+    def test_the_real_turn_sends_the_briefing_and_the_history(self):
+        calls = []
+        def local(payload, system, history):
+            calls.append((json.loads(payload), system, list(history)))
+            return {"say": "ok", "changes": None, "done": False}
+        with patch.object(assistant, "ask_local", local):
+            self.real_turn([], "hello", {"scope": "lab"})
+            self.real_turn([{"role": "user", "content": "x"}], "again", {"scope": "lab"})
+        self.assertEqual(calls[0][0], {"context": {"scope": "lab"}, "message": "hello"})
+        self.assertEqual(calls[1][0], {"message": "again"})  # the lab's facts are sent once
+        self.assertIn("least privilege", calls[0][1].lower())
+        self.assertIn("ONE JSON object", calls[0][1])
+        replayed = []
+        with patch.object(assistant, "ask_claude", lambda payload, system, schema: replayed.append((json.loads(payload), schema))
+                          or {"say": "ok", "changes": None, "done": False}):
+            self.real_turn([{"role": "user", "content": "x"}], "again", {"scope": "lab"}, "claude")
+        self.assertEqual(replayed[0][0]["conversation"], [{"role": "user", "content": "x"}])
+        self.assertIs(replayed[0][1], assistant.CHAT_SCHEMA)
+
+    def test_the_briefing_names_every_setting(self):
+        text = assistant.briefing()
+        for field in settings.SANDBOX_FIELDS:
+            self.assertIn(f"`{field}`", text, field)
+        for value in (*settings.ENGINES, *settings.CHOICES["kit_hosts"], *settings.MODES, *settings.AGENTS):
+            self.assertIn(value, text, value)
+        for word in ("approval_ttl_seconds", "allowed_project_paths", ":clone", "closed"):
+            self.assertIn(word, text, word)
+
+    def test_the_old_assistant_still_cannot_touch_access_settings(self):
+        paths = assistant.editable(self.document)
+        self.assertFalse([p for p in paths if p.endswith((".folders", ".image", ".ports"))])
+        self.assertTrue([p for p in assistant.editable(self.document, access=True) if p.endswith(".folders")])
+
+    def test_the_command_takes_chat(self):
+        parsed = cli.parser().parse_args(["config", "chat", "--claude", "--project"])
+        self.assertEqual((parsed.action, parsed.claude, parsed.project), ("chat", True, True))
+
 class Monitoring(LabCase):
     def test_render(self):
         grafana = copy.deepcopy(self.document["grafana"])

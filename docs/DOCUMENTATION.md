@@ -311,7 +311,15 @@ It prints each change, marking those that alter access with `ACCESS`, and **save
 | Local model (default) | llama.cpp on your computer (not Ollama) |
 | `--claude` | Anthropic, through your `claude` login, with all tools disabled |
 
-The assistant cannot see or set server commands or folder paths. Proposals are recorded in the audit log, whether or not you accept them.
+`agentlab config ask` cannot see or set server commands, folder paths, images or ports. Proposals are recorded in the audit log, whether or not you accept them.
+
+#### Conversation
+
+```sh
+agentlab config chat [--project] [--claude]
+```
+
+An assistant, primed with `agentlab/briefing.md` (concepts, rules, interview questions, recipes; a test fails if it misses a setting), asks what you want to set up, then replies with changes. Each model reply must be JSON `{"say", "changes", "done"}`; anything else is refused and retried once. At most 20 turns and 4,000 characters per message. The changes go through the same validation as a hand edit (`settings.validate`; for `--project`, each agent's box as `run` would build it). Unlike `config ask`, it may propose `folders`, `image` and `ports`, because you confirm **each access change on its own**; ordinary changes are confirmed together. The model cannot touch `servers` or `gateway`. Saved to `lab.json` (a changed file during the conversation aborts) or, with `--project`, to this folder's project file. The audit log records the proposal and the accepted changes, not the conversation. `--claude` asks before sending anything.
 
 `agentlab config apply` pushes a hand-edited `lab.json` to the running lab: permissions and Grafana. A policy change cancels waiting requests.
 

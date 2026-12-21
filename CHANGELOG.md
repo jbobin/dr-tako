@@ -11,6 +11,7 @@
 - Per-project settings, kept outside the project.
 - Linux support (unit tests only so far).
 - `agentlab run --clone` and `/path:clone` folders: the agent works on a private copy of a Git repository; `stop` fetches its commits into `refs/sandboxes/`.
+- `agentlab config chat [--project] [--claude]`: an assistant primed with `agentlab/briefing.md` interviews you; access changes are confirmed one by one. Guide: configure with an LLM.
 - Guide: give an agent internet access (named hosts, provider hosts, tools through the gateway); egress takes effect in a new sandbox.
 - Guide: test a project from a scratch folder (project read only, agent workspace read and write).
 - Desktop notification (and bell) when a request waits; `--no-notify` turns it off.

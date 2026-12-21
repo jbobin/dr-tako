@@ -13,5 +13,6 @@ python3 -m unittest discover tests     # offline: no sandbox, container or model
 - **Where things live:** the table in [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md#14-developer-guide), with how to add a setting, a tool, a panel or an alert.
 - **Adding an agent:** add it to `MODEL_AGENTS` or `OWN_ACCOUNT_AGENTS` in `agentlab/settings.py` (which build `AGENTS`) and to `AGENT_PROGRAMS` in `agentlab/sandboxes.py`; then follow what the tests for the existing agents check (sandbox creation, model routing, MCP connection).
 - **Changing a sandbox's identity** (anything in `sandboxes.resource_name`) makes every user's sandbox new. A setting at its default must leave existing names unchanged; there is a test for it.
+- **The briefing** (`agentlab/briefing.md`) tells the configuration assistant what each setting means. When you add or change a setting, update it; a test fails if a sandbox field or value is missing.
 - One change per commit, with its tests and its documentation (`docs/`, `CHANGELOG.md`).
 - Security issues: see [SECURITY.md](SECURITY.md), not a public issue.

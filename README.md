@@ -51,7 +51,7 @@ daemon if no sandbox is running.
 | `agentlab attach <agent>` | open a running agent in this terminal |
 | `agentlab approve` / `status` / `halt` / `resume` | supervise |
 | `agentlab stop [--all] [--remove]` | stop; `--remove` also deletes the sandbox and the work inside it |
-| `agentlab setup` / `project` / `config ask "…"` | choose the model, per-folder settings, change settings |
+| `agentlab setup` / `project` / `config ask "…"` / `config chat` | choose the model, per-folder settings, change settings, or be interviewed |
 | `agentlab sandboxes ls` | the sandboxes the lab has made |
 | `agentlab sandboxes prune` | delete the ones nothing uses any more |
 | `agentlab uninstall` | remove the lab's sandboxes, volumes and providers |

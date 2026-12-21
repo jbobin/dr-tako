@@ -401,17 +401,33 @@ def project_overrides(project, agent):
     path = project_file(project)
     if not path.exists():
         return {}
-    document = json.loads(path.read_text(encoding="utf-8"))
+    return overrides_in(json.loads(path.read_text(encoding="utf-8")), agent, path)
+
+def overrides_in(document, agent, where="project settings"):
+    """The sandbox fields a project document changes for one agent."""
     if not isinstance(document, dict) or not set(document) <= {"project", "defaults", "sandboxes"}:
-        raise ValueError(f"{path} may only contain project, defaults and sandboxes.")
-    boxes = _objects(document.get("sandboxes", {}), f"{path}: sandboxes")
+        raise ValueError(f"{where} may only contain project, defaults and sandboxes.")
+    boxes = _objects(document.get("sandboxes", {}), f"{where}: sandboxes")
     defaults = document.get("defaults", {})
     if not isinstance(defaults, dict) or not set(boxes) <= set(AGENTS):
-        raise ValueError(f"{path}: defaults must be an object, and sandboxes may only name {', '.join(AGENTS)}.")
+        raise ValueError(f"{where}: defaults must be an object, and sandboxes may only name {', '.join(AGENTS)}.")
     overrides = {**defaults, **boxes.get(agent, {})}
     if not set(overrides) <= set(SANDBOX_FIELDS):
-        raise ValueError(f"{path}: sandbox settings are {', '.join(SANDBOX_FIELDS)}.")
+        raise ValueError(f"{where}: sandbox settings are {', '.join(SANDBOX_FIELDS)}.")
     return overrides
+
+def load_project(project):
+    """This folder's project settings, or an empty document."""
+    path = project_file(project)
+    if path.exists():
+        return json.loads(path.read_text(encoding="utf-8"))
+    return {"project": str(project), "defaults": {}, "sandboxes": {}}
+
+def save_project(project, document):
+    path = project_file(project)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    return path
 
 def revision(document):
     return hashlib.sha256(json.dumps(document, sort_keys=True).encode()).hexdigest()[:12]

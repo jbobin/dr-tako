@@ -6,6 +6,7 @@ import tempfile
 import urllib.error
 import urllib.request
 
+from agentlab import paths
 from agentlab import sandboxes
 from agentlab import settings
 
@@ -51,21 +52,21 @@ def post_local(url, payload):
         raise ValueError("Model response exceeded limit.")
     return json.loads(raw)
 
-def ask_local(payload):
+def ask_local(payload, system=SYSTEM, history=()):
     models = sandboxes.get_models("llamacpp")
     if not models:
         raise ValueError("No local model answered. Start llama.cpp or choose Claude.")
     response = post_local(sandboxes.ENDPOINTS["llamacpp"] + "/chat/completions", {
         "model": models[0], "temperature": 0, "max_tokens": 4000, "stream": False,
         "response_format": {"type": "json_object"}, "chat_template_kwargs": {"enable_thinking": False},
-        "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": payload}]})
+        "messages": [{"role": "system", "content": system}, *history, {"role": "user", "content": payload}]})
     return parse(response["choices"][0]["message"]["content"])
 
-def ask_claude(payload):
+def ask_claude(payload, system=SYSTEM, schema=SCHEMA):
     # No tools, no MCP, no customizations, empty working directory: text in, JSON out.
     command = [sandboxes.executable("claude"), "-p", "--tools", "", "--strict-mcp-config", "--safe-mode",
-               "--no-session-persistence", "--output-format", "json", "--json-schema", json.dumps(SCHEMA),
-               "--system-prompt", SYSTEM]
+               "--no-session-persistence", "--output-format", "json", "--json-schema", json.dumps(schema),
+               "--system-prompt", system]
     with tempfile.TemporaryDirectory() as empty:
         try:
             result = subprocess.run(command, input=payload, cwd=empty, env=sandboxes.environment(),
@@ -78,16 +79,18 @@ def ask_claude(payload):
     structured = answer.get("structured_output")
     return structured if structured is not None else parse(answer.get("result") or "")
 
-def editable(document):
-    """What the assistant may see and set: never commands or folder paths."""
+def editable(document, access=False):
+    """What the assistant may see and set: never commands. Folders, images and ports only with `access`, which
+    the conversation uses because it asks you about each of them."""
+    hidden = () if access else (".folders", ".image", ".ports")
     return {path: value for path, value in settings.leaves(document).items()
-            if not path.startswith(("servers.", "gateway")) and not path.endswith((".folders", ".image", ".ports"))}
+            if not path.startswith(("servers.", "gateway")) and not path.endswith(hidden)}
 
-def apply_changes(current, answer):
+def apply_changes(current, answer, access=False):
     changes = answer.get("changes") if isinstance(answer, dict) and set(answer) == {"changes"} else None
     if not isinstance(changes, list) or len(changes) > MAX_CHANGES:
         raise ValueError("The assistant returned an unexpected structure.")
-    allowed = editable(current)
+    allowed = editable(current, access)
     proposed = copy.deepcopy(current)
     for change in changes:
         if not isinstance(change, dict) or set(change) != {"path", "value"} or change["path"] not in allowed:
@@ -112,3 +115,55 @@ def propose(request, current, backend="local"):
         raise ValueError("The assistant did not return usable JSON. Nothing was changed.") from None
     proposed = apply_changes(current, answer)
     return {"config": proposed, "changes": settings.diff(current, proposed)}
+
+# --- the conversation (`agentlab config chat`) ------------------------------
+
+MAX_TURNS, MAX_SAY = 20, 4000
+PROTOCOL = """
+Reply to EVERY message with ONE JSON object and nothing else:
+{"say": "<what the user reads: one question, or the summary of what you propose>", "changes": null, "done": false}
+While you interview, "changes" is null and "done" false. When the user agrees with your summary, reply once with
+"done": true and "changes": [{"path": "<dotted path from settings>", "value": <new value>}]. Use only paths that
+exist in "settings" (or the allowed project paths named in "scope"). The lab validates everything you return and
+asks the user about each change.
+If nothing needs to change (the request is refused, or it needs only a command-line flag), end at once with
+"done": true and "changes": [] and say why in "say". Do not keep chatting."""
+CHAT_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["say", "changes", "done"], "properties": {
+    "say": {"type": "string"}, "done": {"type": "boolean"},
+    "changes": {"anyOf": [{"type": "null"}, SCHEMA["properties"]["changes"]]}}}
+
+def briefing():
+    return (paths.PACKAGE / "briefing.md").read_text(encoding="utf-8")
+
+def check_turn(answer):
+    """One reply of the model, or ValueError saying what was wrong with it."""
+    if not isinstance(answer, dict) or set(answer) - {"say", "changes", "done"} or "say" not in answer:
+        raise ValueError('Reply with one JSON object with "say", "changes" and "done".')
+    say, changes, done = answer["say"], answer.get("changes"), answer.get("done", False)
+    if not isinstance(say, str) or not say.strip() or len(say) > MAX_SAY or not isinstance(done, bool):
+        raise ValueError('"say" must be a short text and "done" true or false.')
+    if changes is not None and (not isinstance(changes, list) or len(changes) > MAX_CHANGES):
+        raise ValueError('"changes" must be null or a list of {"path","value"}.')
+    if done and not changes:
+        return {"say": say, "changes": None, "done": True}
+    return {"say": say, "changes": changes if done else None, "done": done}
+
+def user_content(history, message, context):
+    """What the user's turn sends: the lab's facts go in the first message only."""
+    return json.dumps({"message": message} if history else {"context": context, "message": message})
+
+def chat_turn(history, message, context, backend="local"):
+    """Send the conversation so far plus the user's message; returns the checked reply. `context` is lab-made facts."""
+    if backend not in BACKENDS:
+        raise ValueError("Unknown assistant backend.")
+    system = briefing() + "\n" + PROTOCOL
+    payload = user_content(history, message, context)
+    try:
+        if backend == "local":
+            answer = ask_local(payload, system, history)
+        else:  # claude -p keeps nothing: the conversation is replayed in the prompt
+            replay = json.dumps({"conversation": list(history), "now": json.loads(payload)})
+            answer = ask_claude(replay, system, CHAT_SCHEMA)
+    except (KeyError, IndexError, TypeError, json.JSONDecodeError):
+        raise ValueError("The assistant did not return usable JSON.") from None
+    return check_turn(answer)
