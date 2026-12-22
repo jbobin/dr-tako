@@ -9,7 +9,7 @@ Agent Lab runs coding agents (Claude Code, Codex, OpenCode, Copilot, Cursor) or 
 5. [Permissions and approvals](#5-permissions-and-approvals)
 6. [Network and shared folders](#6-network-and-shared-folders)
 7. [Gateway servers](#7-gateway-servers)
-8. [Approvals and assistant](#8-approvals-and-assistant)
+8. [Changing settings with an assistant](#8-changing-settings-with-an-assistant)
 9. [Monitoring](#9-monitoring)
 10. [Logs and data](#10-logs-and-data)
 11. [Security model and limits](#11-security-model-and-limits)
@@ -39,6 +39,8 @@ Agent Lab runs coding agents (Claude Code, Codex, OpenCode, Copilot, Cursor) or 
 | Policy | Which tools are allowed, need approval, or are denied |
 | Gateway server | Any MCP server you plug in; it runs on your computer |
 | Session | Everything between `agentlab run` and `agentlab stop` |
+| Project settings | A per-folder file that overrides `lab.json` when you run in that folder |
+| Clone | A private copy of a Git repository for the agent; its commits come back at `stop` |
 
 **What is supervised:** MCP tool calls. **What is not:** whatever an agent does inside its own VM, including changes to folders you share with it.
 
@@ -80,6 +82,7 @@ agentlab run                                               # OpenCode (the defau
 agentlab run --ro                                          # share the current folder read only
 agentlab run --no-folder                                   # share nothing
 agentlab run --clone                                       # work on a private clone of this Git repository
+agentlab run --no-notify                                   # no desktop notification when a request waits
 agentlab run claude                                        # or codex, copilot, cursor, shell
 agentlab run claude --model anthropic --network provider   # this session's model and network
 agentlab run --no-terminals                                # do not open the agent window
@@ -91,6 +94,9 @@ agentlab stop --all --remove                               # delete every sandbo
 agentlab doctor                                            # check the requirements
 agentlab setup                                             # choose the model
 agentlab project                                           # this folder's own sandbox settings
+agentlab config ask "…" | chat | apply                     # change settings (section 8)
+agentlab sandboxes ls | prune | rm <name>                  # the lab's sandboxes
+agentlab uninstall                                         # remove what the lab put on your computer (section 13)
 ```
 
 **The current folder** is shared read and write at the same path, and the agent starts in it. It is checked like any shared folder ([section 6](#shared-folders)); if it is refused, `run` stops and suggests `--no-folder`. With `--ro`, the agent starts in an empty scratch folder instead, because `sbx` needs a writable first folder, and finds your project at its usual path.
@@ -124,17 +130,17 @@ A sandbox's name is derived from the data folder and that agent's settings, incl
 
 `lab.json` is strictly validated: a missing or unknown field is an error.
 
-`defaults` holds the sandbox fields shared by all agents, and `sandboxes.<agent>` only what differs. `policy.agents` may likewise list only the agents and modes that differ. When the lab saves the file (`config ask`, `setup`), it rewrites it in this short form. A version 2 file is converted at the first command and kept as `lab.json.v2`.
+`defaults` holds the sandbox fields shared by all agents, and `sandboxes.<agent>` only what differs. `policy.agents` may likewise list only the agents and modes that differ. When the lab saves the file (`config ask`, `config chat`, `setup`), it rewrites it in this short form. A version 2 file is converted at the first command and kept as `lab.json.v2`.
 
 **Per-project settings** are in `~/.agentlab/projects/<name>-<hash>.json`, created by `agentlab project`: `{"project": "…", "defaults": {…}, "sandboxes": {…}}`, applied over `lab.json` when you run in that folder, then `--model` and `--network`. Only sandbox fields can be set there. The file is outside the project on purpose.
 
 ### When changes take effect
 
-| Change | `agentlab config ask` | By hand, then `agentlab config apply` | By hand only |
+| Change | `config ask`, `config chat` | By hand, then `agentlab config apply` | By hand only |
 |---|---|---|---|
 | `policy` | Immediately | Immediately | Next start |
 | `grafana` (except `enabled`) | Immediately | Immediately | Next start |
-| `grafana.enabled`, `sandboxes` | Next start | Next start | Next start |
+| `grafana.enabled`, `sandboxes` | Next start (a new sandbox) | Next start (a new sandbox) | Next start (a new sandbox) |
 | `servers` | Not possible | Next start | Next start |
 
 ### `sandboxes.<claude|codex|opencode|shell|copilot|cursor>`
@@ -222,6 +228,16 @@ agentlab status
 agentlab approve <id>   # or deny <id>
 ```
 
+The approvals view shows, for each waiting request, the agent, its folder, the tool, the full arguments and the time left, then asks:
+
+```
+Approve? [y = approve, n = deny, Enter = skip]
+```
+
+Only `y` approves. Keys typed before the question appeared are discarded. A skipped request stays pending until it expires, and can still be answered with `agentlab approve <id>`. The view ends when the session does; if a question is open at that moment, press Enter. It is the only supervision screen besides Grafana; `agentlab status` lists recent events.
+
+When a request first appears, the terminal rings its bell and shows a desktop notification with the agent, project and tool, never the arguments (`--no-notify` turns it off). It comes from the `run` or `approve` terminal only: if you closed the view with Ctrl+C, nothing is notified until you run `agentlab approve` again. macOS may ask once whether Terminal can send notifications; Linux needs a graphical session and `notify-send`.
+
 The agent's call waits up to 45 seconds for your answer; if you approve in time, it runs and returns its result. Otherwise the agent gets a request ID, and an approved call runs when the same sandbox next calls `request_status` with it. It runs once. Up to 5 requests may be pending per agent.
 
 A request not answered within `approval_ttl_seconds` expires. So does an approved gateway call that the agent does not collect in that time. Any policy change cancels waiting requests.
@@ -251,15 +267,15 @@ Traffic is denied unless a rule allows it. Each agent's Docker kit adds its own 
 
 - `egress` refuses loopback, private and local names, so a sandbox cannot be given your Grafana or other local services.
 - A deny rule wins over an allow rule.
-- The default settings use `"block"` for all agents; `"keep"` leaves the kit's hosts open.
+- As shipped, `defaults` sets `"block"`, which Claude Code, Codex and OpenCode use; Copilot and Cursor start with `"keep"` (they cannot work without the kit's hosts) and the shell with `"block"`. `"keep"` leaves the kit's hosts open.
 - With a hosted engine, `"block"` leaves that provider's API and sign-in hosts open. It may break agent features that need other hosts.
 - Blocks are applied just **after** a sandbox is created. During creation, Docker's startup steps can reach the kit's hosts for a few seconds. No agent is attached then.
 
-Inspect the rules with `sbx policy ls <sandbox>`, and the traffic with `sbx policy log <sandbox>`.
+A new `egress` entry applies to a **new** sandbox, not to a running one (the settings are part of a sandbox's identity, see [section 3](#when-a-sandbox-is-reused)). Inspect the rules with `sbx policy ls <sandbox>`, and the traffic with `sbx policy log <sandbox>`. How to open hosts and what that risks: [guide](GUIDE.md#give-an-agent-internet-access).
 
 ### Shared folders
 
-Besides the current folder, `folders` entries share more: absolute paths ending in `:ro` or `:rw`. The [guide](GUIDE.md#share-a-folder) shows how to share one, what is refused and the risk of `:rw`. The scratch folder that `sbx` needs when every share is `:ro` is in `~/.agentlab/run/workspaces/` and is not deleted by `agentlab stop --remove`.
+Besides the current folder, `folders` entries share more: absolute paths ending in `:ro`, `:rw` or `:clone`. The [guide](GUIDE.md#share-a-folder) shows how to share one, what is refused (the refused list is there too) and the risk of `:rw`; [clones](GUIDE.md#work-on-a-clone) and the [scratch-folder setup](GUIDE.md#test-a-project-from-a-scratch-folder) have their own sections. The scratch folder that `sbx` needs when every share is `:ro` is in `~/.agentlab/run/workspaces/` and is not deleted by `agentlab stop --remove`.
 
 ## 7. Gateway servers
 
@@ -285,19 +301,9 @@ The [guide](GUIDE.md#mcp-servers) describes the OpenAlex example server, the ste
 - Tool names must use letters, digits, `_` and `-` (up to 64).
 - Arguments are logged (first 2,000 characters). Result contents are not stored, only their size.
 
-## 8. Approvals and assistant
+## 8. Changing settings with an assistant
 
-### Approvals view
-
-`agentlab run` shows it in its own terminal; `agentlab approve` opens it in any other. For each waiting request it shows the agent, the tool, the full arguments and the time left, then asks:
-
-```
-Approve? [y = approve, n = deny, Enter = skip]
-```
-
-Only `y` approves. Keys typed before the question appeared are discarded. A skipped request stays pending until it expires, and can still be answered with `agentlab approve <id>`. The view ends when the session does; if a question is open at that moment, press Enter. It is the only supervision screen besides Grafana; `agentlab status` lists recent events.
-
-### Assistant
+### One request
 
 ```sh
 agentlab config ask "Deny Codex the OpenAlex search"
@@ -313,7 +319,7 @@ It prints each change, marking those that alter access with `ACCESS`, and **save
 
 `agentlab config ask` cannot see or set server commands, folder paths, images or ports. Proposals are recorded in the audit log, whether or not you accept them.
 
-#### Conversation
+### Conversation
 
 ```sh
 agentlab config chat [--project] [--claude]
@@ -374,7 +380,9 @@ All but the last two are in `~/.agentlab/`.
 | Location | Contents |
 |---|---|
 | `lab.json` | Configuration |
+| `projects/` | Per-folder settings made by `agentlab project` |
 | `state/lab.sqlite` | Policy, halt state, requests, audit events |
+| `state/network/` | What each running session's collector last saw |
 | `run/` | Running sessions, rendered Grafana files, known sandboxes, scratch folders |
 | `logs/` | Session logs |
 | `secrets/` | Gateway server secrets |
@@ -392,7 +400,8 @@ To reset the audit history, stop the lab and delete `~/.agentlab/state/`. Sessio
 - Tools are denied unless listed; refusals are recorded.
 - Approvals are typed in a terminal on your computer. There is no network approval interface, and agents have no approval tool.
 - Agents cannot reach Grafana through `egress`, which refuses local addresses.
-- Server commands can be changed only by editing `lab.json`.
+- Server commands can be changed only by editing `lab.json`; the configuration assistant cannot touch them.
+- The configuration assistant's replies are untrusted: validated like a hand edit, and each access change is confirmed by you.
 - Child processes get a minimal environment, so API keys in your shell are not passed on.
 - Logs, database and password files are created readable by you only.
 
@@ -410,7 +419,14 @@ To reset the audit history, stop the lab and delete `~/.agentlab/state/`. Sessio
 - The audit log is not tamper-proof.
 - Single user.
 
-**Verified live:** OpenCode with a local model (devstral through llama.cpp), checked on 2026-12-21 on macOS: it called the OpenAlex tool through the gateway; an approval 10 s after the request returned the result directly; an approval 55 s after returned a pending id, and the agent's `request_status` call then collected the result. Both approvals are in the session log. `--ro` was checked on a real sandbox: reads work, writes fail with "Read-only file system". The model took 15 to 20 s to issue the call, so it adds to the wait. **Not verified:** Claude Code, Codex, Copilot and Cursor have not called a tool in a real session, nor is it known how long each waits (Copilot's and Cursor's connection was checked in their sandboxes, without signing in). Remote servers are tested against a local test server only. Linux: unit tests only.
+**Verified live** (macOS, `sbx` 0.57.0, dates in December 2026):
+
+- OpenCode with a local model (devstral through llama.cpp) called the OpenAlex tool through the gateway. An approval 10 s after the request returned the result directly; an approval 55 s after returned a pending id, and the agent's `request_status` call then collected the result. Both are in the session log. The model took 15 to 20 s to issue the call, so it adds to the wait.
+- Shared folders: `--ro` (reads work, writes fail with "Read-only file system"), `:clone` (commits come back at `stop`, the working tree is untouched), a read-only project with a scratch folder for `shell`, `opencode`, `claude` and `codex` sandboxes.
+- Network: an unlisted host is refused; an `egress` entry opens its host in a new sandbox, and removing it closes it again.
+- Published ports (and the alert for one not in `lab.json`), a custom image, and `config chat` with a local model on five scenarios.
+
+**Not verified:** Claude Code, Codex, Copilot and Cursor calling a tool in a real session, and how long each waits (Copilot's and Cursor's connection was checked in their sandboxes, without signing in); the GitHub server; gateway servers over HTTP (tested against a local test server only); a web-fetch server. Linux: unit tests only. The [manual test plan](MANUAL_TESTS.md) lists what to run by hand.
 
 ## 12. Troubleshooting
 
@@ -428,12 +444,15 @@ To reset the audit history, stop the lab and delete `~/.agentlab/state/`. Sessio
 | `A stop did not finish` | `agentlab stop --all` |
 | `This model needs sbx to restart` | Stop the running sandboxes (`agentlab stop --all`, `sbx stop`) and run again |
 | `Grafana is not published on …` | The port is taken; change `grafana.port`. Do not type the password there |
-| Grafana rejects the password | The data volume keeps the first password. Delete the volume (section 13) |
+| Grafana rejects the password | The data volume keeps the first password. Delete the volume (`docker volume rm agentlab-observability_grafana-data`, with the lab stopped) or put the first password back in `grafana-password` |
 | `Shared folder is not an existing absolute directory` | Fix or remove the entry; every command that reads `lab.json` fails until you do |
-| `This folder may not be shared` | See the refused list in section 6 |
+| `This folder may not be shared` | See the refused list in the [guide](GUIDE.md#share-a-folder) |
 | Codex or OpenCode warns about missing OpenAI credentials | Shown at creation. Whether it matters with a local model is not verified |
 | A gateway tool is missing | Check it is in `policy.tools` and not denied; look for `server_failed` in `agentlab status` |
 | Grafana did not open | Open `http://127.0.0.1:3001/d/agentlab-supervision` yourself |
+| An `egress` entry has no effect | It applies to a new sandbox: `agentlab stop`, then `agentlab run` ([guide](GUIDE.md#give-an-agent-internet-access)) |
+| `mount policy denied`, or an allowed host still refused | `sbx` can get stuck once: `sbx daemon restart` (it stops all sandboxes), then run again |
+| A clone's commits are missing | Only committed work is fetched, at `agentlab stop` ([guide](GUIDE.md#work-on-a-clone)) |
 | An approved call never ran | You answered after the 45 seconds it waits: the agent has to call `request_status` with its ID |
 | Running an agent with `sbx exec` ignores the lab's model and is blocked from the agent's own | Start the agent with `agentlab attach`, or `sbx run --name <sandbox> --provider … --model …`, which select the model |
 
@@ -461,18 +480,19 @@ rm -r ~/.agentlab        # settings, logs, secrets, audit database
 |---|---|
 | `agentlab/cli.py` | The `agentlab` command: its arguments and subcommands |
 | `agentlab/session.py` | Start, stop, attach |
-| `agentlab/configure.py` | Apply changes; assistant command |
+| `agentlab/configure.py` | `config apply`, `config ask` and the `config chat` conversation |
 | `agentlab/sessionlog.py` | Collects and writes the session log |
 | `agentlab/netwatch.py` | Ports and traffic of each sandbox, for Grafana |
 | `agentlab/settings.py` | `lab.json` schema, validation, diff |
 | `agentlab/sandboxes.py` | All `sbx` commands: routing, creation, network, folders |
 | `agentlab/lab.py` | Policy, approvals, audit database, MCP server |
 | `agentlab/gateway.py` | MCP client for upstream servers |
-| `agentlab/assistant.py` | LLM proposals |
+| `agentlab/assistant.py` | LLM proposals and the chat turn; reads `briefing.md` |
+| `agentlab/briefing.md` | What the configuration assistant is told: concepts, rules, interview, recipes. Keep it in step with the settings (a test checks) |
 | `agentlab/paths.py` | Code and data locations, first-run setup |
 | `agentlab/desktop.py` | Opening a terminal window and the browser, and desktop notifications, on macOS and Linux |
 | `agentlab/wizard.py` | `agentlab setup`: choosing the model |
-| `agentlab/doctor.py` | `agentlab doctor` |
+| `agentlab/doctor.py` | `agentlab doctor` (also warns about an untested `sbx` version) |
 | `agentlab/default-lab.json` | Settings of a new data folder |
 | `agentlab/servers/openalex.py` | Example gateway server (OpenAlex) |
 | `agentlab/monitoring/` | Compose stack, exporter, Grafana and alert templates |

@@ -1,26 +1,20 @@
 # Agent Lab guide
 
-How to use the lab for particular needs. Start with the [README](../README.md); every setting is in the [reference](DOCUMENTATION.md).
+How to use the lab for particular needs, grouped by what you want to do. Start with the [README](../README.md); every setting is in the [reference](DOCUMENTATION.md); what to test by hand is in the [manual test plan](MANUAL_TESTS.md).
 
-- [Agents](#agents)
-- [Several projects at once](#several-projects-at-once)
-- [Use your own account or gateway](#use-your-own-account-or-gateway)
-- [Examples](#examples)
-- [Configuration](#configuration)
-- [Configure with an LLM](#configure-with-an-llm)
-- [Permissions](#permissions)
-- [Network](#network)
-- [Give an agent internet access](#give-an-agent-internet-access)
-- [What Grafana shows](#what-grafana-shows)
-- [Share a folder](#share-a-folder)
-- [Test a project from a scratch folder](#test-a-project-from-a-scratch-folder)
-- [Work on a clone](#work-on-a-clone)
-- [Your own image](#your-own-image)
-- [Reach a server in the sandbox](#reach-a-server-in-the-sandbox)
-- [MCP servers](#mcp-servers)
-- [Supervising from a terminal](#supervising-from-a-terminal)
-- [Limits](#limits)
-- [Sandboxes and data](#sandboxes-and-data)
+**Get started:** [Agents](#agents) · [Use your own account or gateway](#use-your-own-account-or-gateway) · [Several projects at once](#several-projects-at-once) · [Examples](#examples)
+
+**Your project and folders:** [Share a folder](#share-a-folder) · [Test a project from a scratch folder](#test-a-project-from-a-scratch-folder) · [Work on a clone](#work-on-a-clone)
+
+**Network:** [Network](#network) · [Give an agent internet access](#give-an-agent-internet-access)
+
+**Tools, approvals and supervision:** [Permissions](#permissions) · [MCP servers](#mcp-servers) · [Supervising from a terminal](#supervising-from-a-terminal) · [Notifications](#notifications)
+
+**Configuration:** [Configuration](#configuration) · [Configure with an LLM](#configure-with-an-llm)
+
+**Advanced sandboxes:** [Your own image](#your-own-image) · [Reach a server in the sandbox](#reach-a-server-in-the-sandbox)
+
+**Reference notes:** [What Grafana shows](#what-grafana-shows) · [Limits](#limits) · [Sandboxes and data](#sandboxes-and-data)
 
 ## Agents
 
@@ -31,18 +25,6 @@ How to use the lab for particular needs. Start with the [README](../README.md); 
 | `shell` | none: a sandbox to run your own commands or tools in |
 
 All of them get the lab's supervised tools. Copilot and Cursor keep their kit's internet hosts (they cannot work without them); `shell` keeps none. Sign-in for Copilot and Cursor has not been tried.
-
-## Several projects at once
-
-Run `agentlab run` in each project folder. Grafana is shared and has a **Sandbox** selector; each `run` terminal asks about its own sandbox only, and `agentlab approve` about all of them.
-
-```sh
-agentlab status          # which sessions are running
-agentlab stop            # the only session, or else the one(s) of the folder you are in
-agentlab stop --all      # everything
-```
-
-To check a project without letting any agent change it, see [Test a project from a scratch folder](#test-a-project-from-a-scratch-folder). The same agent with the same settings can run only once. A change to `policy` in `lab.json` takes effect at the next start and cancels the requests waiting in every session.
 
 ## Use your own account or gateway
 
@@ -78,6 +60,18 @@ Set up your credential once. The lab never reads it.
 - A stored key stays on your computer; `sbx` adds it to requests outside the sandbox. With `/login`, expect the token to be kept inside the sandbox (not confirmed).
 - A gateway is reached from your computer, so its sandbox needs no internet. Docker warns that its model service can forward the gateway key to other endpoints it supports.
 - **Not verified:** that the hosts opened are enough to sign in, and the gateway option against a real gateway. A refused host shows in Grafana; add it to `egress`.
+
+## Several projects at once
+
+Run `agentlab run` in each project folder. Grafana is shared and has a **Sandbox** selector; each `run` terminal asks about its own sandbox only, and `agentlab approve` about all of them.
+
+```sh
+agentlab status          # which sessions are running
+agentlab stop            # the only session, or else the one(s) of the folder you are in
+agentlab stop --all      # everything
+```
+
+The same agent with the same settings can run only once. A change to `policy` in `lab.json` takes effect at the next start and cancels the requests waiting in every session.
 
 ## Examples
 
@@ -136,7 +130,7 @@ cd /Users/you/project
 agentlab run --ro
 ```
 
-Then ask: *"Read /Users/you/project and write a summary to /Users/you/results/summary.md."* Treat what it wrote as untrusted before you run any of it.
+Then ask: *"Read /Users/you/project and write a summary to /Users/you/results/summary.md."* Treat what it wrote as untrusted before you run any of it. To run the project's tests without letting any agent change it, see [Test a project from a scratch folder](#test-a-project-from-a-scratch-folder).
 
 ### 5. Let the agent install Python packages
 
@@ -167,7 +161,7 @@ This goes under `policy`. While the lab runs, apply it with `agentlab config app
 agentlab config ask "Give OpenCode 8 GB of memory and make approvals wait 10 minutes"
 ```
 
-It prints each change and saves only if you answer `y`.
+It prints each change and saves only if you answer `y`. For anything that needs questions, such as folders or hosts, use [`agentlab config chat`](#configure-with-an-llm).
 
 ### 8. Stop an agent's tool calls, then look at what happened
 
@@ -179,115 +173,6 @@ agentlab stop     # prints the path of the session's summary.md
 ```
 
 `halt` does not stop the sandbox itself; `agentlab stop` does.
-
-### 9. Let an agent test a project it cannot change
-
-Share the project read only and run from a scratch folder: [Test a project from a scratch folder](#test-a-project-from-a-scratch-folder).
-
-## Configuration
-
-Edit `lab.json`, or ask an assistant (local llama.cpp, or Claude through your `claude` login, which sends the request, settings and host facts to Anthropic):
-
-```sh
-agentlab config ask "Give Codex 6 GB"   # shows the changes, saves only if you answer y
-agentlab config ask "..." --claude
-agentlab config apply                   # after editing lab.json by hand, while the lab runs
-```
-
-| Section | Contents | Takes effect |
-|---|---|---|
-| `defaults`, `sandboxes` | engine, model, cpus, memory, context, `egress`, `host_services`, `kit_hosts`, `block`, `folders` | next start |
-| `policy` | tool permissions (shared, with per-agent overrides) and how long an approval waits | immediately |
-| `servers` | gateway server commands; edited by hand only | next start |
-| `grafana` | port, refresh, time range, retention, hidden panels, alert thresholds | immediately (`enabled`: next start) |
-
-Engines `openai`, `anthropic` and `gateway` are covered in [Use your own account or gateway](#use-your-own-account-or-gateway). `gateway` in `lab.json` is edited by hand only.
-
-**Per-project settings:** `agentlab project`, run in a folder, creates a file in `~/.agentlab/projects/` whose `defaults` and `sandboxes` override `lab.json` when you run there. It is deliberately not inside the project, where the agent could edit it to give itself more access. Permissions are not per project.
-
-Grafana is at `http://127.0.0.1:3001`, user `admin`, password in `~/.agentlab/grafana-password`.
-
-## Configure with an LLM
-
-Three ways, from smallest to largest:
-
-- **`agentlab config ask "Give Codex 6 GB"`**: one request, one proposal. It cannot set folders, images or ports.
-- **`agentlab config chat`**: a conversation. An assistant that has read the lab's [briefing](../agentlab/briefing.md) (what each setting means, what widening it risks, recipes, the rules) asks you what you want to do, one question at a time, then proposes changes.
-  ```sh
-  agentlab config chat             # edits lab.json, with your local model
-  agentlab config chat --project   # edits this folder's project settings instead
-  agentlab config chat --claude    # Claude does the talking (see Privacy)
-  ```
-  You start by saying what you want ("Claude Code on my project at `/Users/you/code/app`, read only, and pip allowed"). At the end the lab shows each change. **Ordinary changes are confirmed together; each access change (folders, `egress`, ports, image, permissions, host services) is confirmed on its own**, so you can accept the memory change and refuse the hosts. `/quit` stops with nothing saved. Sandbox changes apply to a new sandbox at the next `agentlab run`.
-- **The briefing in another tool.** `agentlab/briefing.md` is a plain file. Give it to Claude Code or any chat ("read this, interview me, and give me the JSON for `lab.json`"), paste the result into the file, and run `agentlab doctor`, which validates it.
-
-What the assistant is and is not: it is untrusted. It can only name settings that exist, the lab refuses refused folders, local hosts and wildcards whatever it says, and it cannot change server commands or the gateway. It saves nothing itself.
-
-**Privacy.** With the local model (the default) nothing leaves your computer. With `--claude`, the lab first tells you what is sent (the settings, facts about this computer, everything you type) and asks. Do not type secrets into either. The audit log keeps the accepted changes, not the conversation.
-
-**Quality.** A small local model can ask clumsy questions; it was checked on five scenarios with `devstral` (project read only plus scratch folder, safe Git editing, pip and npm only, a dev-server port, and a request for the whole internet and home folder, which it refused). If it drifts, use `--claude`, or edit the file by hand.
-
-## Notifications
-
-When an agent's request needs your approval, the terminal that ran `agentlab run` or `agentlab approve` rings its bell and shows a desktop notification: "claude in my-project asks for notes__write_note". It never shows the call's arguments; read them in the terminal before you answer. `--no-notify` turns the notification off.
-
-It comes from that terminal only: if you pressed Ctrl+C there, run `agentlab approve` again. The first time, macOS may ask whether Terminal can send notifications; without that permission only the bell sounds. On Linux it needs a graphical session and `notify-send`.
-
-## Permissions
-
-`policy.tools` is the shared default. `policy.agents.<agent>` lists tools that agent gets as `allow`, `approval` or `deny` instead. Anything not listed is denied. Start a new tool on `approval`, and move it to `allow` once you trust it. The one built-in tool, `request_status`, reports on a request and collects an approved call.
-
-## Network
-
-- `egress`: extra `host:port` destinations to open.
-- `host_services`: what the sandbox may use on your computer. `["localhost:17434"]` is the model service: listed, the lab never blocks it, and `sbx` still asks you before allowing it; `[]` blocks it, so the agent cannot reach your local model. No other local port can be listed.
-- `block`: hosts to deny (`host`, `host:port` or `*.domain`).
-- `kit_hosts`: each agent's Docker kit opens many internet hosts (Anthropic, OpenAI, GitHub, OpenRouter and others). As shipped, `lab.json` sets `"block"`, which denies them (except for Copilot and Cursor, which cannot work without them): an agent reaches its local model and the lab's tools only. Set `"keep"`, or start with `--network all`, to open them again. With a hosted engine, `"block"` leaves that provider's API and sign-in hosts open. Some agent features may stop working with `"block"`; add what you need to `egress`.
-
-## Give an agent internet access
-
-A sandbox starts with the network closed: the agent reaches its model and the lab's tools, nothing else. You open destinations one by one. Whatever you open, the agent can send anything it has read to it, so open as little as the job needs.
-
-**Open named hosts** (the usual way). List them in `egress`, in `lab.json` or in a project file (`agentlab project`):
-
-```json
-"sandboxes": {"claude": {"egress": ["pypi.org:443", "files.pythonhosted.org:443", "github.com:443"]}}
-```
-
-- Each entry is an exact `host:port`, at most 20. No wildcards, no entry without a port, and no `localhost` or private name (so a sandbox can never be given your own services).
-- Common sets: **pip** `pypi.org:443` and `files.pythonhosted.org:443`; **npm** `registry.npmjs.org:443`; **Git over HTTPS** `github.com:443`.
-- To find what an agent needs, let it fail once: Grafana's "Blocked destinations" table lists each refused host and how often.
-- **It takes effect in a new sandbox.** Changing `egress` changes the sandbox's identity, so `agentlab stop` and `agentlab run` make a new one: `sbx` asks the model question again, and the work in the old sandbox stays there. `config apply` does not change the network of a running sandbox. Removing the entry and running again goes back to the old sandbox, closed again.
-- Check it, with the sandbox name from `sbx ls`: `sbx exec <sandbox> curl -sS -m 8 -o /dev/null -w '%{http_code}\n' https://pypi.org` prints `200` when open and `403` when blocked. Grafana lists the host under allowed destinations.
-
-**The agent's own provider hosts.** `"kit_hosts": "keep"`, or `agentlab run --network all`, re-opens the hosts each agent's Docker kit uses (Anthropic, OpenAI, GitHub, OpenRouter and others). It is a fixed set, not the open internet. Use it when a feature stops working under the default `"block"`.
-
-**Let it browse through the lab, one approved call at a time.** Instead of opening a host, add a fetch or search tool as a gateway server and keep it on `approval` ([MCP servers](#mcp-servers), [GitHub](#github)). The sandbox stays offline: each call runs on your computer after you have read its URL and answered `y`. This is how OpenAlex works. No web-fetch server has been run in the lab yet, so this is **not verified**.
-
-**There is no "open internet" setting**, on purpose:
-- an agent that reaches any site can send out everything it reads, including your shared folders and anything in its environment;
-- a page, issue or file it reads can contain instructions aimed at it;
-- Grafana would show the traffic but could not stop it.
-
-`sbx` has its own `sbx policy allow network` command, which I have not tested with wildcards and do not recommend. If you need broad access, give the agent a scratch folder with nothing sensitive in it, or a [clone](#work-on-a-clone), and share the real project read only ([Test a project from a scratch folder](#test-a-project-from-a-scratch-folder)).
-
-**If an allowed host is still refused**, `sbx` may be in a stuck state: once, a sandbox with a correct allow rule got `403` for its host and `sbx` refused every folder with "mount policy denied", until `sbx daemon restart` (which stops all sandboxes). Try that before looking elsewhere.
-
-## What Grafana shows
-
-The dashboard shows each session's sandbox; choose with the **Sandbox** selector:
-
-| Panels | Meaning |
-|---|---|
-| Sandbox, data in and out | Whether it runs, and bytes through its network interface |
-| Requests per destination, allowed, blocked | Each `host:port` it contacted or was refused |
-| Allowed outbound rules | What it may contact, after blocks; empty means nothing |
-| Published ports | Ports on your computer leading into it; an alert fires if there is one |
-| Listening inside | TCP ports open inside the VM, unreachable unless published |
-| Shared folders | What it can read, or change |
-| Pending decisions, tool calls, alerts | Approvals waiting and calls through the lab's MCP server |
-
-Limits: no request contents or URLs, and no byte count per destination. Bytes and listening ports are read inside the VM, so an agent with root there could falsify them; destinations are recorded on your computer. Counts run from when the sandbox was created.
 
 ## Share a folder
 
@@ -349,7 +234,7 @@ To check the setup, take the sandbox name from `sbx ls`: `sbx exec <sandbox> tou
 - A different project per agent: put `folders` under `sandboxes.claude`, `sandboxes.codex` and so on instead of `defaults`.
 - The same project for every folder you run from: put `folders` under `defaults` in `lab.json` instead.
 
-**Good to know.** The project file's `folders` replaces the list in `lab.json`; it does not add to it. Changing `folders` creates a new sandbox: `sbx` asks the model question again, and the work in the old one stays there until `agentlab sandboxes prune` removes it. Home, system and hidden folders cannot be shared.
+**Good to know.** The project file's `folders` replaces the list in `lab.json`; it does not add to it. Changing `folders` creates a new sandbox: `sbx` asks the model question again, and the work in the old one stays there until `agentlab sandboxes prune` removes it.
 
 ## Work on a clone
 
@@ -367,33 +252,49 @@ git log --oneline HEAD..refs/sandboxes/<sandbox>/main     # printed by stop; rev
 - `sbx` gives the host a remote `sandbox-<name>` **only while the sandbox runs**. So `stop` fetches first, starting the sandbox if it had stopped, and `stop --remove` never deletes a clone whose commits could not be fetched.
 - To make it the default for a project, put `"folders": ["/path/to/project:clone"]` in that project's file (`agentlab project`). The clone must be the first folder, and only one is allowed.
 
-## Your own image
+## Network
 
-By default each agent uses the image `sbx` provides. To add tools, build your own and name it in `image`, in `lab.json` or the project file (`agentlab project`):
+A sandbox starts with the network closed. Four settings shape it:
 
-```json
-"opencode": {"image": "myteam/tools:1"}
-```
+- `egress`: extra `host:port` destinations to open.
+- `host_services`: what the sandbox may use on your computer. `["localhost:17434"]` is the model service: listed, the lab never blocks it, and `sbx` still asks you before allowing it; `[]` blocks it, so the agent cannot reach your local model. No other local port can be listed.
+- `block`: hosts to deny (`host`, `host:port` or `*.domain`).
+- `kit_hosts`: each agent's Docker kit opens many internet hosts (Anthropic, OpenAI, GitHub, OpenRouter and others). As shipped, `lab.json` sets `"block"`, which denies them (except for Copilot and Cursor, which cannot work without them): an agent reaches its local model and the lab's tools only. Set `"keep"`, or start with `--network all`, to open them again. With a hosted engine, `"block"` leaves that provider's API and sign-in hosts open. Some agent features may stop working with `"block"`; add what you need to `egress`.
 
-- `sbx` keeps its own image store. Either push the image to a registry, or load it from Docker's:
-  ```sh
-  docker save myteam/tools:1 -o tools.tar && sbx template load tools.tar
-  ```
-- **The image replaces the agent's, so it must contain the agent.** Build it `FROM` the image `sbx` uses for that agent (`sbx create` prints it under "Image", for instance `docker.io/sbx/shell:latest`). The lab warns when the agent's program is missing.
-- An image is code that runs in the sandbox, but `sbx` pulls it on your computer, outside the sandbox's network rules. Use images you trust.
-- A changed `image` means a new sandbox.
+To open hosts on purpose, and what to know before you do, read the next section.
 
-## Reach a server in the sandbox
+## Give an agent internet access
 
-To open a dev server the agent starts, list its port in `ports`, in `lab.json` or the project file:
+A sandbox starts with the network closed: the agent reaches its model and the lab's tools, nothing else. You open destinations one by one. Whatever you open, the agent can send anything it has read to it, so open as little as the job needs.
+
+**Open named hosts** (the usual way). List them in `egress`, in `lab.json` or in a project file (`agentlab project`):
 
 ```json
-"opencode": {"ports": [3000]}
+"sandboxes": {"claude": {"egress": ["pypi.org:443", "files.pythonhosted.org:443", "github.com:443"]}}
 ```
 
-The lab publishes `127.0.0.1:3000` to port 3000 in the sandbox, on your computer only (up to 8 ports, 1024 to 65535). Anything on your computer can then talk to that server, so do not publish a port the agent serves your files on.
+- Each entry is an exact `host:port`, at most 20. No wildcards, no entry without a port, and no `localhost` or private name (so a sandbox can never be given your own services).
+- Common sets: **pip** `pypi.org:443` and `files.pythonhosted.org:443`; **npm** `registry.npmjs.org:443`; **Git over HTTPS** `github.com:443`.
+- To find what an agent needs, let it fail once: Grafana's "Blocked destinations" table lists each refused host and how often.
+- **It takes effect in a new sandbox.** Changing `egress` changes the sandbox's identity, so `agentlab stop` and `agentlab run` make a new one: `sbx` asks the model question again, and the work in the old sandbox stays there. `config apply` does not change the network of a running sandbox. Removing the entry and running again goes back to the old sandbox, closed again.
+- Check it, with the sandbox name from `sbx ls`: `sbx exec <sandbox> curl -sS -m 8 -o /dev/null -w '%{http_code}\n' https://pypi.org` prints `200` when open and `403` when blocked. Grafana lists the host under allowed destinations.
 
-Grafana's "Published ports" table has an "In lab.json" column. The `AgentLabPortPublished` alert fires only for ports you did **not** list, such as one published by hand with `sbx port publish`. `sbx` stops forwarding a port when the sandbox stops.
+**The agent's own provider hosts.** `"kit_hosts": "keep"`, or `agentlab run --network all`, re-opens the hosts each agent's Docker kit uses ([Network](#network)). It is a fixed set, not the open internet. Use it when a feature stops working under the default `"block"`.
+
+**Let it browse through the lab, one approved call at a time.** Instead of opening a host, add a fetch or search tool as a gateway server and keep it on `approval` ([MCP servers](#mcp-servers), [GitHub](#github)). The sandbox stays offline: each call runs on your computer after you have read its URL and answered `y`. This is how OpenAlex works. No web-fetch server has been run in the lab yet, so this is **not verified**.
+
+**There is no "open internet" setting**, on purpose:
+- an agent that reaches any site can send out everything it reads, including your shared folders and anything in its environment;
+- a page, issue or file it reads can contain instructions aimed at it;
+- Grafana would show the traffic but could not stop it.
+
+`sbx` has its own `sbx policy allow network` command; it has not been tested with wildcards here, and is not recommended. If you need broad access, give the agent a scratch folder with nothing sensitive in it, or a [clone](#work-on-a-clone), and share the real project read only ([Test a project from a scratch folder](#test-a-project-from-a-scratch-folder)).
+
+**If an allowed host is still refused**, `sbx` may be in a stuck state: once, a sandbox with a correct allow rule got `403` for its host and `sbx` refused every folder with "mount policy denied", until `sbx daemon restart` (which stops all sandboxes). Try that before looking elsewhere.
+
+## Permissions
+
+`policy.tools` is the shared default. `policy.agents.<agent>` lists tools that agent gets as `allow`, `approval` or `deny` instead. Anything not listed is denied. Start a new tool on `approval`, and move it to `allow` once you trust it. The one built-in tool, `request_status`, reports on a request and collects an approved call.
 
 ## MCP servers
 
@@ -476,17 +377,104 @@ agentlab halt           # no tool call runs until `resume`
 agentlab resume
 ```
 
+## Notifications
+
+When an agent's request needs your approval, the terminal that ran `agentlab run` or `agentlab approve` rings its bell and shows a desktop notification: "claude in my-project asks for notes__write_note". It never shows the call's arguments; read them in the terminal before you answer. `--no-notify` turns the notification off.
+
+It comes from that terminal only: if you pressed Ctrl+C there, run `agentlab approve` again. The first time, macOS may ask whether Terminal can send notifications; without that permission only the bell sounds. On Linux it needs a graphical session and `notify-send`.
+
+## Configuration
+
+Edit `lab.json` by hand, or have an assistant propose the change ([Configure with an LLM](#configure-with-an-llm)). After a hand edit, push it to the running lab:
+
+```sh
+agentlab config apply
+```
+
+| Section | Contents | Takes effect |
+|---|---|---|
+| `defaults`, `sandboxes` | engine, model, cpus, memory, context, `egress`, `host_services`, `kit_hosts`, `block`, `folders`, `image`, `ports` | next start, in a new sandbox |
+| `policy` | tool permissions (shared, with per-agent overrides) and how long an approval waits | immediately |
+| `servers` | gateway server commands; edited by hand only | next start |
+| `grafana` | port, refresh, time range, retention, hidden panels, alert thresholds | immediately (`enabled`: next start) |
+
+Engines `openai`, `anthropic` and `gateway` are covered in [Use your own account or gateway](#use-your-own-account-or-gateway). `gateway` in `lab.json` is edited by hand only.
+
+**Per-project settings:** `agentlab project`, run in a folder, creates a file in `~/.agentlab/projects/` whose `defaults` and `sandboxes` override `lab.json` when you run there. It is deliberately not inside the project, where the agent could edit it to give itself more access. Permissions are not per project. `agentlab config chat --project` fills it by conversation.
+
+## Configure with an LLM
+
+Three ways, from smallest to largest:
+
+- **`agentlab config ask "Give Codex 6 GB"`**: one request, one proposal; it shows each change and saves only if you answer `y`. It cannot set folders, images or ports. `--claude` uses Claude instead of the local model.
+- **`agentlab config chat`**: a conversation. An assistant that has read the lab's [briefing](../agentlab/briefing.md) (what each setting means, what widening it risks, recipes, the rules) asks you what you want to do, one question at a time, then proposes changes.
+  ```sh
+  agentlab config chat             # edits lab.json, with your local model
+  agentlab config chat --project   # edits this folder's project settings instead
+  agentlab config chat --claude    # Claude does the talking (see Privacy)
+  ```
+  You start by saying what you want ("Claude Code on my project at `/Users/you/code/app`, read only, and pip allowed"). At the end the lab shows each change. **Ordinary changes are confirmed together; each access change (folders, `egress`, ports, image, permissions, host services) is confirmed on its own**, so you can accept the memory change and refuse the hosts. `/quit` stops with nothing saved. Sandbox changes apply to a new sandbox at the next `agentlab run`.
+- **The briefing in another tool.** `agentlab/briefing.md` is a plain file. Give it to Claude Code or any chat ("read this, interview me, and give me the JSON for `lab.json`"), paste the result into the file, and run `agentlab doctor`, which validates it.
+
+What the assistant is and is not: it is untrusted. It can only name settings that exist, the lab's validation still refuses the system and home folders, local hosts and wildcards whatever it says, and it cannot change server commands or the gateway. It saves nothing itself.
+
+**Privacy.** With the local model (the default) nothing leaves your computer. With `--claude`, the lab first tells you what is sent (the settings, facts about this computer, everything you type) and asks. Do not type secrets into either. The audit log keeps the accepted changes, not the conversation.
+
+**Quality.** A small local model can ask clumsy questions; it was checked on five scenarios with `devstral` (project read only plus scratch folder, safe Git editing, pip and npm only, a dev-server port, and a request for the whole internet and home folder, which it refused). If it drifts, use `--claude`, or edit the file by hand.
+
+## Your own image
+
+By default each agent uses the image `sbx` provides. To add tools, build your own and name it in `image`, in `lab.json` or the project file (`agentlab project`):
+
+```json
+"opencode": {"image": "myteam/tools:1"}
+```
+
+- `sbx` keeps its own image store. Either push the image to a registry, or load it from Docker's:
+  ```sh
+  docker save myteam/tools:1 -o tools.tar && sbx template load tools.tar
+  ```
+- **The image replaces the agent's, so it must contain the agent.** Build it `FROM` the image `sbx` uses for that agent (`sbx create` prints it under "Image", for instance `docker.io/sbx/shell:latest`). The lab warns when the agent's program is missing.
+- An image is code that runs in the sandbox, but `sbx` pulls it on your computer, outside the sandbox's network rules. Use images you trust.
+- A changed `image` means a new sandbox.
+
+## Reach a server in the sandbox
+
+To open a dev server the agent starts, list its port in `ports`, in `lab.json` or the project file:
+
+```json
+"opencode": {"ports": [3000]}
+```
+
+The lab publishes `127.0.0.1:3000` to port 3000 in the sandbox, on your computer only (up to 8 ports, 1024 to 65535). Anything on your computer can then talk to that server, so do not publish a port the agent serves your files on.
+
+Grafana's "Published ports" table has an "In lab.json" column. The `AgentLabPortPublished` alert fires only for ports you did **not** list, such as one published by hand with `sbx port publish`. `sbx` stops forwarding a port when the sandbox stops.
+
+## What Grafana shows
+
+Grafana is at `http://127.0.0.1:3001` (`grafana.port`), user `admin`, password in `~/.agentlab/grafana-password`. `agentlab run` opens it. The dashboard shows each session's sandbox; choose with the **Sandbox** selector:
+
+| Panels | Meaning |
+|---|---|
+| Sandbox, data in and out | Whether it runs, and bytes through its network interface |
+| Requests per destination, allowed, blocked | Each `host:port` it contacted or was refused |
+| Allowed outbound rules | What it may contact, after blocks; empty means nothing |
+| Published ports | Ports on your computer leading into it; an alert fires if there is one |
+| Listening inside | TCP ports open inside the VM, unreachable unless published |
+| Shared folders | What it can read, or change |
+| Pending decisions, tool calls, alerts | Approvals waiting and calls through the lab's MCP server |
+
+Limits: no request contents or URLs, and no byte count per destination. Bytes and listening ports are read inside the VM, so an agent with root there could falsify them; destinations are recorded on your computer. Counts run from when the sandbox was created.
+
 ## Limits
 
-- **Network:** with `kit_hosts: "keep"` sandboxes are not offline: Docker's agent kits allow their own internet hosts. Grafana and the session log list what was reached.
-- `block` entries are denied from the moment a sandbox is created. `kit_hosts: "block"` takes effect just after: for a few seconds, Docker's own startup steps can still reach the kit's hosts (seen in a live run). No agent is attached yet.
+- **Network:** with `kit_hosts: "keep"` sandboxes are not offline ([Network](#network)). `block` entries are denied from the moment a sandbox is created; `kit_hosts: "block"` takes effect just after, and for a few seconds Docker's own startup steps can still reach the kit's hosts (seen in a live run, before any agent is attached). Grafana and the session log list what was reached.
 - Egress rules reject loopback, private and local names. A public name that resolves to a private address is not detected.
 - The log holds no chat text or commands run inside the VMs, and is not tamper-proof.
 - Supervision covers MCP tools only. What an agent runs inside its VM, including on shared folders, is not supervised or logged.
 - Only MCP tools are forwarded by the gateway, not resources or prompts.
 - Single user.
-- **Verified live:** OpenCode with a local model (devstral through llama.cpp), checked on 2026-12-21 on macOS: it called the OpenAlex tool through the gateway; an approval 10 s after the request returned the result directly; an approval 55 s after returned a pending id, and the agent's `request_status` call then collected the result. Both approvals are in the session log. `--ro` was checked on a real sandbox: reads work, writes fail with "Read-only file system". The model took 15 to 20 s to issue the call, so it adds to the wait. 
-- **Not verified:** Claude Code, Codex, Copilot and Cursor have not called a tool in a real session, nor is it known how long each waits. Copilot's and Cursor's connection was checked in their sandboxes, without signing in.
+- **Verified live:** OpenCode with a local model through the gateway (approvals 10 s and 55 s late, `--ro`), egress, clones, ports, images and the scratch-folder setup. **Not verified:** Claude Code, Codex, Copilot and Cursor calling a tool in a real session, the GitHub server, and Linux sessions. Details and dates: [reference, section 11](DOCUMENTATION.md#11-security-model-and-limits); what to test by hand: [manual tests](MANUAL_TESTS.md).
 
 ## Sandboxes and data
 

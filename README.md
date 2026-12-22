@@ -37,36 +37,36 @@ daemon if no sandbox is running.
 
 ## Before you use it on real work
 
-- **`run` shares the folder you are in with the agent, read and write.** Add `--ro` for read only, `--clone` for a private copy of a Git repository (safest), or `--no-folder`.
-  Review what the agent changed before you run any of it, including hooks and scripts.
+- **`run` shares the folder you are in with the agent, read and write.** Add `--ro` for read only, `--clone` for a private copy of a Git repository (safest), or `--no-folder`. Review what the agent changed before you run any of it, including hooks and scripts.
 - Only MCP tool calls are supervised and logged. Commands and file edits inside the sandbox are not.
 - With a hosted or gateway model, your prompts and what the agent reads leave your computer.
-- OpenCode with a local model is checked end to end; Claude Code, Codex, Copilot and Cursor have not yet called a tool in a real session. See [Limits](docs/GUIDE.md#limits).
+- OpenCode with a local model is checked end to end. Claude Code, Codex, Copilot and Cursor have not yet been seen calling a tool in a real session. See [Limits](docs/GUIDE.md#limits).
 
 ## Everyday commands
 
-| Command | |
+| Command | Does |
 |---|---|
-| `agentlab run [agent]` | start an agent on this folder |
+| `agentlab run [agent]` | start an agent on this folder (`--ro`, `--clone`, `--no-folder`, `--model`, `--network`) |
 | `agentlab attach <agent>` | open a running agent in this terminal |
 | `agentlab approve` / `status` / `halt` / `resume` | supervise |
 | `agentlab stop [--all] [--remove]` | stop; `--remove` also deletes the sandbox and the work inside it |
-| `agentlab setup` / `project` / `config ask "…"` / `config chat` | choose the model, per-folder settings, change settings, or be interviewed |
-| `agentlab sandboxes ls` | the sandboxes the lab has made |
-| `agentlab sandboxes prune` | delete the ones nothing uses any more |
+| `agentlab setup` | choose the model |
+| `agentlab project` | this folder's own settings |
+| `agentlab config ask "…"` / `config chat` / `config apply` | change settings: one request, a guided conversation, or push a hand edit |
+| `agentlab sandboxes ls` / `prune` | list the sandboxes the lab made, or delete the ones nothing uses any more |
+| `agentlab doctor` | check the requirements |
 | `agentlab uninstall` | remove the lab's sandboxes, volumes and providers |
 
 Settings and data are in `~/.agentlab/` (`AGENTLAB_HOME` to change it). `agentlab --help` lists everything.
 
 ## Documentation
 
-- [Guide](docs/GUIDE.md): accounts and gateways, examples, sharing folders, adding MCP servers, several projects.
+- [Guide](docs/GUIDE.md): what to do, by task: accounts and gateways, sharing folders, testing a project from a scratch folder, clones, internet access, MCP servers, configuring with an LLM.
 - [Reference](docs/DOCUMENTATION.md): every setting, how it works, security model, troubleshooting.
 - [Manual test plan](docs/MANUAL_TESTS.md): what to run by hand, agent by agent.
 - [Changelog](CHANGELOG.md), [Security](SECURITY.md), [Contributing](CONTRIBUTING.md).
 
-Tests: `python3 -m unittest discover tests` (offline). `python3 tests/live_smoke.py` checks network refusal, tool
-reload and approvals in a real, temporary sandbox.
+Tests: `python3 -m unittest discover tests` (offline). `python3 tests/live_smoke.py` checks network refusal, tool reload and approvals in a real, temporary sandbox.
 
 ## License
 
