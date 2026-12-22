@@ -390,6 +390,16 @@ class Monitoring(LabCase):
         self.assertNotIn("[5m]", rules + board)
         self.assertEqual(env["GRAFANA_PORT"], "3005")
 
+    def test_folders_left_where_files_belong_are_replaced(self):
+        """Docker creates an empty folder for a mounted file that has disappeared."""
+        output = self.tmp / "render"
+        for name in ("exporter.py", "compose.yaml", "alerts.yml", "dashboards/agentlab.json"):
+            (output / name).mkdir(parents=True)
+        render.stage(output)
+        render.render(self.document["grafana"], output)
+        for name in ("exporter.py", "compose.yaml", "alerts.yml", "dashboards/agentlab.json"):
+            self.assertTrue((output / name).is_file(), name)
+
     def test_exporter(self):
         claude = self.connect("claude")
         self.call(claude, "request_status", id="none")
@@ -612,6 +622,17 @@ class Session(LabCase):
         session.stop(remove=True)
         self.assertFalse(self.fake.states)
         self.assertEqual(session.known_sandboxes(), [])
+
+    def test_stop_finishes_when_the_grafana_files_cannot_be_prepared(self):
+        self.start()
+
+        def broken(grafana):
+            raise IsADirectoryError("exporter.py")
+        with patch.object(session, "compose_runner", broken), \
+                patch.object(session, "compose_by_name", lambda: self.fake.compose):
+            session.stop()
+        self.assertEqual(session.sessions(), [])
+        self.assertIn(("compose", "down"), self.fake.calls)
 
     def test_start_opens_grafana_and_the_agent_window(self):
         with patch.object(desktop.sys, "platform", "darwin"), patch.object(desktop.subprocess, "run") as run:

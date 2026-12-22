@@ -3,6 +3,7 @@
 ## 0.6.0 (unreleased)
 
 ### Added
+- A full-screen interface: `agentlab` with no command, with the optional `tui` dependency (`pip install '.[tui]'`).
 - The `agentlab` command, installed with `pip`: `run`, `stop`, `attach`, `approve`, `doctor`, `setup` and others.
 - `run` works in any project folder and shares it with the agent, read and write (`--ro`, `--no-folder`).
 - Agents `shell`, `copilot` and `cursor`, next to `claude`, `codex` and `opencode`.
@@ -20,6 +21,9 @@
 - SECURITY.md, CONTRIBUTING.md and `ruff` in CI.
 - `image` and `ports` sandbox settings: your own container image, and ports published on 127.0.0.1. The port alert ignores listed ports.
 - CeCILL 2.1 license, test workflow.
+
+### Fixed
+- Empty folders left by Docker where Grafana's files belong no longer block `run` and `stop`, and `stop` shuts the containers down even when those files cannot be prepared.
 
 ### Changed
 - Data lives in `~/.agentlab/`. `lab.json` is version 3 (shared `defaults`); version 2 is converted and kept.

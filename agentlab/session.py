@@ -122,15 +122,23 @@ def monitoring_env(grafana):
             "LAB_STATE_DIR": str(lab.STATE), "LAB_UID": str(os.getuid()), "LAB_GID": str(os.getgid()),
             "GRAFANA_ADMIN_PASSWORD": password.read_text().strip()}
 
-def compose_runner(grafana):
-    env = monitoring_env(grafana)
+def run_compose(target, env):
+    """`docker compose` on the lab's stack, which `target` names by its file or its project name."""
     def compose(*args, timeout=600):
-        result = subprocess.run([sandboxes.executable("docker"), "compose", "-f", str(RUN / "monitoring" / "compose.yaml"), *args],
+        result = subprocess.run([sandboxes.executable("docker"), "compose", *target, *args],
                                 env=env, capture_output=True, text=True, timeout=timeout)
         if result.returncode:
             raise ValueError(f"docker compose {args[0]} failed: {result.stderr.strip()[-400:]}")
         return result
     return compose
+
+def compose_runner(grafana):
+    env = monitoring_env(grafana)
+    return run_compose(["-f", str(RUN / "monitoring" / "compose.yaml")], env)
+
+def compose_by_name():
+    """Enough to read and stop containers that exist, when the stack's files cannot be prepared."""
+    return run_compose(["-p", "agentlab-observability"], sandboxes.environment())
 
 def monitoring_up(grafana):
     compose = compose_runner(grafana)
@@ -345,21 +353,29 @@ def attach(agent, session_id=None, folder=None):
 
 # --- sandboxes --------------------------------------------------------------
 
-def list_sandboxes():
+def sandbox_rows():
+    """Each sandbox of the lab: its name, agent, state, and the settings that use it."""
     known = known_sandboxes()
     if not known:
-        print("The lab has no sandboxes.")
-        return
+        return []
     listing, made = sandboxes.listing(), origins()
+    rows = []
     for name in known:
         item, origin = listing.get(name), made.get(name)
-        state = (f"{item.get('agent', '?'):10} {item.get('status', item.get('state', '?')):10}" if item
-                 else f"{'?':10} {'gone':10}")
         if origin and current(name, origin):
             use = f"used by `{command_for(origin)}`"
         else:
             use = "older settings" + (f", was in {origin['project']}" if origin and origin["project"] else "")
-        print(f"{name}  {state} {use}")
+        rows.append({"name": name, "agent": item.get("agent", "?") if item else "?",
+                     "state": item.get("status", item.get("state", "?")) if item else "gone", "use": use})
+    return rows
+
+def list_sandboxes():
+    rows = sandbox_rows()
+    if not rows:
+        print("The lab has no sandboxes.")
+    for row in rows:
+        print(f"{row['name']}  {row['agent']:10} {row['state']:10} {row['use']}")
 
 def unused_sandboxes():
     """The lab's sandboxes that no session runs and no settings use any more: {name: origin or None}."""
@@ -477,11 +493,13 @@ def remove_sandboxes(errors, names=None):
     save_known(remaining)
     write_json(RUN / "origins.json", {name: origin for name, origin in origins().items() if name in remaining})
 
-def stop(remove=False, everything=False, folder=None):
-    """Stop the only session, or the ones of `folder`, or all of them. `remove` also deletes their sandboxes;
+def stop(remove=False, everything=False, folder=None, session_id=None):
+    """Stop the only session, or the ones of `folder`, or all of them, or exactly `session_id`. `remove` also deletes their sandboxes;
     with `everything`, every sandbox of the lab."""
     with lab_lock():
         running = sessions()
+        if session_id and session_id not in {m["id"] for m in running}:
+            raise ValueError("That session is no longer running.")
         if not running:
             if not remove:
                 print("No session is running.")
@@ -494,7 +512,10 @@ def stop(remove=False, everything=False, folder=None):
                 errors.extend(f"kept {name}: its clone's commits could not be fetched" for name in kept)
                 print("\n".join(errors) or "Removed the lab's sandboxes.")
             return []
-        chosen = running if everything or len(running) == 1 else [m for m in running if m.get("project") == folder]
+        if session_id:
+            chosen = [m for m in running if m["id"] == session_id]
+        else:
+            chosen = running if everything or len(running) == 1 else [m for m in running if m.get("project") == folder]
         if not chosen:
             listed = "".join(f"\n  {describe(manifest)}" for manifest in running)
             raise ValueError(f"Several sessions are running and none is for this folder:{listed}\n"
@@ -589,12 +610,12 @@ def _stop(manifest, remove=False):
     step("record stop", lambda: lab.runtime_event("lab_stopped", {"session_id": manifest["id"]}))
     compose = None
     if manifest["monitoring"]:
-        compose = step("prepare Grafana", lambda: compose_runner(manifest["grafana"]))
+        compose = step("prepare Grafana", lambda: compose_runner(manifest["grafana"])) or compose_by_name()
     # Read every log source before anything is torn down.
     entries, missing = sessionlog.collect(compose, manifest, time.time())
     grafana_down = True
     if manifest["monitoring"] and not any(other["monitoring"] for other in others):
-        grafana_down = compose is not None and step("stop Grafana", lambda: compose("down")) is not None
+        grafana_down = step("stop Grafana", lambda: compose("down")) is not None
     for name in unfetched:
         errors.append(f"kept {name}: its clone's commits could not be fetched; fetch them, then `agentlab sandboxes rm {name}`")
     if remove and not still_running:

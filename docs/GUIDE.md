@@ -2,7 +2,7 @@
 
 How to use the lab for particular needs, grouped by what you want to do. Start with the [README](../README.md); every setting is in the [reference](DOCUMENTATION.md); what to test by hand is in the [manual test plan](MANUAL_TESTS.md).
 
-**Get started:** [Agents](#agents) · [Use your own account or gateway](#use-your-own-account-or-gateway) · [Several projects at once](#several-projects-at-once) · [Examples](#examples)
+**Get started:** [The full-screen interface](#the-full-screen-interface) · [Agents](#agents) · [Use your own account or gateway](#use-your-own-account-or-gateway) · [Several projects at once](#several-projects-at-once) · [Examples](#examples)
 
 **Your project and folders:** [Share a folder](#share-a-folder) · [Test a project from a scratch folder](#test-a-project-from-a-scratch-folder) · [Work on a clone](#work-on-a-clone)
 
@@ -15,6 +15,41 @@ How to use the lab for particular needs, grouped by what you want to do. Start w
 **Advanced sandboxes:** [Your own image](#your-own-image) · [Reach a server in the sandbox](#reach-a-server-in-the-sandbox)
 
 **Reference notes:** [What Grafana shows](#what-grafana-shows) · [Limits](#limits) · [Sandboxes and data](#sandboxes-and-data)
+
+## The full-screen interface
+
+Run `agentlab` with no command. It needs Textual (`pip install '.[tui]'`); without it, or without a terminal, you get
+the help text as before. Every command still works, also while the screen is open.
+
+| Key | Does |
+|---|---|
+| `n` | start an agent: choose the agent, folder, sharing, model and network |
+| `a` | open the highlighted session's agent in a new terminal (in this one if none can be opened) |
+| `r`, or Enter on a request | read a waiting request in full, then approve (`y`), deny (`n`) or skip (Esc) |
+| `s` | stop the highlighted session, keeping or deleting its sandbox |
+| `h` | halt every tool call at once, or resume |
+| `b` | list the lab's sandboxes, delete one (`d`) or the unused ones (`p`) |
+| `g` | open Grafana (while a session with monitoring runs) |
+| `d` | run `doctor` |
+| `q` | quit; sessions keep running |
+
+Move between the lists with Tab. Start, stop, delete and doctor run the matching `agentlab` command, one at a time;
+its output is shown at the bottom. A new request rings the bell and sends a desktop notification. In the request
+dialog, `y` and `n` are ignored for the first moment, so that keys typed earlier cannot decide.
+
+Settings are not edited on this screen. Use `agentlab setup` for the model, and `config` or `lab.json` for the rest. For
+one project only, run one of these in its folder:
+
+```sh
+agentlab project                  # creates the project's settings file if needed, and prints its path
+agentlab config chat --project    # an assistant interviews you and fills it in
+```
+
+Changed sandbox settings give a new sandbox at the next start; work inside the old one is not carried over. See
+[Configure with an LLM](#configure-with-an-llm).
+
+If Docker has left empty folders where Grafana's files belong, starting and stopping replace them
+([troubleshooting](DOCUMENTATION.md#12-troubleshooting)).
 
 ## Agents
 
@@ -369,6 +404,8 @@ A call to an `approval` tool waits up to 45 seconds for your answer and then ret
 
 ## Supervising from a terminal
 
+The [full-screen interface](#the-full-screen-interface) does this on one screen: `r` to review a request, `h` to halt or resume. The commands:
+
 ```sh
 agentlab approve        # reopen the approvals view that `run` shows
 agentlab status
@@ -381,7 +418,7 @@ agentlab resume
 
 When an agent's request needs your approval, the terminal that ran `agentlab run` or `agentlab approve` rings its bell and shows a desktop notification: "claude in my-project asks for notes__write_note". It never shows the call's arguments; read them in the terminal before you answer. `--no-notify` turns the notification off.
 
-It comes from that terminal only: if you pressed Ctrl+C there, run `agentlab approve` again. The first time, macOS may ask whether Terminal can send notifications; without that permission only the bell sounds. On Linux it needs a graphical session and `notify-send`.
+The [full-screen interface](#the-full-screen-interface) notifies in the same way while it is open. Otherwise it comes from that terminal only: if you pressed Ctrl+C there, run `agentlab approve` again, or `agentlab`. The first time, macOS may ask whether Terminal can send notifications; without that permission only the bell sounds. On Linux it needs a graphical session and `notify-send`.
 
 ## Configuration
 

@@ -15,7 +15,7 @@ Linux. The agents get supervised tools from any MCP server you plug into it.
 ## Quick start
 
 ```sh
-pip install .        # once, from the source folder: adds the `agentlab` command
+pip install '.[tui]' # once, from the source folder: adds the `agentlab` command and its full-screen interface
 sbx settings set ssh.agentForwardingEnabled false && sbx daemon restart    # once
 agentlab doctor      # check what is missing and how to fix it
 
@@ -35,6 +35,15 @@ read it and answer. Then try: *"Search OpenAlex for papers on sparse blind sourc
 For local models, `run` turns on model routing in `sbx`, a setting for your whole machine, and restarts the `sbx`
 daemon if no sandbox is running.
 
+## One screen instead of commands
+
+Type `agentlab` alone in a terminal: sessions, waiting requests, recent events and the output of each operation on one
+screen. `n` starts an agent (on the folder you launched from, or another), `a` attaches, `r` reviews a request, `s`
+stops, `h` halts. Quitting leaves the sessions running. See the [guide](docs/GUIDE.md#the-full-screen-interface).
+
+Settings are not edited on that screen. For one project, run `agentlab project` or `agentlab config chat --project` in
+its folder.
+
 ## Before you use it on real work
 
 - **`run` shares the folder you are in with the agent, read and write.** Add `--ro` for read only, `--clone` for a private copy of a Git repository (safest), or `--no-folder`. Review what the agent changed before you run any of it, including hooks and scripts.
@@ -46,6 +55,7 @@ daemon if no sandbox is running.
 
 | Command | Does |
 |---|---|
+| `agentlab` | the full-screen interface |
 | `agentlab run [agent]` | start an agent on this folder (`--ro`, `--clone`, `--no-folder`, `--model`, `--network`) |
 | `agentlab attach <agent>` | open a running agent in this terminal |
 | `agentlab approve` / `status` / `halt` / `resume` | supervise |

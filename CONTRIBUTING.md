@@ -2,11 +2,11 @@
 
 ```sh
 git clone <the repository> && cd agent-lab
-pip install -e .
+pip install -e '.[tui]'                # [tui]: Textual, for the full-screen interface and its tests
 python3 -m unittest discover tests     # offline: no sandbox, container or model is started
 ```
 
-- **Standard library only** at run time. Python 3.10 or later; macOS and Linux.
+- **Standard library only** at run time, except the optional full-screen interface (`agentlab/tui.py`, Textual): nothing else may need it. Python 3.10 or later; macOS and Linux.
 - **Lint:** `pip install ruff && ruff check .` (real errors only; the rules are in `pyproject.toml`). CI runs it.
 - **Live check:** `python3 tests/live_smoke.py` needs `sbx` and runs in a temporary `shell` sandbox. Run it when you change how the lab talks to `sbx`.
 - **Manual tests:** [docs/MANUAL_TESTS.md](docs/MANUAL_TESTS.md) covers what unit tests cannot: real agents, the desktop banner, Grafana by eye.

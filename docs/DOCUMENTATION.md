@@ -50,7 +50,7 @@ Built and run on an Apple Silicon Mac with `sbx` 0.57.0. **Linux:** the code han
 
 | Requirement | Notes |
 |---|---|
-| Python 3.10 or later | Standard library only; `pip` installs the `agentlab` command |
+| Python 3.10 or later | Standard library only, except the full-screen interface (Textual: `pip install '.[tui]'`) |
 | Docker with Compose | For Grafana, Prometheus and the exporter |
 | [Docker Sandboxes](https://docs.docker.com/sandboxes-cli/install/) (`sbx`) | Run `sbx login` once |
 | llama.cpp on port 8080, or Ollama on port 11434 | Must serve the model named in `lab.json` |
@@ -59,7 +59,7 @@ Built and run on an Apple Silicon Mac with `sbx` 0.57.0. **Linux:** the code han
 Install the command once, from the source folder:
 
 ```sh
-pip install .        # or `pip install -e .` to work on the code
+pip install '.[tui]' # or `pip install -e '.[tui]'` to work on the code; without [tui], no full-screen interface
 ```
 
 This adds `agentlab` to that Python. At the first command it creates `~/.agentlab/` for your settings and data, or `AGENTLAB_HOME` if set; `lab.json` in this document is the one there. If the source folder holds data from an earlier version, it is copied there and the originals are left.
@@ -103,6 +103,8 @@ agentlab uninstall                                         # remove what the lab
 
 **What start does, in order:** checks requirements, applies the policy, configures model routing, starts Grafana and opens it, creates or reuses the chosen agent's sandbox, applies network blocks, opens its Terminal, then asks for approvals in the terminal where you ran it. If any step fails, it stops what it had started. Because that terminal stays busy, run `agentlab stop` from another one. Ctrl+C closes only the approvals view; the lab keeps running.
 
+**From one screen:** `agentlab` with no command starts (`n`) and stops (`s`) sessions too, and shows their waiting requests ([guide](GUIDE.md#the-full-screen-interface)). It runs the same `run` and `stop` commands, so the steps above apply, except that approvals are answered on that screen. Quitting it leaves the sessions running.
+
 **First attach:** `sbx` asks whether each new sandbox may reach `localhost:17434`, its model service. Read the question and answer it in that agent's terminal.
 
 **First test:** with the example server, ask an agent *"Search OpenAlex for papers on sparse blind source separation."* The request appears in the `agentlab run` terminal, and Grafana counts it as pending. Answer `y` within 45 seconds and the agent gets the result directly; after that it collects it with `request_status`, and you may have to tell it to.
@@ -120,7 +122,7 @@ To reopen the agent during a session:
 agentlab attach opencode   # the agent you started
 ```
 
-**What stop does:** fetches the commits of a `--clone` session into your repository (the host's remote exists only while the sandbox runs), halts tool calls (or, with other sessions running, cancels this one's requests), stops the sandbox, collects the log, and stops Grafana after the last session. Sandboxes and Grafana data are kept. If something cannot be stopped, it says so; run `agentlab stop` again.
+**What stop does:** fetches the commits of a `--clone` session into your repository (the host's remote exists only while the sandbox runs), halts tool calls (or, with other sessions running, cancels this one's requests), stops the sandbox, collects the log, and stops Grafana after the last session. Sandboxes and Grafana data are kept. If Grafana's files cannot be prepared, `stop` still reads and shuts down its containers, by their Compose project name. If something cannot be stopped, it says so; run `agentlab stop` again.
 
 ### When a sandbox is reused
 
@@ -220,7 +222,7 @@ Example: both OpenAlex tools ask for approval, except that Codex may not search.
 
 ### Approving
 
-Answer in the `agentlab run` terminal, or use commands in any terminal:
+Answer in the `agentlab run` terminal, on the full-screen interface, or with commands in any terminal:
 
 ```sh
 agentlab approve        # reopen the approvals view
@@ -234,9 +236,11 @@ The approvals view shows, for each waiting request, the agent, its folder, the t
 Approve? [y = approve, n = deny, Enter = skip]
 ```
 
-Only `y` approves. Keys typed before the question appeared are discarded. A skipped request stays pending until it expires, and can still be answered with `agentlab approve <id>`. The view ends when the session does; if a question is open at that moment, press Enter. It is the only supervision screen besides Grafana; `agentlab status` lists recent events.
+Only `y` approves. Keys typed before the question appeared are discarded. A skipped request stays pending until it expires, and can still be answered with `agentlab approve <id>`. The view ends when the session does; if a question is open at that moment, press Enter.
 
-When a request first appears, the terminal rings its bell and shows a desktop notification with the agent, project and tool, never the arguments (`--no-notify` turns it off). It comes from the `run` or `approve` terminal only: if you closed the view with Ctrl+C, nothing is notified until you run `agentlab approve` again. macOS may ask once whether Terminal can send notifications; Linux needs a graphical session and `notify-send`.
+On the full-screen interface (`agentlab`), press `r`, or Enter on the request: a dialog shows the same information, and you answer `y` (approve), `n` (deny) or Esc (skip). Nothing opens by itself, and Skip has the focus. `y` and `n` are ignored for the first 0.8 seconds, so that keys typed earlier cannot decide. The other supervision screen is Grafana, which only reads; `agentlab status` lists recent events.
+
+When a request first appears, the terminal rings its bell and shows a desktop notification with the agent, project and tool, never the arguments (`--no-notify` turns it off). It comes from a `run` or `approve` terminal, or from the full-screen interface while it is open (`--no-notify` does not apply there). If you closed all of them, nothing is notified until you open one again. macOS may ask once whether Terminal can send notifications; Linux needs a graphical session and `notify-send`.
 
 The agent's call waits up to 45 seconds for your answer; if you approve in time, it runs and returns its result. Otherwise the agent gets a request ID, and an approved call runs when the same sandbox next calls `request_status` with it. It runs once. Up to 5 requests may be pending per agent.
 
@@ -449,6 +453,7 @@ To reset the audit history, stop the lab and delete `~/.agentlab/state/`. Sessio
 | `This folder may not be shared` | See the refused list in the [guide](GUIDE.md#share-a-folder) |
 | Codex or OpenCode warns about missing OpenAI credentials | Shown at creation. Whether it matters with a local model is not verified |
 | A gateway tool is missing | Check it is in `policy.tools` and not denied; look for `server_failed` in `agentlab status` |
+| `IsADirectoryError` naming a path under `run/monitoring/` | Docker leaves an empty folder where a mounted file has disappeared. `run` and `stop` now replace it. If the folder is not empty, or your version is older: `docker compose -p agentlab-observability down`, delete `~/.agentlab/run/monitoring` (under `AGENTLAB_HOME` if set), then `agentlab stop`. The Docker data volumes are kept |
 | Grafana did not open | Open `http://127.0.0.1:3001/d/agentlab-supervision` yourself |
 | An `egress` entry has no effect | It applies to a new sandbox: `agentlab stop`, then `agentlab run` ([guide](GUIDE.md#give-an-agent-internet-access)) |
 | `mount policy denied`, or an allowed host still refused | `sbx` can get stuck once: `sbx daemon restart` (it stops all sandboxes), then run again |
@@ -479,6 +484,7 @@ rm -r ~/.agentlab        # settings, logs, secrets, audit database
 | File | Role |
 |---|---|
 | `agentlab/cli.py` | The `agentlab` command: its arguments and subcommands |
+| `agentlab/tui.py` | The full-screen interface (needs Textual); slow actions run the command as a child process |
 | `agentlab/session.py` | Start, stop, attach |
 | `agentlab/configure.py` | `config apply`, `config ask` and the `config chat` conversation |
 | `agentlab/sessionlog.py` | Collects and writes the session log |
@@ -501,6 +507,8 @@ rm -r ~/.agentlab        # settings, logs, secrets, audit database
 ```sh
 python3 -m unittest discover tests
 ```
+
+The tests of the full-screen interface (`tests/test_tui.py`) are mostly skipped without Textual: install with `pip install -e '.[tui]'` to run them all.
 
 `python3 tests/live_smoke.py` runs a live check in a temporary `shell` sandbox: network refusal, tool reload and approvals. It uses a copy of the lab and removes the sandbox afterwards.
 

@@ -1,5 +1,6 @@
 """The `agentlab` command: run agents in Docker Sandboxes under your approvals."""
 import argparse
+import importlib.util
 import json
 import os
 import subprocess
@@ -41,6 +42,7 @@ def parser():
     stop.add_argument("--all", action="store_true", help="stop every session")
     stop.add_argument("--remove", action="store_true",
                       help="also delete their sandboxes and the work inside them; with --all, every sandbox of the lab")
+    stop.add_argument("--session", help=argparse.SUPPRESS)
 
     attach = command(commands, "attach", "Open the running agent in this terminal")
     attach.add_argument("agent", choices=settings.AGENTS)
@@ -94,7 +96,10 @@ def dispatch(args):
     paths.prepare(settings.PATH)
     settings.upgrade()
     name = args.command
-    if name == "sandboxes":
+    if name is None:
+        from agentlab import tui
+        tui.run()
+    elif name == "sandboxes":
         if args.action == "ls":
             session.list_sandboxes()
         elif args.action == "prune":
@@ -118,7 +123,8 @@ def dispatch(args):
                       share=None if args.no_folder else "clone" if args.clone else "ro" if args.ro else "rw")
         session.approvals_here(manifest, notify=not args.no_notify)
     elif name == "stop":
-        session.stop(remove=args.remove, everything=args.all, folder=os.path.realpath(os.getcwd()))
+        session.stop(remove=args.remove, everything=args.all, folder=os.path.realpath(os.getcwd()),
+                     session_id=args.session)
     elif name == "attach":
         session.attach(args.agent, args.session, os.path.realpath(os.getcwd()))
     elif name == "approve" and not args.id:
@@ -146,10 +152,19 @@ def dispatch(args):
     else:
         configure.apply()
 
+def screen_available():
+    """The TUI needs a terminal, and Textual, which is an optional dependency."""
+    if not all(getattr(stream, "isatty", lambda: False)() for stream in (sys.stdin, sys.stdout)):
+        return False
+    if importlib.util.find_spec("textual"):
+        return True
+    print("For the full-screen interface: pip install 'agentlab[tui]' (from the source folder: pip install '.[tui]')\n")
+    return False
+
 def main(argv=None):
     top = parser()
     args = top.parse_args(argv)
-    if not args.command:
+    if not args.command and not screen_available():
         top.print_help()
         return
     try:
