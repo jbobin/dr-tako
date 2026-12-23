@@ -1,3 +1,8 @@
+<p align="center">
+  <img src="docs/agentlab-octopus.png" width="240"
+       alt="Agent Lab's symbol: an octopus in a lab coat supervising a small robot in a sandbox">
+</p>
+
 # Agent Lab
 
 Coding agents (Claude Code, Codex, OpenCode, Copilot, Cursor) or a plain shell in Docker Sandboxes, with a

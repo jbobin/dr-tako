@@ -387,6 +387,7 @@ def change_server(name, server, modes, expected):
             for mode, names in overrides.items():
                 overrides[mode] = [tool for tool in names if tool in policy["tools"]]
         settings.save(document)
+        lab.cancel_server(name)
         record("supervisor", "config_applied", {"server": name, "removed": server is None,
                                                 "tools": modes or {}, "definition": server})
         apply_live(document)

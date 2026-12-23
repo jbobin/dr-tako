@@ -27,6 +27,9 @@
 - CeCILL 2.1 license, test workflow.
 
 ### Fixed
+- `sandboxes rm` (and the delete button) fetches a clone's commits first and keeps the sandbox if that fails; `prune` also does so for clones asked for in the settings.
+- A tool call that waited behind another one is checked again when it is sent: halt, stop, a changed permission or a replaced server now refuse it.
+- A read-only folder inside a writable one, which the agent could get around, and folders overlapping a clone are refused.
 - A plain `run` no longer replaces a `:clone` or `:ro` of the current folder, set in `lab.json` or the project file, with a read and write share. `--rw` asks for that explicitly.
 - Empty folders left by Docker where Grafana's files belong no longer block `run` and `stop`, and `stop` shuts the containers down even when those files cannot be prepared.
 

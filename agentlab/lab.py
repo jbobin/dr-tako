@@ -27,6 +27,7 @@ MAX_APPROVAL_ARGS = 8000   # a supervisor must be able to read what they approve
 MAX_LOGGED_ARGS = 2000
 APPROVAL_WAIT = 45         # seconds a call waits for your answer before the agent gets a request id instead
 CLOSING = threading.Event()  # set when sbx closes the connection: nothing approved later may run
+WAITING = "('pending','approved','queued')"  # not yet sent to a server
 NEW_COLUMNS = ("tool TEXT", "args TEXT", "agent TEXT", "decided REAL")
 
 def _tool(name, description, **properties):
@@ -105,11 +106,19 @@ def expire(c, policy):
         event(c, "policy", "expired", {"id": row["id"]})
 
 def cancel_pending(c, reason=None):
-    rows = c.execute("SELECT id FROM requests WHERE status IN ('pending','approved')").fetchall()
-    c.execute("UPDATE requests SET status='cancelled' WHERE status IN ('pending','approved')")
+    rows = c.execute(f"SELECT id FROM requests WHERE status IN {WAITING}").fetchall()
+    c.execute(f"UPDATE requests SET status='cancelled' WHERE status IN {WAITING}")
     if reason:
         for row in rows:
             event(c, "policy", "cancelled", {"id": row["id"], "reason": reason})
+
+def cancel_server(name):
+    """Cancel what waits for one server's tools: it was changed or removed. Server names have no SQL wildcards."""
+    with database() as c:
+        rows = c.execute(f"SELECT id FROM requests WHERE status IN {WAITING} AND tool LIKE ?", (name + "__%",))
+        for row in rows.fetchall():
+            c.execute("UPDATE requests SET status='cancelled' WHERE id=?", (row["id"],))
+            event(c, "policy", "cancelled", {"id": row["id"], "reason": "server changed"})
 
 def snapshot():
     with database() as c:
@@ -152,10 +161,65 @@ def _record(c, tool, args, session, revision, **outcome):
     event(c, "agent", tool, {"revision": revision, "session": session,
                              "arguments": json.dumps(args)[:MAX_LOGGED_ARGS], **outcome})
 
-def _run(pool, tool, args):
-    server, name = tool.split("__", 1)
+class Refused(Exception):
+    """Permission was lost while the call waited. Not the server's fault, so the pool keeps it."""
+
+STALE = "the server changed: stop and start the session"
+
+def _stale(pool, server):
+    """Is the server this process started no longer the one in lab.json? Then today's permissions are not for it."""
     try:
-        answer = pool.use(server, lambda upstream: upstream.call(name, args))
+        current = json.loads(settings.PATH.read_text(encoding="utf-8"))["servers"].get(server)
+    except (OSError, ValueError, KeyError, AttributeError):
+        return True
+    return current != pool.commands.get(server)
+
+def _stopping(session):
+    for path in (paths.RUN / "sessions").glob("*.json"):
+        try:
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            if manifest.get("stopping") and any(r["name"] == session for r in manifest["resources"]):
+                return True
+        except (OSError, ValueError, KeyError):
+            continue
+    return False
+
+def _refusal(c, pool, tool, session, agent, request):
+    """Why a call may not be sent now, or None."""
+    _, policy = current_policy(c)
+    mode = effective_mode(policy, tool, agent) if tool in policy["tools"] else "deny"
+    if CLOSING.is_set() or _stopping(session):
+        return "the sandbox is stopping"
+    if c.execute("SELECT halted FROM state").fetchone()[0]:
+        return "the lab is halted"
+    if mode == "deny":
+        return "denied by policy"
+    if request is None and mode != "allow":
+        return "the permission changed: call again"
+    if request and c.execute("SELECT status FROM requests WHERE id=?", (request,)).fetchone()[0] != "queued":
+        return "the call was cancelled"
+    if _stale(pool, tool.split("__", 1)[0]):
+        return STALE
+
+def _run(pool, tool, args, session, agent, request=None):
+    server, name = tool.split("__", 1)
+
+    def send(upstream):
+        # Inside the pool's lock and with the server started: nothing else is waited for before the call goes.
+        with database() as c:
+            reason = _refusal(c, pool, tool, session, agent, request)
+            if request and not reason:
+                c.execute("UPDATE requests SET status='running' WHERE id=?", (request,))
+        if reason:
+            raise Refused(reason)
+        return upstream.call(name, args)
+
+    try:
+        if _stale(pool, server):  # do not even start the old one
+            raise Refused(STALE)
+        answer = pool.use(server, send)
+    except Refused as error:
+        return {"error": str(error)}, {"error": str(error), "refused": True}
     except ValueError as error:
         return {"error": str(error)}, {"error": str(error)[:300]}
     size = len(json.dumps(answer))
@@ -189,7 +253,8 @@ def external(tool, args, pool, session, agent):
     if mode == "approval":
         return _wait(request, pool, session, agent, policy["approval_ttl_seconds"])
     # Outside the transaction: an upstream call must not lock the database.
-    result, outcome = _run(pool, tool, args)
+    result, outcome = _run(pool, tool, args, session, agent)
+    outcome.pop("refused", None)
     with database() as c:
         _record(c, tool, args, session, revision, **outcome)
     return result
@@ -221,11 +286,12 @@ def _collect(request, pool, session, agent):
         if effective_mode(policy, row["tool"], agent) == "deny" or c.execute("SELECT halted FROM state").fetchone()[0]:
             c.execute("UPDATE requests SET status='cancelled' WHERE id=?", (request,))
             return {"id": request, "tool": row["tool"], "status": "cancelled"}
-        c.execute("UPDATE requests SET status='running' WHERE id=?", (request,))
+        c.execute("UPDATE requests SET status='queued' WHERE id=?", (request,))  # "running" once it is sent
     tool, args = row["tool"], json.loads(row["args"])
-    result, outcome = _run(pool, tool, args)
+    result, outcome = _run(pool, tool, args, session, agent, request)
+    status = "cancelled" if outcome.pop("refused", False) else "failed" if "error" in outcome else "done"
     with database() as c:
-        c.execute("UPDATE requests SET status=? WHERE id=?", ("failed" if "error" in outcome else "done", request))
+        c.execute("UPDATE requests SET status=? WHERE id=?", (status, request))
         _record(c, tool, args, session, revision, id=request, **outcome)
     return result
 
@@ -270,7 +336,7 @@ def decide(request, approve):
 def cancel_session(session):
     """Cancel what one sandbox is waiting for, leaving the others."""
     with database() as c:
-        rows = c.execute("SELECT id FROM requests WHERE status IN ('pending','approved') AND session=?",
+        rows = c.execute(f"SELECT id FROM requests WHERE status IN {WAITING} AND session=?",
                          (session,)).fetchall()
         for row in rows:
             c.execute("UPDATE requests SET status='cancelled' WHERE id=?", (row["id"],))

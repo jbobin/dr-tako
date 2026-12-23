@@ -166,6 +166,18 @@ def shared_folder(entry, servers):
             raise ValueError(refuse + " (it overlaps the lab, its Python or a gateway server).")
     return str(path), access
 
+def check_overlaps(folders, where):
+    """An agent has root in its sandbox: it can rename the writable folder above a read-only one and put its own in
+    its place, so that one protects nothing. A clone's repository may not be shared a second way either. A writable
+    folder inside a read-only one is fine."""
+    for index, (path, access) in enumerate(folders):
+        for other_index, (other, other_access) in enumerate(folders):
+            if index == other_index or not inside(Path(path), Path(other)):
+                continue
+            if "clone" in (access, other_access) or (access, other_access) == ("ro", "rw"):
+                raise ValueError(f"{where}: {path}:{access} and {other}:{other_access} overlap. A read-only folder "
+                                 "inside a writable one is not protected, and a clone may not overlap another folder.")
+
 def validate_sandbox(agent, box, servers):
     where = f"sandboxes.{agent}"
     _exact(box, SANDBOX_FIELDS, where)
@@ -198,8 +210,7 @@ def validate_sandbox(agent, box, servers):
             raise ValueError(f"{where}: {rule} is both allowed and blocked.")
     if not isinstance(box["folders"], list) or len(box["folders"]) > 8:
         raise ValueError(f"{where}.folders must list at most 8 folders.")
-    for entry in box["folders"]:
-        shared_folder(entry, servers)
+    check_overlaps([shared_folder(entry, servers) for entry in box["folders"]], f"{where}.folders")
     clones = [entry for entry in box["folders"] if entry.endswith(":clone")]
     if len(clones) > 1 or (clones and box["folders"][0] != clones[0]):
         raise ValueError(f"{where}.folders: at most one folder may be a :clone, and it must come first.")

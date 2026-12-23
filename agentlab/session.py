@@ -195,6 +195,9 @@ def create_sandbox(agent, box, servers, manifest, origin):
     if name not in known:
         save_known(known + [name])
     before = origins()
+    # What is really shared as a clone, wherever it was asked for: deleting the sandbox must fetch from it first.
+    first = (box["folders"] or [""])[0]
+    origin = {**origin, "clone": first.rsplit(":", 1)[0] if first.endswith(":clone") else None}
     write_json(RUN / "origins.json", {**before, name: origin})
     if not exists:
         for other, was in before.items():
@@ -464,14 +467,33 @@ def unused_sandboxes():
     return {name: made.get(name) for name in known_sandboxes()
             if name not in busy and not (made.get(name) and current(name, made[name]))}
 
+def clone_of(name, origin):
+    """The repository a sandbox has a private clone of, or None."""
+    if not origin:
+        return None
+    if "clone" in origin:
+        return origin["clone"]
+    # Recorded by an earlier version: the flag, else the settings, if they still give this sandbox.
+    if origin.get("share") == "clone" and origin.get("project"):
+        return origin["project"]
+    try:
+        box = chosen_box(settings.load(), origin["agent"], origin["model"], origin["network"],
+                         origin["project"], origin.get("asked", origin["share"]))
+    except (KeyError, OSError, ValueError):
+        return None
+    first = (box["folders"] or [""])[0]
+    same = sandboxes.resource_name(origin["agent"], box) == name
+    return first.rsplit(":", 1)[0] if same and first.endswith(":clone") else None
+
 def keep_unfetched_clones(names):
     """Fetch the commits of clones about to be deleted. Returns (names safe to delete, names kept)."""
     made, safe, kept = origins(), [], []
     for name in names:
-        origin = made.get(name)
-        if origin and origin.get("share") == "clone" and origin.get("project"):
-            record = {"name": name, "box": {"folders": [f"{origin['project']}:clone"]}}
+        repository = clone_of(name, made.get(name))
+        if repository:
+            record = {"name": name, "box": {"folders": [f"{repository}:clone"]}}
             if fetch_clones({"resources": [record]}):
+                sandboxes.cli("sbx", "stop", name, check=False, capture=True, timeout=180)  # fetching started it
                 kept.append(name)
                 continue
         safe.append(name)
@@ -548,17 +570,23 @@ def uninstall(yes=False):
         sys.exit(1)
 
 def remove_named(names):
-    """Delete some of the lab's sandboxes, never any other."""
-    known = known_sandboxes()
-    unknown = [name for name in names if name not in known]
-    if unknown:
-        raise ValueError(f"Not a sandbox of this lab: {', '.join(unknown)}")
-    busy = sandbox_names(sessions()) & set(names)
-    if busy:
-        raise ValueError(f"In use by a running session: {', '.join(busy)}. Run `agentlab stop` first.")
-    errors = []
-    remove_sandboxes(errors, names)
-    print("\n".join(errors) or f"Removed {len(names)} sandbox(es).")
+    """Delete some of the lab's sandboxes, never any other, after fetching the commits of clones."""
+    with lab_lock():
+        known = known_sandboxes()
+        unknown = [name for name in names if name not in known]
+        if unknown:
+            raise ValueError(f"Not a sandbox of this lab: {', '.join(unknown)}")
+        busy = sandbox_names(sessions()) & set(names)
+        if busy:
+            raise ValueError(f"In use by a running session: {', '.join(busy)}. Run `agentlab stop` first.")
+        safe, kept = keep_unfetched_clones(names)
+        errors = []
+        remove_sandboxes(errors, safe)
+        errors.extend(f"kept {name}: its clone's commits could not be fetched. To discard them: "
+                      f"sbx rm --force {name}, then `agentlab sandboxes rm {name}` again." for name in kept)
+        print("\n".join(errors) or f"Removed {len(safe)} sandbox(es).")
+        if errors:
+            sys.exit(1)
 
 # --- stop -------------------------------------------------------------------
 
@@ -666,6 +694,8 @@ def _stop(manifest, remove=False):
             errors.append(f"{label}: {type(error).__name__}: {error}"[:500])
             return None
 
+    # Marked first: from now on no call of this session is sent, even one authorised a moment ago.
+    step("mark stopping", lambda: (manifest.update(stopping=True), save_manifest(manifest)))
     # With other sessions running, only this sandbox's requests are cancelled; the last one halts the lab.
     if others:
         step("cancel requests", lambda: [lab.cancel_session(name) for name in names])
@@ -673,8 +703,6 @@ def _stop(manifest, remove=False):
         halt_for_stop(errors)
 
     def end_netwatch():
-        manifest["stopping"] = True
-        save_manifest(manifest)
         with netwatch_lock(manifest["id"]):  # wait for a sample in progress; no new one can start
             for name in names:
                 (lab.STATE / "network" / f"{name}.json").unlink(missing_ok=True)

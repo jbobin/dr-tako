@@ -163,8 +163,8 @@ class Sandboxes(Dialog):
         def answered(answer):
             if answer:
                 self.dismiss(["sandboxes", "rm", name])
-        self.app.push_screen(Choice(f"Delete {name}?\nThe work inside it is lost, including commits of a clone that "
-                                    "were not fetched.", ("delete", "Delete")), answered)
+        self.app.push_screen(Choice(f"Delete {name}?\nThe work inside it is lost. The commits of a clone are "
+                                    "fetched first; if that fails, the sandbox is kept.", ("delete", "Delete")), answered)
 
     def action_prune(self):
         def answered(answer):

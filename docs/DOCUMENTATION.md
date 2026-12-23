@@ -129,7 +129,7 @@ agentlab attach opencode   # the agent you started
 
 ### When a sandbox is reused
 
-A sandbox's name is derived from the data folder and that agent's settings, including the shared folders, so each project has its own. The same settings reuse the same sandbox and its contents. Changing any setting, or using another `AGENTLAB_HOME`, creates a **new** sandbox, which asks the model question again. Old ones remain until you delete them: `agentlab sandboxes ls` lists them, `agentlab sandboxes rm <name>` deletes one, `agentlab sandboxes prune` deletes every one that no session and no settings use any more (it asks first; `--yes` skips the question), and `agentlab stop --all --remove` deletes all. Clones whose commits cannot be fetched into your repository are never deleted by any of them.
+A sandbox's name is derived from the data folder and that agent's settings, including the shared folders, so each project has its own. The same settings reuse the same sandbox and its contents. Changing any setting, or using another `AGENTLAB_HOME`, creates a **new** sandbox, which asks the model question again. Old ones remain until you delete them: `agentlab sandboxes ls` lists them, `agentlab sandboxes rm <name>` deletes one, `agentlab sandboxes prune` deletes every one that no session and no settings use any more (it asks first; `--yes` skips the question), and `agentlab stop --all --remove` deletes all. Before deleting a sandbox that has a clone, each of these fetches its commits, and keeps it if that fails; to discard them on purpose, run `sbx rm --force <name>`, then `agentlab sandboxes rm <name>`. For a sandbox made by an earlier version from a `:clone` setting that has changed since, the clone cannot be traced: fetch from it yourself before deleting it.
 
 ### Agent images
 
@@ -260,7 +260,9 @@ agentlab halt
 agentlab resume
 ```
 
-Halt cancels waiting requests and refuses every tool call. It does not stop a sandbox or a call already running.
+Halt cancels waiting requests and refuses every tool call. It does not stop a sandbox, and a call already sent to a server cannot be recalled.
+
+A call can wait behind another one for the same sandbox. Permission is therefore checked again at the moment it is sent: it is refused if the lab was halted, its session is stopping, the tool's mode no longer permits it, its request was cancelled, or its server is no longer the one in `lab.json`.
 
 `agentlab stop` halts too, and the next start resumes automatically. A halt **you** made stays until you run `resume`, and `agentlab run` will refuse to start.
 
@@ -288,6 +290,8 @@ A new `egress` entry applies to a **new** sandbox, not to a running one (the set
 
 Besides the current folder, `folders` entries share more: absolute paths ending in `:ro`, `:rw` or `:clone`. The [guide](GUIDE.md#share-a-folder) shows how to share one, what is refused (the refused list is there too) and the risk of `:rw`; [clones](GUIDE.md#work-on-a-clone) and the [scratch-folder setup](GUIDE.md#test-a-project-from-a-scratch-folder) have their own sections. The scratch folder that `sbx` needs when every share is `:ro` is in `~/.agentlab/run/workspaces/` and is not deleted by `agentlab stop --remove`.
 
+Two entries may not overlap in a way that defeats one of them: a read-only folder inside a writable one (the agent can rename a folder above it and put its own in its place), or anything overlapping a clone. A writable folder inside a read-only one is allowed. This also applies to the current folder, which `run` adds to the list.
+
 ### Added while running
 
 `agentlab grant folder|host` (buttons on the full-screen interface) uses `sbx mount` and `sbx policy allow network` on
@@ -307,6 +311,8 @@ The gateway puts any stdio MCP server under the lab's policy, approval and audit
 ### Adding one
 
 The [guide](GUIDE.md#mcp-servers) describes the OpenAlex example server, the steps to add another, and a GitHub example. Tools are named `<server>__<tool>`, and an agent only sees tools that are not denied for it.
+
+A running sandbox keeps the server program it started with. If that definition in `lab.json` is changed or removed and not reloaded (a failed reload, or `config apply` after a hand edit), its calls are refused until the session is stopped and started. Changing or removing a server in the full-screen interface also cancels its waiting requests. Changes inside the server's own code or secrets file are not detected.
 
 ### Secrets
 
