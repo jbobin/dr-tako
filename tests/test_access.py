@@ -94,7 +94,8 @@ class Grants(Running):
         self.start()
         session.grant("host", "pypi.org:443")
         with patch.object(session.grants, "remove", side_effect=ValueError("still there")):
-            session.stop()
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                session.stop()
         self.assertEqual(self.granted(), ["pypi.org:443"])
         session.stop()
         self.assertEqual(session.sessions(), [])

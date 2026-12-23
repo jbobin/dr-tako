@@ -32,7 +32,7 @@ def check(kind, value, record, granted, servers):
     if rule in added or rule in open_already:
         raise ValueError(f"{rule} is already open to this sandbox.")
     denied = [host for r in rules if r["decision"] == "deny" for host in r["resources"] if host != "**"]
-    for pattern in [*denied, *box["block"]]:
+    for pattern in [*denied, *settings.block_rules(box["block"])]:
         if sandboxes.covers(pattern.lower(), rule):
             raise ValueError(f"{rule} stays blocked: the sandbox denies {pattern}, and a deny rule wins.")
     return rule

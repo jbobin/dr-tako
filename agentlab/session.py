@@ -2,6 +2,7 @@
 import contextlib
 import copy
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -134,13 +135,20 @@ def run_compose(target, env):
         return result
     return compose
 
+def project_name():
+    """Grafana's containers and volumes: one set per data folder. The usual folder keeps the name it always had."""
+    name = "agentlab-observability"
+    if paths.HOME.resolve() == (Path.home() / ".agentlab").resolve():
+        return name
+    return f"{name}-{hashlib.sha256(str(paths.HOME).encode()).hexdigest()[:8]}"
+
 def compose_runner(grafana):
     env = monitoring_env(grafana)
-    return run_compose(["-f", str(RUN / "monitoring" / "compose.yaml")], env)
+    return run_compose(["-p", project_name(), "-f", str(RUN / "monitoring" / "compose.yaml")], env)
 
 def compose_by_name():
     """Enough to read and stop containers that exist, when the stack's files cannot be prepared."""
-    return run_compose(["-p", "agentlab-observability"], sandboxes.environment())
+    return run_compose(["-p", project_name()], sandboxes.environment())
 
 def monitoring_up(grafana):
     compose = compose_runner(grafana)
@@ -536,7 +544,7 @@ def uninstall(yes=False):
         print("This will:\n"
               f"  - stop {len(running)} running session(s)\n"
               f"  - delete {len(known)} sandbox(es) of the lab and the work inside them (clone commits are fetched first)\n"
-              "  - delete the Grafana and Prometheus Docker volumes (shared by every data folder: dashboards, history)\n"
+              "  - delete the Grafana and Prometheus Docker volumes of this data folder (dashboards, history)\n"
               f"  - remove {len(lab_providers)} sbx model provider(s) starting `agentlab-`: {', '.join(lab_providers) or 'none'}\n"
               f"It keeps {paths.HOME} (settings, logs, secrets) and your other sbx settings.")
         if not confirmed("Go ahead?", yes):
@@ -620,6 +628,8 @@ def stop(remove=False, everything=False, folder=None, session_id=None):
                 remove_sandboxes(errors, safe)
                 errors.extend(f"kept {name}: its clone's commits could not be fetched" for name in kept)
                 print("\n".join(errors) or "Removed the lab's sandboxes.")
+                if errors:
+                    raise ValueError("Some sandboxes were not removed.")
             return []
         if session_id:
             chosen = [m for m in running if m["id"] == session_id]
@@ -631,13 +641,17 @@ def stop(remove=False, everything=False, folder=None, session_id=None):
                              "Run this from a project's folder, or use `agentlab stop --all`.")
         if len(chosen) == len(running):
             halt_for_stop([])  # no call may run while the sandboxes are going down
-        reports = [_stop(manifest, remove) for manifest in chosen]
+        incomplete = []
+        reports = [_stop(manifest, remove, incomplete) for manifest in chosen]
         if everything and remove:
             safe, kept = keep_unfetched_clones([n for n in known_sandboxes() if n not in sandbox_names(sessions())])
             errors = []
             remove_sandboxes(errors, safe)
             errors.extend(f"kept {name}: its clone's commits could not be fetched" for name in kept)
             print("\n".join(errors), end="" if not errors else "\n")
+            incomplete += errors
+        if incomplete:
+            raise ValueError("Stop is incomplete: see the notes above.")
         return reports
 
 def halt_for_stop(errors):
@@ -682,7 +696,8 @@ def fetch_clones(manifest):
             print(f"The clone of {repository} has no new commits.")
     return failed
 
-def _stop(manifest, remove=False):
+def _stop(manifest, remove=False, incomplete=None):
+    """Stop one session and write its log. What could not be done is added to `incomplete`."""
     errors = manifest["errors"]
     others = [other for other in sessions() if other["id"] != manifest["id"]]
     names = sorted(sandbox_names([manifest]))
@@ -737,6 +752,9 @@ def _stop(manifest, remove=False):
     if remove and not set(names) & set(known_sandboxes()):
         manifest["grants"] = []  # deleted with the sandbox
     report = sessionlog.write(LOGS / manifest["id"], manifest, entries, missing, time.time())
+    if incomplete is not None and (still_running or not grafana_down or manifest.get("grants")
+                                   or (remove and set(names) & set(known_sandboxes()))):
+        incomplete.append(manifest["id"])
     if still_running or not grafana_down or manifest.get("grants"):
         save_manifest(manifest)
         print(f"Stop is incomplete; run `agentlab stop` again. Log so far: {report}", file=sys.stderr)

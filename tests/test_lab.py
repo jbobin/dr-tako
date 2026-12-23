@@ -944,7 +944,8 @@ class CloneSessions(Session):
     def test_an_unfetched_clone_is_never_removed(self):
         repo, name = self.clone_session()
         self.fake.fail_fetch = True
-        session.stop(remove=True)
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            session.stop(remove=True)
         self.assertIn(name, self.fake.states)  # still there, stopped
         self.assertEqual(self.fake.states[name], "stopped")
         self.assertIn(name, session.known_sandboxes())
@@ -1033,7 +1034,8 @@ class Housekeeping(Session):
         (repo / ".git").mkdir(parents=True)
         stale = self.stale(share="clone", project=str(repo))
         self.fake.fail_fetch = True
-        session.stop(remove=True, everything=True)
+        with self.assertRaisesRegex(ValueError, "not removed"):
+            session.stop(remove=True, everything=True)
         self.assertIn(stale, self.fake.states)
 
     def providers(self, **entries):

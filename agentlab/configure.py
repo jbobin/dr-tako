@@ -15,6 +15,10 @@ from agentlab import session
 from agentlab import settings
 
 def apply_live(document):
+    with session.lab_lock():  # it rewrites session records, which a start or a stop also writes
+        return _apply_live(document)
+
+def _apply_live(document):
     """Apply what can change while running: permissions now, Grafana if it is up."""
     with lab.database() as c:
         policy_revision, _ = lab.current_policy(c)
@@ -390,7 +394,7 @@ def change_server(name, server, modes, expected):
         lab.cancel_server(name)
         record("supervisor", "config_applied", {"server": name, "removed": server is None,
                                                 "tools": modes or {}, "definition": server})
-        apply_live(document)
+        _apply_live(document)  # the lock is already held
         notes, states = [], sandboxes.states()
         for sandbox in sorted(session.sandbox_names(session.sessions())):
             if states.get(sandbox) == "running":

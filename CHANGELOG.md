@@ -27,6 +27,12 @@
 - CeCILL 2.1 license, test workflow.
 
 ### Fixed
+- Settings and session records are written in one step, so none is ever read half-written.
+- Hosts and ports are compared in one spelling (`PyPI.org.:0443` is `pypi.org:443`); a malformed `ports` gives a message.
+- A sandbox can have 16 requests in progress; an upstream server has 60 seconds in all.
+- `stop` exits with an error when something did not stop or could not be removed.
+- Each data folder has its own Grafana stack; `~/.agentlab` keeps its name and history. Stop sessions of other folders before upgrading.
+- Monitoring reads only new audit events at each scrape.
 - `sandboxes rm` (and the delete button) fetches a clone's commits first and keeps the sandbox if that fails; `prune` also does so for clones asked for in the settings.
 - A tool call that waited behind another one is checked again when it is sent: halt, stop, a changed permission or a replaced server now refuse it.
 - A read-only folder inside a writable one, which the agent could get around, and folders overlapping a clone are refused.

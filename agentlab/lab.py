@@ -23,6 +23,8 @@ STATE = paths.STATE
 DB = STATE / "lab.sqlite"
 PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 MAX_PENDING = 5            # gateway approvals waiting, per agent
+MAX_CALLS = 16             # requests of one sandbox being worked on at once
+MAX_MESSAGE = 65536        # bytes of one message from the sandbox
 MAX_APPROVAL_ARGS = 8000   # a supervisor must be able to read what they approve
 MAX_LOGGED_ARGS = 2000
 APPROVAL_WAIT = 45         # seconds a call waits for your answer before the agent gets a request id instead
@@ -58,6 +60,8 @@ def database():
         for column in NEW_COLUMNS:
             if column.split()[0] not in present:
                 conn.execute(f"ALTER TABLE requests ADD COLUMN {column}")
+        conn.execute("CREATE INDEX IF NOT EXISTS requests_status ON requests(status)")
+        conn.execute("CREATE INDEX IF NOT EXISTS requests_session ON requests(session)")
         stored = conn.execute("SELECT revision, document FROM policy WHERE id=1").fetchone()
         if not stored:
             conn.execute("INSERT INTO policy VALUES(1,1,?)", (json.dumps(settings.load()["policy"]),))
@@ -449,10 +453,26 @@ def mcp(label=None, agent=None):
         with output:
             print(json.dumps(response), flush=True)
 
-    try:
-        for line in sys.stdin.buffer:
-            if len(line) > 65536:
+    def lines(stream):
+        while line := stream.readline(MAX_MESSAGE + 1):
+            if len(line) <= MAX_MESSAGE:
+                yield line
                 continue
+            while line and not line.endswith(b"\n"):  # skip the rest without holding it
+                line = stream.readline(MAX_MESSAGE + 1)
+
+    def refuse(message):
+        reason = "too many calls are in progress: wait for one to finish"
+        response = {"jsonrpc": "2.0", "id": message["id"]}
+        if message["method"] == "tools/call":
+            response["result"] = {"content": [{"type": "text", "text": json.dumps({"error": reason})}], "isError": True}
+        else:
+            response["error"] = {"code": -32000, "message": reason}
+        with output:
+            print(json.dumps(response), flush=True)
+
+    try:
+        for line in lines(sys.stdin.buffer):
             try:
                 message = json.loads(line)
             except ValueError:
@@ -463,6 +483,9 @@ def mcp(label=None, agent=None):
                 answer(message)
                 continue
             workers = [worker for worker in workers if worker.is_alive()]
+            if len(workers) >= MAX_CALLS:
+                refuse(message)
+                continue
             workers.append(threading.Thread(target=answer, args=(message,)))
             workers[-1].start()
     finally:

@@ -98,6 +98,8 @@ class Server(Upstream):
         deadline = time.monotonic() + TIMEOUT
         while True:
             try:
+                if time.monotonic() > deadline:  # a server that keeps talking never leaves the queue empty
+                    raise queue.Empty
                 line = self.lines.get(timeout=max(0.01, deadline - time.monotonic()))
                 if not line:
                     raise ValueError("The server stopped or sent an oversized message.")
@@ -153,32 +155,48 @@ class Remote(Upstream):
         with self._open(message):
             pass
 
-    def _messages(self, response):
+    @staticmethod
+    def _pieces(response, deadline):
+        """The body as it arrives. read1 returns what there is, so a trickle cannot outlast the deadline."""
+        size = 0
+        while piece := response.read1(65536):
+            size += len(piece)
+            if size > 2 * MAX_LINE:
+                raise ValueError("The server sent too much.")
+            yield piece
+            if time.monotonic() > deadline:
+                break
+        if time.monotonic() > deadline:
+            raise ValueError("The server did not answer in time.")
+
+    def _messages(self, response, deadline):
         """The JSON-RPC messages of one answer: a JSON body, or an event stream."""
         if "text/event-stream" not in response.headers.get("Content-Type", ""):
-            raw = response.read(MAX_LINE + 1)
-            if len(raw) > MAX_LINE:
-                raise ValueError("The server sent an oversized message.")
+            raw = bytearray()
+            for piece in self._pieces(response, deadline):
+                raw += piece
+                if len(raw) > MAX_LINE:
+                    raise ValueError("The server sent an oversized message.")
             yield json.loads(raw)
             return
-        deadline, size, data = time.monotonic() + TIMEOUT, 0, []
-        while line := response.readline(MAX_LINE + 1):
-            size += len(line)
-            if size > 2 * MAX_LINE or time.monotonic() > deadline:
-                raise ValueError("The server sent too much or did not answer in time.")
-            text = line.decode("utf-8").rstrip("\r\n")
-            if text.startswith("data:"):
-                data.append(text[5:])
-            elif not text and data:
-                yield json.loads("\n".join(data))
-                data = []
+        data, rest = [], b""
+        for piece in self._pieces(response, deadline):
+            *lines, rest = (rest + piece).split(b"\n")
+            for line in lines:
+                text = line.decode("utf-8").rstrip("\r")
+                if text.startswith("data:"):
+                    data.append(text[5:])
+                elif not text and data:
+                    yield json.loads("\n".join(data))
+                    data = []
 
     def request(self, method, params):
         self.index += 1
+        deadline = time.monotonic() + TIMEOUT
         try:
             with self._open({"jsonrpc": "2.0", "id": self.index, "method": method, "params": params}) as response:
                 self.session = response.headers.get("Mcp-Session-Id") or self.session
-                for message in self._messages(response):
+                for message in self._messages(response, deadline):
                     if not isinstance(message, dict):
                         continue
                     if "method" in message:

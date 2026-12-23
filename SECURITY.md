@@ -12,6 +12,6 @@ Only the latest release.
 
 ## Reporting a vulnerability
 
-Please do not open a public issue. Report it privately to <reporting contact>, with the steps to reproduce it and the version (`agentlab --version`). If the repository is on GitHub, use its "Report a vulnerability" button.
+Please do not open a public issue. Report it privately with the **Report a vulnerability** button, under the **Security** tab of [jbobin/agent-lab](https://github.com/jbobin/agent-lab/security), with the steps to reproduce it and the version (`agentlab --version`).
 
 The most useful reports are ways for an agent inside a sandbox to approve its own request, reach Grafana or the lab's files, make the lab run a command you did not list, or read a secret.

@@ -2,9 +2,9 @@
 from collections import Counter
 from datetime import datetime, timezone
 import json
-import os
 
 from agentlab import lab
+from agentlab import paths
 from agentlab import sandboxes
 
 def iso(stamp):
@@ -14,9 +14,7 @@ def entry(stamp, source, **data):
     return {"time": stamp, "source": source, **data}
 
 def private_write(path, text):
-    fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as file:
-        file.write(text)
+    paths.write_atomic(path, text)
 
 # --- sources ----------------------------------------------------------------
 

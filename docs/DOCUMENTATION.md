@@ -125,7 +125,7 @@ To reopen the agent during a session:
 agentlab attach opencode   # the agent you started
 ```
 
-**What stop does:** fetches the commits of a `--clone` session into your repository (the host's remote exists only while the sandbox runs), halts tool calls (or, with other sessions running, cancels this one's requests), stops the sandbox, collects the log, and stops Grafana after the last session. Sandboxes and Grafana data are kept. If Grafana's files cannot be prepared, `stop` still reads and shuts down its containers, by their Compose project name. If something cannot be stopped, it says so; run `agentlab stop` again.
+**What stop does:** fetches the commits of a `--clone` session into your repository (the host's remote exists only while the sandbox runs), halts tool calls (or, with other sessions running, cancels this one's requests), stops the sandbox, collects the log, and stops Grafana after the last session. Sandboxes and Grafana data are kept. If Grafana's files cannot be prepared, `stop` still reads and shuts down its containers, by their Compose project name. If something cannot be stopped, it says so and exits with an error; run `agentlab stop` again. It also exits with an error if an added access could not be removed, or if `--remove` had to keep a sandbox.
 
 ### When a sandbox is reused
 
@@ -323,7 +323,8 @@ A running sandbox keeps the server program it started with. If that definition i
 - A remote server is spoken to over streamable HTTP, from your computer. Its `MCP_TOKEN` secret is sent as a bearer token; redirects are not followed; a proxy set in your environment applies to `https` servers. OAuth sign-in and the older SSE transport are not supported.
 - Forwards `tools/list` and `tools/call` only; no resources, prompts, sampling or elicitation.
 - Each sandbox starts its own copy of each server it uses, and keeps it while connected.
-- A server has 60 seconds to answer; one response may be at most 1 MiB.
+- A server has 60 seconds in all to answer a request, whatever it sends meanwhile; one response may be at most 1 MiB.
+- A sandbox may have 16 requests in progress at once, and one message may be at most 64 KiB; further requests are refused.
 - Arguments for an approval-mode tool may be at most 8,000 characters, so that you can read them.
 - Tool names must use letters, digits, `_` and `-` (up to 64).
 - Arguments are logged (first 2,000 characters). Result contents are not stored, only their size.
@@ -414,8 +415,10 @@ All but the last two are in `~/.agentlab/`.
 | `logs/` | Session logs |
 | `secrets/` | Gateway server secrets |
 | `grafana-password` | Grafana password |
-| Docker volumes `agentlab-observability_*` | Grafana and Prometheus data |
+| Docker volumes `agentlab-observability_*` | Grafana and Prometheus data. Another data folder has its own, named `agentlab-observability-<8 characters>_*` |
 | `sbx` | Sandboxes, their rules, MCP registrations, model settings |
+
+Two data folders can run Grafana at the same time if their `grafana.port` differ. Files here are replaced in one step, so an interrupted write leaves the old one. The audit history is never deleted by the lab.
 
 To reset the audit history, stop the lab and delete `~/.agentlab/state/`. Session logs are kept.
 
