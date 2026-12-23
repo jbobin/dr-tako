@@ -1,0 +1,15 @@
+// title: Read-only reference
+// group: Folders
+// gives: The agent reads a second folder, such as documentation or a dataset.
+// opens: That folder, read only.
+// risk: The agent can read everything in it.
+// change: The folder's path. It must exist, outside the project.
+{
+  "project": "/Users/you/code/project",
+  "defaults": {
+    "folders": [
+      "/Users/you/data/reference:ro"
+    ]
+  },
+  "sandboxes": {}
+}

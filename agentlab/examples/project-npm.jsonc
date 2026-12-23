@@ -1,0 +1,15 @@
+// title: Node packages (npm)
+// group: Internet
+// gives: `npm install` works.
+// opens: registry.npmjs.org, to every agent.
+// risk: What you download is others' code, and an open website can receive anything the agent can read.
+// change: Nothing.
+{
+  "project": "/Users/you/code/project",
+  "defaults": {
+    "egress": [
+      "registry.npmjs.org:443"
+    ]
+  },
+  "sandboxes": {}
+}

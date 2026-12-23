@@ -1,0 +1,15 @@
+// title: GitHub over HTTPS
+// group: Internet
+// gives: `git clone` and `git fetch` from github.com.
+// opens: github.com, to every agent.
+// risk: What you download is others' code, and an open website can receive anything the agent can read.
+// change: Nothing.
+{
+  "project": "/Users/you/code/project",
+  "defaults": {
+    "egress": [
+      "github.com:443"
+    ]
+  },
+  "sandboxes": {}
+}

@@ -5,13 +5,11 @@ doctor) runs the `agentlab` command itself as a child process, and its output is
 import json
 import os
 from pathlib import Path
-import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
 
-from rich.text import Text
 from textual import work
 from textual.app import App, SuspendNotSupported
 from textual.binding import Binding
@@ -20,20 +18,16 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Log, Select, Static
 
 from agentlab import desktop
+from agentlab import images
 from agentlab import lab
 from agentlab import paths
 from agentlab import sandboxes
 from agentlab import session
 from agentlab import settings
+from agentlab import tui_access
+from agentlab.tui_widgets import PROBLEMS, Choice, Dialog, clean, clean_lines, fill, key_of, make_table
 
 ARM_DELAY = 0.8  # seconds before a request dialog listens: keys typed earlier must not decide it
-# Without a lab.json that works, or with sbx unwell, the screen says so and stays open.
-PROBLEMS = (ValueError, KeyError, OSError, sqlite3.Error, subprocess.SubprocessError)
-
-def clean(value):
-    """Text from agents, folder names and programs: nothing in it may act on the terminal."""
-    return "".join(c if c.isprintable() else "?" for c in str(value))
-
 def command(*args):
     """The `agentlab` command. -I: it is run from folders an agent can write to, and must not import from them."""
     return [sys.executable, "-I", "-u", "-m", "agentlab.cli", *args]
@@ -47,58 +41,10 @@ def spawn(args, cwd, output):
                             stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
 
 def run_args(agent, share, model, network):
-    flags = {"rw": [], "ro": ["--ro"], "clone": ["--clone"], "none": ["--no-folder"]}[share]
+    flags = {"default": [], "rw": ["--rw"], "ro": ["--ro"], "clone": ["--clone"], "none": ["--no-folder"]}[share]
     return ["run", agent, *flags, *(["--model", model] if model else []), *(["--network", network] if network else [])]
 
-def fill(table, rows):
-    """Show `rows` of (key, cells), keeping the highlighted one. Nothing is redrawn if nothing changed."""
-    rows = [(key, [clean(cell) for cell in cells]) for key, cells in rows]
-    if getattr(table, "shown", None) == rows:
-        return
-    selected = key_of(table)
-    table.clear()
-    for key, cells in rows:
-        table.add_row(*map(Text, cells), key=key)
-    table.shown = rows
-    keys = [key for key, _ in rows]
-    if selected in keys and table.show_cursor:  # a list without a cursor stays at its top
-        table.move_cursor(row=keys.index(selected))
-
-def key_of(table):
-    """The key of the highlighted row, or None."""
-    shown = getattr(table, "shown", None)
-    return shown[table.cursor_row][0] if shown and 0 <= table.cursor_row < len(shown) else None
-
-def make_table(ident, title, *columns):
-    table = DataTable(id=ident, cursor_type="row")
-    table.add_columns(*columns)
-    table.border_title = title
-    return table
-
 # --- dialogs ----------------------------------------------------------------
-
-class Dialog(ModalScreen):
-    BINDINGS = [Binding("escape", "dismiss(None)", "Close")]
-
-class Choice(Dialog):
-    """A question with one button per answer. The first button, which has the focus, changes nothing."""
-    def __init__(self, question, *answers):
-        super().__init__()
-        self.question, self.answers = question, answers
-
-    def compose(self):
-        with Vertical(classes="box"):
-            yield Static(clean_lines(self.question), markup=False)
-            with Horizontal(classes="buttons"):
-                yield Button("Cancel", id="cancel")
-                for ident, label in self.answers:
-                    yield Button(label, id=ident, variant="warning")
-
-    def on_button_pressed(self, event):
-        self.dismiss(None if event.button.id == "cancel" else event.button.id)
-
-def clean_lines(text):
-    return "\n".join(map(clean, text.split("\n")))
 
 class Review(Dialog):
     """One waiting request in full. It answers for exactly the request it shows."""
@@ -158,7 +104,8 @@ class NewSession(Dialog):
                 yield Label("Folder")
                 yield Input(os.getcwd(), id="folder")
                 yield from choose("share", "Sharing the folder",
-                                  [("read and write (the agent can change your files)", "rw"), ("read only", "ro"),
+                                  [("default: as the settings say, else read and write", "default"),
+                                   ("read and write (the agent can change your files)", "rw"), ("read only", "ro"),
                                    ("private clone of the Git repository", "clone"), ("not shared", "none")])
                 yield from choose("model", "Model",
                                   [("as set in lab.json", ""), *((name, name) for name in session.MODELS)])
@@ -182,12 +129,12 @@ class NewSession(Dialog):
 
 class Sandboxes(Dialog):
     BINDINGS = [Binding("escape", "dismiss(None)", "Close"), Binding("d", "delete", "Delete"),
-                Binding("p", "prune", "Prune old ones")]
+                Binding("p", "prune", "Prune old ones"), Binding("u", "update", "Update images")]
 
     def compose(self):
         with Vertical(classes="box wide"):
-            yield Static("Sandboxes of the lab.  d: delete the highlighted one   p: delete the unused ones   Esc: close",
-                         markup=False)
+            yield Static("d: delete the highlighted one   p: delete the unused ones   Esc: close\n"
+                         "u: download newer agent images (new sandboxes otherwise use the cached ones)", markup=False)
             yield make_table("boxes", "Sandboxes", "sandbox", "agent", "state", "used by")
 
     def on_mount(self):
@@ -204,6 +151,9 @@ class Sandboxes(Dialog):
             return
         self.app.call_from_thread(fill, self.table, [(r["name"], [r["name"], r["agent"], r["state"], r["use"]])
                                                      for r in rows])
+
+    def action_update(self):
+        self.dismiss(["update"])
 
     def action_delete(self):
         name = key_of(self.table)
@@ -226,13 +176,18 @@ class Sandboxes(Dialog):
 
 # --- the screen -------------------------------------------------------------
 
+BAR = (("f", "add_folder", "+ Folder"), ("w", "add_host", "+ Website"), ("x", "access", "Access"),
+       ("m", "servers", "MCP"), ("e", "edit", "Settings"))
+
 class Lab(App):
     TITLE = "Agent Lab"
     ENABLE_COMMAND_PALETTE = False
     CSS = """
     DataTable { height: 1fr; border: round $primary; }
-    #sessions { height: 7; }
-    #requests { height: 8; }
+    #sessions { height: 6; }
+    #requests { height: 6; }
+    #bar { height: 1; }
+    #bar Button { min-width: 0; margin-right: 1; }
     Log { height: 1fr; border: round $primary; }
     #status { padding: 0 1; }
     #status.halted { background: $error; }
@@ -240,7 +195,13 @@ class Lab(App):
     .box { width: 80; max-width: 95%; height: auto; max-height: 90%; border: thick $primary; background: $surface;
            padding: 1 2; }
     .wide { width: 95%; height: 80%; }
+    .box.tall { height: 100%; max-height: 100%; padding: 0 1; }
     .box VerticalScroll { height: auto; max-height: 50vh; }
+    .box .tools { height: 1fr; max-height: 100%; }
+    .box TextArea { height: 1fr; margin-top: 1; }
+    #catalogue { height: 1fr; }
+    #examples-list { width: 30; height: 100%; }
+    .box #details { height: 100%; max-height: 100%; width: 1fr; padding: 0 1; }
     .box .arguments { max-height: 30vh; margin: 1 0; border: round $secondary; }
     .buttons { height: auto; align-horizontal: right; margin-top: 1; }
     .buttons Button { margin-left: 2; }
@@ -248,17 +209,22 @@ class Lab(App):
     BINDINGS = [Binding("n", "new", "New"), Binding("a", "attach", "Attach"), Binding("s", "stop", "Stop"),
                 Binding("r", "review", "Review"), Binding("h", "halt", "Halt/Resume"),
                 Binding("b", "sandboxes", "Sandboxes"), Binding("g", "grafana", "Grafana"),
-                Binding("d", "doctor", "Doctor"), Binding("q", "quit", "Quit")]
+                Binding("d", "doctor", "Doctor"), Binding("q", "quit", "Quit"),
+                # Shown on the buttons instead: the footer has no room for them.
+                *(Binding(key, action, label, show=False) for key, action, label in BAR)]
 
     def __init__(self):
         super().__init__()
         self.manifests, self.pending, self.folders, self.states = [], {}, {}, {}
-        self.seen, self.job, self.problem = set(), None, None
+        self.seen, self.job, self.problem, self.working = set(), None, None, 0
 
     def compose(self):
         yield Header()
         yield Static(id="status", markup=False)
-        yield make_table("sessions", "Sessions", "agent", "folder", "sandbox", "state")
+        yield make_table("sessions", "Sessions", "agent", "folder", "sandbox", "state", "added")
+        with Horizontal(id="bar"):
+            for key, action, label in BAR:
+                yield Button(f"{label} ({key})", id=f"bar-{action}", compact=True)
         yield make_table("requests", "Waiting requests (r: review)", "agent", "tool", "folder", "expires in")
         yield make_table("events", "Recent events", "time", "actor", "action", "detail")
         output = Log(id="output")
@@ -274,6 +240,8 @@ class Lab(App):
         self.output = self.query_one(Log)
         self.events_table.show_cursor = False
         self.sessions_table.focus()
+        if images.warning():
+            self.say(images.warning() + " Here: b, then u.", "warning")
         self.poll_lab()
         self.poll_sandboxes()
         self.set_interval(1.0, self.poll_lab)
@@ -316,7 +284,7 @@ class Lab(App):
         name = resources[0]["name"] if resources else ""
         state = "stop incomplete" if manifest.get("stopping") else self.states.get(name, "?" if name else "starting")
         return manifest["id"], [", ".join(r["agent"] for r in resources), manifest.get("project") or "no folder",
-                                name, state]
+                                name, state, len(manifest.get("grants", [])) or ""]
 
     def announce(self, row):
         self.bell()
@@ -385,7 +353,7 @@ class Lab(App):
         return action == "quit" or not isinstance(self.screen, ModalScreen)
 
     async def action_quit(self):
-        if self.job:
+        if self.job or self.working:
             self.say("An operation is still running. Quit when it has finished.", "warning")
             return
         running = len(self.manifests)
@@ -505,6 +473,57 @@ class Lab(App):
 
     def action_doctor(self):
         self.start_job(["doctor"])
+
+    # --- access and settings ------------------------------------------------
+
+    def on_button_pressed(self, event):
+        ident = event.button.id or ""
+        if ident.startswith("bar-"):
+            getattr(self, "action_" + ident.removeprefix("bar-"))()
+
+    def in_background(self, action, done):
+        """Run something slow in a thread, then `done(result)` here. Errors are shown."""
+        self.working += 1
+
+        def finish(result, error):
+            self.working -= 1
+            if error:
+                self.say(error, "error")
+            else:
+                done(result)
+
+        def work_():
+            try:
+                result, error = action(), None
+            except PROBLEMS as caught:
+                result, error = None, str(caught)
+            self.call_from_thread(finish, result, error)
+        self.run_worker(work_, thread=True)
+
+    def action_add_folder(self):
+        tui_access.add_access(self, "folder")
+
+    def action_add_host(self):
+        tui_access.add_access(self, "host")
+
+    def action_access(self):
+        manifest = self.selected_session()
+        if not manifest:
+            return
+
+        def answered(args):
+            if args:
+                self.start_job(args)
+        self.push_screen(tui_access.Access(manifest), answered)
+
+    def action_servers(self):
+        self.push_screen(tui_access.Servers())
+
+    def action_edit(self):
+        # The highlighted session's project, else the folder the screen was opened in.
+        ident = key_of(self.sessions_table)
+        project = next((m.get("project") for m in self.manifests if m["id"] == ident), None)
+        tui_access.edit_project(self, project or os.path.realpath(os.getcwd()))
 
 def run():
     message = Lab().run()

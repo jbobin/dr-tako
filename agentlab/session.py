@@ -12,6 +12,7 @@ import sys
 import time
 
 from agentlab import desktop
+from agentlab import grants
 from agentlab import lab
 from agentlab import paths
 from agentlab.monitoring import render
@@ -79,7 +80,7 @@ def current(name, origin):
     """Would the settings of today still use this sandbox?"""
     try:
         box = chosen_box(settings.load(), origin["agent"], origin["model"], origin["network"],
-                         origin["project"], origin["share"])
+                         origin["project"], origin.get("asked", origin["share"]))
     except (KeyError, OSError, ValueError):
         return False
     return sandboxes.resource_name(origin["agent"], box) == name
@@ -87,7 +88,8 @@ def current(name, origin):
 def command_for(origin):
     words = ["agentlab run", origin["agent"], f"--model {origin['model']}" if origin["model"] else "",
              f"--network {origin['network']}" if origin["network"] else "",
-             {"ro": "--ro", "clone": "--clone"}.get(origin["share"], ""), "--no-folder" if not origin["share"] else ""]
+             {"rw": "--rw", "ro": "--ro", "clone": "--clone"}.get(origin.get("asked", origin["share"]), ""),
+             "--no-folder" if not origin["share"] else ""]
     return " ".join(word for word in words if word) + (f" in {origin['project']}" if origin["project"] else "")
 
 @contextlib.contextmanager
@@ -225,7 +227,8 @@ NETWORKS = {"provider": "block", "all": "keep"}  # --network -> kit_hosts
 
 def chosen_box(document, agent, model=None, network=None, project=None, share=None):
     """The agent's lab.json settings, then the project's, then this session's flags. `share` ("rw", "ro" or "clone")
-    adds the project folder, first so the agent starts in it."""
+    adds the project folder, first so the agent starts in it. "default": a clone or read only if the settings
+    list this folder that way, else read and write."""
     box = copy.deepcopy(document["sandboxes"][agent])
     if project:
         box.update(settings.project_overrides(project, agent))
@@ -245,12 +248,16 @@ def chosen_box(document, agent, model=None, network=None, project=None, share=No
         box["kit_hosts"] = NETWORKS[network]
     settings.validate_sandbox(agent, box, document["servers"])
     if project and share:
+        ours = lambda entry: Path(entry.rsplit(":", 1)[0]).resolve() == Path(project)
+        if share == "default":
+            listed = {entry.rsplit(":", 1)[1] for entry in box["folders"] if ours(entry)}
+            share = next((access for access in ("clone", "ro") if access in listed), "rw")  # the most careful
         try:
             settings.shared_folder(f"{project}:{share}", document["servers"])
         except ValueError as error:
             raise ValueError(f"Cannot share the current folder. {error} Run from a project folder, or add "
                              "--no-folder.") from None
-        others = [entry for entry in box["folders"] if entry.rsplit(":", 1)[0] != project]
+        others = [entry for entry in box["folders"] if not ours(entry)]
         box["folders"] = [f"{project}:{share}", *others]
         settings.validate_sandbox(agent, box, document["servers"])
     return box
@@ -264,6 +271,8 @@ def _start(agent, terminals, browser, model, network, project, share):
     grafana = document["grafana"]
     project = str(Path(project).resolve()) if project else None
     box = chosen_box(document, agent, model, network, project, share)
+    # What was asked for, and what it came to: the second is what is shared, and what `stop` acts on.
+    asked, share = share, box["folders"][0].rsplit(":", 1)[1] if project and share else share
     name, running = sandboxes.resource_name(agent, box), sessions()
     if any(other.get("stopping") for other in running):
         raise ValueError("A stop did not finish. Run `agentlab stop --all` first.")
@@ -294,6 +303,8 @@ def _start(agent, terminals, browser, model, network, project, share):
         if project and share:
             how = {"rw": "read and write", "ro": "read only", "clone": "as a private clone"}[share]
             print(f"Sharing {project} ({how}) with {agent}.")
+            if asked == "default" and share != "rw":
+                print("  As the settings ask. To share the folder itself, read and write: --rw.")
             if share == "clone":
                 print("  The folder itself is read only for the agent. Its commits are fetched into your repository "
                       "when you run `agentlab stop`, under refs/sandboxes/; nothing is merged for you.")
@@ -304,6 +315,7 @@ def _start(agent, terminals, browser, model, network, project, share):
             print(f"Project settings: {settings.project_file(project)}")
         create_sandbox(agent, box, document["servers"], manifest,
                        {"agent": agent, "project": project, "share": share if project else None,
+                        "asked": asked if project else None,
                         "model": model, "network": network})
         if manifest["monitoring"]:
             start_netwatch(manifest["id"])
@@ -319,6 +331,75 @@ def _start(agent, terminals, browser, model, network, project, share):
         _stop(manifest)
         raise
     return manifest
+
+# --- access added while running ---------------------------------------------
+
+def session_for(session_id, folder):
+    """The session meant: by id, else the only one, else the only one of this folder."""
+    running = sessions()
+    found = [m for m in running if (m["id"] == session_id if session_id else
+                                    len(running) == 1 or m.get("project") == folder)]
+    if len(found) != 1 or not found[0]["resources"] or found[0].get("stopping"):
+        raise ValueError("No single running session is meant. Run this from its project's folder, or name it with "
+                         "--session.")
+    return found[0]
+
+def keep_for_project(project, record, kind, value):
+    """Write it to the project's settings, so later starts in this folder have it."""
+    field = "folders" if kind == "folder" else "egress"
+    document = settings.load()
+    agent = record["agent"]
+    box = {**document["sandboxes"][agent], **settings.project_overrides(project, agent)}
+    if value not in box[field]:
+        box[field] = [*box[field], value]
+    settings.validate_sandbox(agent, box, document["servers"])
+    saved = settings.load_project(project)
+    saved.setdefault("sandboxes", {}).setdefault(agent, {})[field] = box[field]
+    return settings.save_project(project, saved)
+
+def grant(kind, value, session_id=None, folder=None, keep=False):
+    """Add a folder or a website to a running sandbox, until its session stops."""
+    with lab_lock():
+        manifest = session_for(session_id, folder)
+        record, project = manifest["resources"][0], manifest.get("project")
+        if keep and not project:
+            raise ValueError("This session has no project folder to keep it for.")
+        granted = manifest.setdefault("grants", [])
+        value = grants.check(kind, value, record, granted, settings.load()["servers"])
+        entry = {"kind": kind, "value": value}
+        # Recorded first: whatever happens next, stop knows what to take back.
+        granted.append(entry)
+        save_manifest(manifest)
+        try:
+            grants.add(record["name"], kind, value)
+        except Exception:
+            grants.remove(record["name"], kind, value)
+            granted.remove(entry)
+            save_manifest(manifest)
+            raise
+        lab.runtime_event("access_granted", {"session": record["name"], **entry})
+        print(f"Added {value} to {record['name']} until the session stops.")
+        if keep:
+            path = keep_for_project(project, record, kind, value)
+            print(f"Also saved in {path}: the next start here makes a new sandbox with it. Work inside this one is "
+                  "not carried over.")
+
+def take_back(manifest, entry):
+    name = manifest["resources"][0]["name"]
+    grants.remove(name, entry["kind"], entry["value"])
+    manifest["grants"].remove(entry)
+    save_manifest(manifest)
+    lab.runtime_event("access_revoked", {"session": name, **entry})
+
+def revoke(kind, value, session_id=None, folder=None):
+    with lab_lock():
+        manifest = session_for(session_id, folder)
+        entry = next((g for g in manifest.get("grants", [])
+                      if g["kind"] == kind and value in (g["value"], g["value"].rsplit(":", 1)[0])), None)
+        if not entry:
+            raise ValueError(f"{value} was not added to this session.")
+        take_back(manifest, entry)
+        print(f"Removed {entry['value']}.")
 
 def approvals_here(manifest, notify=True):
     """Ask, for this session's sandbox, in the terminal that started it. Leaving this view does not stop anything."""
@@ -599,6 +680,9 @@ def _stop(manifest, remove=False):
                 (lab.STATE / "network" / f"{name}.json").unlink(missing_ok=True)
     step("stop network collector", end_netwatch)
     unfetched = step("fetch clones", lambda: fetch_clones(manifest)) or []
+    # sbx would keep added folders and websites on the sandbox, so they are taken back with the session.
+    for entry in list(manifest.get("grants", [])):
+        step(f"remove {entry['value']}", lambda entry=entry: take_back(manifest, entry))
     for name in names:
         step(f"stop {name}", lambda: sandboxes.cli("sbx", "stop", name, check=False, capture=True, timeout=180))
     still_running = []
@@ -622,8 +706,10 @@ def _stop(manifest, remove=False):
         step("remove sandboxes", lambda: remove_sandboxes(errors, [n for n in names if n not in unfetched]))
     for name in names:
         (RUN / f"attach-{name}.command").unlink(missing_ok=True)
+    if remove and not set(names) & set(known_sandboxes()):
+        manifest["grants"] = []  # deleted with the sandbox
     report = sessionlog.write(LOGS / manifest["id"], manifest, entries, missing, time.time())
-    if still_running or not grafana_down:
+    if still_running or not grafana_down or manifest.get("grants"):
         save_manifest(manifest)
         print(f"Stop is incomplete; run `agentlab stop` again. Log so far: {report}", file=sys.stderr)
     else:

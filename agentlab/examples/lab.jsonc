@@ -1,0 +1,103 @@
+// title: Every setting, explained
+// group: Lab-wide
+// gives: All of lab.json, field by field.
+// opens: Nothing by itself.
+// risk: None: it is for reading.
+// change: Your file is ~/.agentlab/lab.json. Copy values without the // lines, then: agentlab config apply
+{
+  // Always 3.
+  "version": 3,
+
+  // Settings shared by every agent's sandbox. Changing one gives a NEW sandbox at the next start:
+  // the work inside the old one is not carried over.
+  "defaults": {
+    // Where the model runs: "llamacpp" or "ollama" (on this computer), "openai" or "anthropic" (your account),
+    // "gateway" (your company's, see below). "shell", "copilot" and "cursor" ignore this.
+    "engine": "llamacpp",
+    // The model's name. null means the agent's own default, only with "openai" or "anthropic".
+    "model": "devstral",
+    // Virtual CPUs, 1 to 16, and memory, 512 to 32768 MB.
+    "cpus": 2,
+    "memory_mb": 4096,
+    // Context size recorded for the model. It does not resize your model server.
+    "context_tokens": 65536,
+    // Websites to open, as exact "host:port", up to 20. Empty: nothing beyond what the agent itself needs.
+    // What you open can receive anything the agent can read. Example: ["pypi.org:443"]
+    "egress": [],
+    // The model service on this computer: ["localhost:17434"] for a local model or a gateway, else [].
+    "host_services": ["localhost:17434"],
+    // "block": deny the hosts built into the agent. "keep": leave them open (Copilot and Cursor need that).
+    "kit_hosts": "block",
+    // Hosts to deny, for example ["*.example.com"]. A deny always wins over an allow.
+    "block": [],
+    // Extra folders to share, up to 8: "/full/path:ro" (read only), ":rw" (read and write) or ":clone" (a private
+    // Git copy). The folder you run from is shared without listing it. Example: ["/Users/you/data:ro"]
+    "folders": [],
+    // Your own container image, which must contain the agent. null: the agent's usual image.
+    "image": null,
+    // Ports of the sandbox to publish on 127.0.0.1, 1024 to 65535. Example: [3000]
+    "ports": []
+  },
+
+  // What differs from "defaults" for one agent. {} means the same as defaults.
+  // Agents: "claude", "codex", "opencode", "shell", "copilot", "cursor".
+  // Example: "opencode": {"memory_mb": 8192}
+  "sandboxes": {
+    "claude": {},
+    "codex": {},
+    "opencode": {}
+  },
+
+  // What the tools of your MCP servers may do. Applies immediately.
+  "policy": {
+    // Always 2.
+    "version": 2,
+    // "<server>__<tool>": "approval" (ask you each time), "allow" or "deny". An unlisted tool is denied.
+    // "request_status" is built in and must be listed. `agentlab tools <server>` prints a server's tool names.
+    "tools": {
+      "request_status": "allow",
+      "openalex__search_works": "approval",
+      "openalex__get_work": "approval"
+    },
+    // How long a request waits for your answer, in seconds (10 to 3600).
+    "approval_ttl_seconds": 300
+    // Optionally, a different mode for one agent (add a comma after the line above):
+    // "agents": {"codex": {"deny": ["openalex__search_works"]}}
+  },
+
+  // The Grafana dashboard.
+  "grafana": {
+    "enabled": true,
+    "port": 3001,
+    // "5s", "10s", "30s" or "1m"
+    "refresh": "5s",
+    // "15m", "1h", "6h", "24h" or "7d"
+    "time_range": "1h",
+    // 1 to 90
+    "retention_days": 7,
+    // Titles of panels to remove.
+    "hidden_panels": [],
+    "alerts": {
+      // Warn when a request has used this part of its waiting time (0.1 to 0.95).
+      "approval_age_fraction": 0.6,
+      // Warn after more than this many refused or failed calls (0 to 1000) ...
+      "denied_calls": 2,
+      // ... within this many minutes (1 to 60).
+      "window_minutes": 5
+    }
+  },
+
+  // A company LLM gateway, or null. Example:
+  // {"url": "https://llm.example.com/v1", "wire": "openai", "model": "your-model"}
+  // Store its key with: sbx secret set agentlab-gateway
+  "gateway": null,
+
+  // MCP servers. THEY RUN ON YOUR COMPUTER, outside the sandbox, with your permissions: add only those you trust.
+  // Secrets never go here: put KEY=value lines in ~/.agentlab/secrets/<name>.env (chmod 600).
+  "servers": {
+    // A program: its name, then its arguments.
+    "openalex": {"command": ["python3", "-I", "-m", "agentlab.servers.openalex"]}
+    // A remote server, by URL (add a comma after the line above). Its token is MCP_TOKEN in the secrets file.
+    // "example": {"url": "https://example.com/mcp"}
+  }
+}

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import urllib.request
 
+from agentlab import images
 from agentlab import paths
 from agentlab import settings
 
@@ -257,6 +258,35 @@ def register_tools(name, agent):
     cli("sbx", "mcp", "add", name, "--command", sys.executable, "--dir", str(paths.HOME),
         f"--args=-I,-m,agentlab.lab,mcp,--home,{paths.HOME},--agent,{agent},--agent-label,{name}")
 
+def kit_reference(name, agent):
+    """The exact version of the agent's kit a sandbox was made from, or None."""
+    try:
+        kits = json.loads(cli("sbx", "inspect", name, "--json", capture=True, timeout=60).stdout)["kits"]
+        return next(kit for kit in kits if f"/{agent}@sha256:" in kit and images.REFERENCE.fullmatch(kit))
+    except (subprocess.SubprocessError, ValueError, KeyError, TypeError, StopIteration):
+        return None
+
+def update_image(agent):
+    """Make a throwaway sandbox from the newest kit, which downloads it, and pin that version. Returns it."""
+    check_sbx()
+    name = "agent-lab-update-" + hashlib.sha256(f"{paths.HOME}\n{agent}".encode()).hexdigest()[:12]
+    scratch = paths.RUN / "workspaces" / name  # sbx always shares a folder, so an empty one
+    shutil.rmtree(scratch, ignore_errors=True)
+    scratch.mkdir(mode=0o700, parents=True)
+    cli("sbx", "rm", "--force", name, check=False, capture=True, timeout=300)  # left by an interrupted update
+    try:
+        cli("sbx", "create", agent, str(scratch), "--name", name, "--skills", "off", "--static-mcp", "none",
+            "--cpus", "1", "--memory", "2048m")
+        found = kit_reference(name, agent)
+        if not found:
+            raise ValueError(f"sbx did not say which version of {agent} it used.")
+        images.save(agent, found)
+        return found
+    finally:
+        if cli("sbx", "rm", "--force", name, check=False, capture=True, timeout=300).returncode:
+            print(f"If the temporary sandbox is left over, delete it: sbx rm --force {name}")
+        shutil.rmtree(scratch, ignore_errors=True)
+
 def launch(agent, box, servers):
     check_sbx()
     check_host(box)
@@ -265,13 +295,26 @@ def launch(agent, box, servers):
     register_tools(name, agent)
     # Denied from the first instant. The kit's own hosts are only known once the sandbox exists.
     denied = settings.block_rules(box["block"]) + ([] if box["host_services"] else [settings.MODEL_SERVICE])
-    cli("sbx", "create", agent, *folders, "--name", name, "--skills", "off", "--static-mcp", name,
+    # The version used last time comes from sbx's cache, or is downloaded again if it was deleted there.
+    pinned = None if box["image"] else images.reference(agent)
+    create = ("sbx", "create", pinned or agent, *folders, "--name", name, "--skills", "off", "--static-mcp", name,
         "--cpus", str(box["cpus"]), "--memory", f"{box['memory_mb']}m",
+        *(["--pull", "missing"] if pinned else []),
         # sbx has its own image store: an image loaded with `sbx template load` is used, else it is pulled.
         *(["-t", box["image"], "--pull", "missing"] if box["image"] else []),
         *(["--clone"] if clone else []),
         *(part for port in box["ports"] for part in ("--publish", f"127.0.0.1:{port}:{port}")),
         *(part for host in denied for part in ("--deny-network", host)))
+    try:
+        cli(*create)
+    except subprocess.CalledProcessError:
+        if pinned:
+            print(f"This used the cached version of {agent}. To fetch the newest one: agentlab update {agent}")
+        raise
+    if not pinned and not box["image"]:
+        found = kit_reference(name, agent)
+        if found:
+            images.save(agent, found)
     allowed = []
     if box["egress"]:
         allowed.append(",".join(settings.egress_rules(box["egress"])))

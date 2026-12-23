@@ -6,6 +6,7 @@ import shutil
 import sys
 
 from agentlab import gateway
+from agentlab import images
 from agentlab import sandboxes
 from agentlab import settings
 
@@ -80,6 +81,13 @@ def server_checks(document):
         except ValueError as error:
             yield "fail", f"server {name}: {error}"
 
+def image_checks():
+    message = images.warning()
+    if message:
+        yield "warn", message
+    elif images.load():
+        yield "ok", f"cached agent images are under {images.DAYS} days old"
+
 def folder_check(folder):
     try:
         settings.shared_folder(f"{folder}:rw", settings.load()["servers"])
@@ -94,7 +102,7 @@ def run(folder=None):
         results = [("ok", f"{settings.PATH} is valid")]
     except (OSError, ValueError) as error:
         document, results = None, [("fail", f"{settings.PATH}: {error}")]
-    groups = [sbx_checks()]
+    groups = [sbx_checks(), image_checks()]
     if document:
         groups += [docker_checks(document), model_checks(document), server_checks(document),
                    folder_check(folder or Path.cwd())]

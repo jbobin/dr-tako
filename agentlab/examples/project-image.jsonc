@@ -1,0 +1,15 @@
+// title: Custom image
+// group: Sandbox
+// gives: OpenCode runs in your own container image, with your tools installed.
+// opens: Nothing.
+// risk: An image is code from whoever built it.
+// change: The image name. Build it FROM the image sbx uses for the agent, then: sbx template load
+{
+  "project": "/Users/you/code/project",
+  "defaults": {},
+  "sandboxes": {
+    "opencode": {
+      "image": "myteam/tools:1"
+    }
+  }
+}

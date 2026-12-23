@@ -1,0 +1,22 @@
+// title: OpenAI / ChatGPT
+// group: Model
+// gives: Codex and OpenCode use your OpenAI account.
+// opens: OpenAI's API and sign-in hosts.
+// risk: What the agent reads is sent to OpenAI, and use may be billed.
+// change: Nothing. Sign in once: sbx secret set openai (or add --oauth)
+{
+  "project": "/Users/you/code/project",
+  "defaults": {},
+  "sandboxes": {
+    "codex": {
+      "engine": "openai",
+      "model": null,
+      "host_services": []
+    },
+    "opencode": {
+      "engine": "openai",
+      "model": null,
+      "host_services": []
+    }
+  }
+}

@@ -7,7 +7,7 @@ settings, the lab validates them, and the person confirms each one. This file is
 
 - `agentlab run <agent>` starts a coding agent (`claude`, `codex`, `opencode`, `copilot`, `cursor`, or `shell`) inside
   a Docker Sandboxes micro-VM. The agent cannot see the person's computer except the folders shared with it.
-- `run` always shares **the folder the person runs it in** (read and write, unless `--ro` or `--clone`), at the same path
+- `run` always shares **the folder the person runs it in** (read and write, unless `--ro` or `--clone`, or the settings list it as `:ro` or `:clone`), at the same path
   inside the VM. `folders` adds more folders.
 - The network is closed. Only what `egress` names, the model, and the lab's tools are reachable.
 - Tools (such as a paper search or GitHub) run on the person's computer through the lab's gateway. Each tool is

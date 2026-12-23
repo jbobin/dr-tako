@@ -64,6 +64,12 @@ class Fake:
         if args[:4] == ("sbx", "policy", "deny", "network"):
             self.rules.append({"name": "local", "scope": "sandbox:" + args[5], "resource_type": "network",
                                "decision": "deny", "resources": args[6].split(",")})
+        if args[:4] == ("sbx", "policy", "allow", "network"):
+            self.rules.append({"name": "local", "scope": "sandbox:" + args[5], "resource_type": "network",
+                               "decision": "allow", "resources": args[6].split(",")})
+        if args[:4] == ("sbx", "policy", "rm", "network"):
+            self.rules = [r for r in self.rules if not (r["decision"] == "allow" and args[7] in r["resources"]
+                                                        and r.get("scope") == "sandbox:" + args[5])]
         if args[0] == "git":
             if "fetch" in args and self.fail_fetch:
                 raise ValueError("no such remote")

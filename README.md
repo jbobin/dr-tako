@@ -41,12 +41,12 @@ Type `agentlab` alone in a terminal: sessions, waiting requests, recent events a
 screen. `n` starts an agent (on the folder you launched from, or another), `a` attaches, `r` reviews a request, `s`
 stops, `h` halts. Quitting leaves the sessions running. See the [guide](docs/GUIDE.md#the-full-screen-interface).
 
-Settings are not edited on that screen. For one project, run `agentlab project` or `agentlab config chat --project` in
-its folder.
+Buttons on the same screen change what an agent can reach: add a folder or a website to a running sandbox (until it
+stops), manage MCP servers and their permissions, and edit a project's settings file.
 
 ## Before you use it on real work
 
-- **`run` shares the folder you are in with the agent, read and write.** Add `--ro` for read only, `--clone` for a private copy of a Git repository (safest), or `--no-folder`. Review what the agent changed before you run any of it, including hooks and scripts.
+- **`run` shares the folder you are in with the agent, read and write** (unless your settings list it as `:ro` or `:clone`). Add `--ro` for read only, `--clone` for a private copy of a Git repository (safest), or `--no-folder`. Review what the agent changed before you run any of it, including hooks and scripts.
 - Only MCP tool calls are supervised and logged. Commands and file edits inside the sandbox are not.
 - With a hosted or gateway model, your prompts and what the agent reads leave your computer.
 - OpenCode with a local model is checked end to end. Claude Code, Codex, Copilot and Cursor have not yet been seen calling a tool in a real session. See [Limits](docs/GUIDE.md#limits).
@@ -56,14 +56,16 @@ its folder.
 | Command | Does |
 |---|---|
 | `agentlab` | the full-screen interface |
-| `agentlab run [agent]` | start an agent on this folder (`--ro`, `--clone`, `--no-folder`, `--model`, `--network`) |
+| `agentlab run [agent]` | start an agent on this folder (`--ro`, `--rw`, `--clone`, `--no-folder`, `--model`, `--network`) |
 | `agentlab attach <agent>` | open a running agent in this terminal |
 | `agentlab approve` / `status` / `halt` / `resume` | supervise |
 | `agentlab stop [--all] [--remove]` | stop; `--remove` also deletes the sandbox and the work inside it |
+| `agentlab grant` / `revoke` | add or take back a folder or website while running |
 | `agentlab setup` | choose the model |
 | `agentlab project` | this folder's own settings |
 | `agentlab config ask "…"` / `config chat` / `config apply` | change settings: one request, a guided conversation, or push a hand edit |
 | `agentlab sandboxes ls` / `prune` | list the sandboxes the lab made, or delete the ones nothing uses any more |
+| `agentlab update [agent]` | download newer agent images; otherwise new sandboxes use the cached ones |
 | `agentlab doctor` | check the requirements |
 | `agentlab uninstall` | remove the lab's sandboxes, volumes and providers |
 
@@ -72,6 +74,7 @@ Settings and data are in `~/.agentlab/` (`AGENTLAB_HOME` to change it). `agentla
 ## Documentation
 
 - [Guide](docs/GUIDE.md): what to do, by task: accounts and gateways, sharing folders, testing a project from a scratch folder, clones, internet access, MCP servers, configuring with an LLM.
+- [Commented examples](agentlab/examples/) of `lab.json` and project settings.
 - [Reference](docs/DOCUMENTATION.md): every setting, how it works, security model, troubleshooting.
 - [Manual test plan](docs/MANUAL_TESTS.md): what to run by hand, agent by agent.
 - [Changelog](CHANGELOG.md), [Security](SECURITY.md), [Contributing](CONTRIBUTING.md).

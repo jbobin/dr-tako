@@ -1,0 +1,15 @@
+// title: Read and write data
+// group: Folders
+// gives: A folder the agent can fill or modify, besides the project.
+// opens: That folder, read and write.
+// risk: The agent can change or delete everything in it.
+// change: The folder's path.
+{
+  "project": "/Users/you/code/project",
+  "defaults": {
+    "folders": [
+      "/Users/you/data/results:rw"
+    ]
+  },
+  "sandboxes": {}
+}

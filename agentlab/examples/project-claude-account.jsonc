@@ -1,0 +1,17 @@
+// title: Claude account
+// group: Model
+// gives: Claude Code uses your Anthropic account instead of the local model.
+// opens: Anthropic's API and sign-in hosts, for Claude.
+// risk: What the agent reads is sent to Anthropic, and use may be billed.
+// change: Nothing. Type /login in Claude, or once: sbx secret set anthropic
+{
+  "project": "/Users/you/code/project",
+  "defaults": {},
+  "sandboxes": {
+    "claude": {
+      "engine": "anthropic",
+      "model": null,
+      "host_services": []
+    }
+  }
+}

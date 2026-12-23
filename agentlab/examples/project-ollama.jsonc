@@ -1,0 +1,33 @@
+// title: Local Ollama
+// group: Model
+// gives: Claude, Codex and OpenCode use a model served by Ollama on this computer.
+// opens: The model service on this computer only.
+// risk: Low: nothing leaves your computer for the model.
+// change: The model name, as `ollama list` shows it.
+{
+  "project": "/Users/you/code/project",
+  "defaults": {},
+  "sandboxes": {
+    "claude": {
+      "engine": "ollama",
+      "model": "devstral",
+      "host_services": [
+        "localhost:17434"
+      ]
+    },
+    "codex": {
+      "engine": "ollama",
+      "model": "devstral",
+      "host_services": [
+        "localhost:17434"
+      ]
+    },
+    "opencode": {
+      "engine": "ollama",
+      "model": "devstral",
+      "host_services": [
+        "localhost:17434"
+      ]
+    }
+  }
+}

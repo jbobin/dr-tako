@@ -97,6 +97,7 @@ def summary(manifest, entries, missing, ended):
     if manifest["servers"]:
         access.append(f"- Gateway servers: {', '.join(manifest['servers'])}")
     section("Access granted", access)
+    section("Added or removed while running", records("access_granted", "access_revoked"))
     section("Audit events", [f"- {key}: {value}" for key, value in sorted(counts.items())])
     section("Approvals", records("applied", "approved", "denied", "expired", "cancelled"))
     section("Configuration", records("proposed", "config_applied", "policy_updated"))

@@ -21,10 +21,13 @@ agentlab = "agentlab.cli:main"
 version = {attr = "agentlab.__version__"}
 
 [tool.setuptools]
-packages = ["agentlab", "agentlab.monitoring", "agentlab.servers"]
+packages = ["agentlab", "agentlab.docs", "agentlab.monitoring", "agentlab.servers"]
+# The guide is shown in the full-screen interface, so it is installed with the code.
+package-dir = {"agentlab.docs" = "docs"}
 
 [tool.setuptools.package-data]
-agentlab = ["default-lab.json", "briefing.md"]
+agentlab = ["default-lab.json", "briefing.md", "examples/*.jsonc"]
+"agentlab.docs" = ["GUIDE.md"]
 "agentlab.monitoring" = ["*.yaml", "*.yml", "dashboards/*.json", "provisioning/*/*.yml"]
 
 [tool.ruff.lint]

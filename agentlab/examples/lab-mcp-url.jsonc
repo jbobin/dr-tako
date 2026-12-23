@@ -1,0 +1,18 @@
+// title: MCP server: a URL
+// group: Lab-wide
+// gives: Agents can call a remote MCP server.
+// opens: The lab, on your computer, talks to that server.
+// risk: What the agent sends in a call reaches the server.
+// change: Easiest with the MCP button (m). Its token: MCP_TOKEN in secrets/<name>.env
+{
+  "servers": {
+    "example": {
+      "url": "https://example.com/mcp"
+    }
+  },
+  "policy": {
+    "tools": {
+      "example__search": "approval"
+    }
+  }
+}

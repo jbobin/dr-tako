@@ -10,8 +10,11 @@ from agentlab import __version__
 from agentlab import configure
 from agentlab import desktop
 from agentlab import doctor
+from agentlab import grants
+from agentlab import images
 from agentlab import lab
 from agentlab import paths
+from agentlab import sandboxes
 from agentlab import session
 from agentlab import settings
 from agentlab import wizard
@@ -30,7 +33,9 @@ def parser():
     run.add_argument("--model", choices=session.MODELS, help="where the model runs (default: lab.json)")
     run.add_argument("--network", choices=list(session.NETWORKS), help="only what the model needs, or all the kit's hosts")
     folder = run.add_mutually_exclusive_group()
-    folder.add_argument("--ro", action="store_true", help="share the current folder read only (default: read and write)")
+    folder.add_argument("--rw", action="store_true",
+                        help="share the current folder read and write (the default, unless the settings say clone or read only)")
+    folder.add_argument("--ro", action="store_true", help="share the current folder read only")
     folder.add_argument("--clone", action="store_true",
                         help="the agent works on a private clone of this Git repository; commits come back at `stop`")
     folder.add_argument("--no-folder", action="store_true", help="do not share the current folder")
@@ -44,6 +49,15 @@ def parser():
                       help="also delete their sandboxes and the work inside them; with --all, every sandbox of the lab")
     stop.add_argument("--session", help=argparse.SUPPRESS)
 
+    for verb, help in (("grant", "Add a folder or a website to a running sandbox, until its session stops"),
+                       ("revoke", "Take back a folder or a website added with `grant`")):
+        access = command(commands, verb, help)
+        access.add_argument("kind", choices=grants.KINDS)
+        access.add_argument("value", help="/path:ro, /path:rw or host:port")
+        access.add_argument("--session", help=argparse.SUPPRESS)
+        if verb == "grant":
+            access.add_argument("--keep", action="store_true", help="also save it in this project's settings")
+
     attach = command(commands, "attach", "Open the running agent in this terminal")
     attach.add_argument("agent", choices=settings.AGENTS)
     attach.add_argument("--session", help=argparse.SUPPRESS)
@@ -56,6 +70,8 @@ def parser():
     command(commands, "setup", "Choose the model the agents use")
     command(commands, "doctor", "Check what `run` needs and say how to fix it")
     command(commands, "project", "Show (and create) this folder's own sandbox settings")
+    update = command(commands, "update", "Download newer agent images; new sandboxes use them")
+    update.add_argument("agent", nargs="?", choices=settings.AGENTS, help="default: every agent used so far")
 
     command(commands, "status", "Show waiting requests and recent calls")
     command(commands, "halt", "Refuse every tool call and cancel waiting requests")
@@ -92,6 +108,27 @@ def project_settings(folder):
                         encoding="utf-8")
     print(f"{path}\nIts `defaults` (all agents) and `sandboxes` (one agent) override lab.json for {folder}.")
 
+def update_images(agent):
+    agents = [agent] if agent else sorted(images.load())
+    if not agents:
+        print("No agent image is cached yet: the first `agentlab run` records the one it uses.")
+        return
+    failed = []
+    for name in agents:
+        before = images.reference(name)
+        print(f"Looking for a newer {name} image ...", flush=True)
+        try:
+            after = sandboxes.update_image(name)
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            print(f"  {name}: not updated, the cached version is kept ({error})")
+            failed.append(name)
+            continue
+        print(f"  {name}: {'already the newest' if after == before else 'updated'}")
+    print("New sandboxes use these. Existing sandboxes keep the image they were made with: to replace one, delete "
+          "it (`agentlab sandboxes rm`, which loses the work inside) and run again.")
+    if failed:
+        raise ValueError(f"Could not update: {', '.join(failed)}")
+
 def dispatch(args):
     paths.prepare(settings.PATH)
     settings.upgrade()
@@ -113,6 +150,8 @@ def dispatch(args):
     elif name == "doctor":
         if not doctor.run():
             sys.exit(1)
+    elif name == "update":
+        update_images(args.agent)
     elif name == "project":
         project_settings(os.getcwd())
     elif name == "run":
@@ -120,11 +159,20 @@ def dispatch(args):
             wizard.choose_model()
         manifest = session.start(args.agent, terminals=not args.no_terminals, browser=not args.no_browser,
                       model=args.model, network=args.network, project=os.getcwd(),
-                      share=None if args.no_folder else "clone" if args.clone else "ro" if args.ro else "rw")
+                      share=None if args.no_folder else "clone" if args.clone else "ro" if args.ro
+                      else "rw" if args.rw else "default")
         session.approvals_here(manifest, notify=not args.no_notify)
     elif name == "stop":
         session.stop(remove=args.remove, everything=args.all, folder=os.path.realpath(os.getcwd()),
                      session_id=args.session)
+    elif name in ("grant", "revoke"):
+        value, here = args.value, os.path.realpath(os.getcwd())
+        if args.kind == "folder" and value.startswith("~"):
+            value = os.path.expanduser(value)
+        if name == "grant":
+            session.grant(args.kind, value, args.session, here, args.keep)
+        else:
+            session.revoke(args.kind, value, args.session, here)
     elif name == "attach":
         session.attach(args.agent, args.session, os.path.realpath(os.getcwd()))
     elif name == "approve" and not args.id:

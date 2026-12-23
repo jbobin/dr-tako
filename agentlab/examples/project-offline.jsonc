@@ -1,0 +1,15 @@
+// title: Offline: model only
+// group: Internet
+// gives: Closes this project's sandboxes: they reach their model and the lab's tools, nothing else.
+// opens: Nothing. It removes the websites listed for this project.
+// risk: Low. Package installs will fail.
+// change: Nothing.
+{
+  "project": "/Users/you/code/project",
+  // An empty list removes what was there.
+  "defaults": {
+    "egress": [],
+    "kit_hosts": "block"
+  },
+  "sandboxes": {}
+}

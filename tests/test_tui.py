@@ -3,17 +3,19 @@ import asyncio
 import contextlib
 import importlib.util
 import io
+import json
+from pathlib import Path
 import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 import test_lab  # puts the source folder on sys.path
-from agentlab import cli, desktop, lab, paths, session
+from agentlab import cli, configure, desktop, lab, paths, session, settings
 
 HAS_TEXTUAL = bool(importlib.util.find_spec("textual"))
 if HAS_TEXTUAL:
-    from textual.widgets import DataTable, Input, Select, Static
+    from textual.widgets import DataTable, Input, Markdown, OptionList, Select, Static, TextArea
     from agentlab import tui
 
 @unittest.skipUnless(HAS_TEXTUAL, "Textual is not installed")
@@ -73,13 +75,25 @@ class Screen(test_lab.LabCase):
         self.pend(self.start(), "a long line of text\n" * 200)
 
         async def steps(app, pilot):
-            for key, button in (("r", "#approve"), ("n", "#start")):
+            for key, button in (("r", "#approve"), ("n", "#start"), ("f", "#next"), ("e", "#save")):
                 await pilot.press(key)
                 await pilot.pause()
                 region = app.screen.query_one(button).region
                 self.assertTrue(region.height and app.screen.region.contains_region(region), (button, region))
                 await pilot.press("escape")
                 await pilot.pause()
+        self.drive(steps, size=(80, 24))
+
+    def test_buttons_and_long_questions_fit_a_small_terminal(self):
+        async def steps(app, pilot):
+            for button in app.query("#bar Button"):
+                self.assertTrue(app.screen.region.contains_region(button.region), (button.id, button.region))
+            app.push_screen(tui.Choice("Save these changes?\n" + "a long change line\n" * 60, ("save", "Save")))
+            await pilot.pause()
+            for ident in ("#cancel", "#save"):
+                region = app.screen.query_one(ident).region
+                self.assertTrue(region.height and app.screen.region.contains_region(region), (ident, region))
+            self.assertEqual(app.focused.id, "cancel")
         self.drive(steps, size=(80, 24))
 
     def test_approve_and_deny(self):
@@ -178,6 +192,16 @@ class Screen(test_lab.LabCase):
             self.assertEqual(self.jobs, [(["run", "codex", "--clone"], str(other))])
         self.drive(steps)
 
+    def test_new_session_sharing_choices(self):
+        self.assertEqual(tui.run_args("claude", "default", "", ""), ["run", "claude"])
+        self.assertEqual(tui.run_args("claude", "rw", "", ""), ["run", "claude", "--rw"])
+
+        async def steps(app, pilot):
+            await pilot.press("n")
+            await pilot.pause()
+            self.assertEqual(app.screen.query_one("#share", Select).value, "default")
+        self.drive(steps)
+
     def test_first_run_asks_for_the_model_first(self):
         paths.HOME.mkdir(parents=True, exist_ok=True)
         (paths.HOME / "choose-model").write_text("")
@@ -219,6 +243,169 @@ class Screen(test_lab.LabCase):
             await pilot.pause()
             self.assertEqual(self.jobs[0][0], ["sandboxes", "rm", name])
         self.drive(steps)
+
+    def test_add_a_folder_and_a_website_after_asking(self):
+        manifest = self.start()
+        data = (self.tmp / "data-to-share").resolve()
+        data.mkdir()
+
+        async def steps(app, pilot):
+            await pilot.click("#bar-add_folder")
+            await pilot.pause()
+            app.screen.query_one("#value", Input).value = str(data)
+            await pilot.click("#next")
+            await pilot.pause()
+            self.assertEqual(self.jobs, [])  # asked first
+            await pilot.click("#add")
+            await pilot.pause(0.5)
+            await pilot.press("w")
+            await pilot.pause()
+            app.screen.query_one("#value", Input).value = "PyPI.org"
+            await pilot.press("enter")
+            await pilot.pause()
+            await pilot.click("#add")
+            await pilot.pause(0.5)
+            self.assertEqual([args for args, _ in self.jobs],
+                             [["grant", "folder", f"{data}:ro", "--session", manifest["id"]],
+                              ["grant", "host", "pypi.org:443", "--session", manifest["id"]]])
+        self.drive(steps)
+
+    def test_remove_added_access(self):
+        manifest = self.start()
+        manifest["grants"] = [{"kind": "host", "value": "pypi.org:443"}]
+        session.save_manifest(manifest)
+
+        async def steps(app, pilot):
+            await pilot.press("x")
+            await pilot.pause()
+            await pilot.press("d")
+            await pilot.pause()
+            self.assertEqual(self.jobs[0][0], ["revoke", "host", "pypi.org:443", "--session", manifest["id"]])
+        self.drive(steps)
+
+    def test_edit_project_settings(self):
+        folder = str(self.project)
+
+        async def steps(app, pilot):
+            await pilot.press("e")
+            await pilot.pause()
+            editor = app.screen
+            text = editor.query_one("#text", TextArea)
+            text.text = "not json"
+            await pilot.press("ctrl+s")
+            await pilot.pause()
+            self.assertIs(app.screen, editor)
+            self.assertIn("Not saved", str(editor.query_one("#problem", Static).render()))
+            text.text = json.dumps({"project": folder, "defaults": {},
+                                    "sandboxes": {"opencode": {"egress": ["pypi.org:443"]}}})
+            await pilot.press("ctrl+s")
+            await pilot.pause()
+            self.assertIn("ACCESS", str(app.screen.query_one(Static).render()))
+            self.assertFalse(settings.project_file(folder).exists())
+            await pilot.click("#save")
+            await pilot.pause()
+            self.assertEqual(settings.load_project(folder)["sandboxes"]["opencode"], {"egress": ["pypi.org:443"]})
+        self.drive(steps)
+
+    def test_browse_and_add_examples(self):
+        folder = str(self.project)
+
+        async def steps(app, pilot):
+            await pilot.press("e")
+            await pilot.pause()
+            editor = app.screen
+            text = editor.query_one("#text", TextArea)
+            await pilot.press("ctrl+o")
+            await pilot.pause()
+            options, use = editor.query_one("#examples-list", OptionList), editor.query_one("#use")
+            shown = lambda: str(editor.query_one("#detail", Static).render())
+            for ident in ("#examples-list", "#details", "#back", "#use"):
+                region = editor.query_one(ident).region
+                self.assertTrue(region.height >= 3 and editor.region.contains_region(region), (ident, region))
+            self.assertIn("Gives: `pip install` works.", shown())
+            await pilot.press("down")
+            await pilot.pause()
+            self.assertIn("Node packages", shown())
+            await pilot.click("#use")
+            await pilot.pause()
+            await pilot.press("ctrl+o")
+            await pilot.pause()
+            options.highlighted = options.get_option_index("project-reference")
+            await pilot.pause()
+            await pilot.click("#use")
+            await pilot.pause()
+            defaults = json.loads(text.text)["defaults"]
+            self.assertEqual(defaults, {"egress": ["registry.npmjs.org:443"],
+                                        "folders": ["/Users/you/data/reference:ro"]})
+            await pilot.press("ctrl+o")
+            for ident in ("lab-approvals", "guide-all"):
+                options.highlighted = options.get_option_index(ident)
+                await pilot.pause(0.5)
+                self.assertTrue(use.disabled, ident)
+            self.assertIn("## Limits", editor.query_one("#guide-text", Markdown).source)
+            options.highlighted = options.get_option_index("guide-examples")
+            await pilot.pause(0.5)
+            self.assertNotIn("## Limits", editor.query_one("#guide-text", Markdown).source)
+            await pilot.press("end")  # the last entry is reachable from the keyboard
+            await pilot.pause()
+            self.assertEqual(options.highlighted, options.option_count - 1)
+            await pilot.press("escape")  # leaves the examples, not the editor
+            await pilot.pause()
+            self.assertIs(app.screen, editor)
+            text.text = text.text.replace("/Users/you/data/reference", folder + "-ref")
+            Path(folder + "-ref").mkdir()
+            await pilot.press("ctrl+s")
+            await pilot.pause()
+            await pilot.click("#save")
+            await pilot.pause()
+            self.assertEqual(settings.load_project(folder)["defaults"]["egress"], ["registry.npmjs.org:443"])
+        self.drive(steps, size=(80, 24))
+
+    def test_update_images_from_the_sandboxes_window(self):
+        async def steps(app, pilot):
+            with patch.object(tui.Lab, "start_job") as job:
+                await pilot.press("b")
+                await pilot.pause()
+                await pilot.press("u")
+                await pilot.pause()
+                job.assert_called_once_with(["update"])
+        self.drive(steps)
+
+    def test_add_a_server_runs_nothing_before_you_say_so(self):
+        asked = []
+        real = configure.server_tool_names
+        command = f"python3 {test_lab.ROOT / 'tests' / 'notes_server.py'} {self.tmp / 'more'}"
+
+        async def steps(app, pilot):
+            await pilot.press("m")
+            await pilot.pause()
+            for answer in ("#cancel", "#run"):
+                await pilot.press("a")
+                await pilot.pause()
+                app.screen.query_one("#name", Input).value = "more"
+                app.screen.query_one("#address", Input).value = command
+                await pilot.click("#next")
+                await pilot.pause()
+                self.assertEqual(asked, [])
+                await pilot.click(answer)
+                await pilot.pause(0.5)
+            for _ in range(40):
+                if app.screen.query("#save"):
+                    break
+                await pilot.pause(0.25)
+            self.assertEqual(asked, ["more"])
+            await pilot.click("#save")
+            await pilot.pause(1)
+            document = settings.load()
+            self.assertIn("more", document["servers"])
+            self.assertEqual(document["policy"]["tools"]["more__write_note"], "approval")
+            self.assertEqual(app.screen.query_one("#servers", DataTable).row_count, 2)
+
+        def names(name, server):
+            asked.append(name)
+            return real(name, server)
+        with patch.object(configure, "server_tool_names", names):
+            self.drive(steps)
 
 @unittest.skipUnless(HAS_TEXTUAL, "Textual is not installed")
 class ChildCommand(test_lab.LabCase):

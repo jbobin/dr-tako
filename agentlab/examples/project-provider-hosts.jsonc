@@ -1,0 +1,13 @@
+// title: Agent's provider hosts
+// group: Internet
+// gives: The hosts each agent's Docker kit uses are open again.
+// opens: A fixed set of hosts per agent, not the whole internet.
+// risk: Those services can receive what the agent reads.
+// change: Nothing. Use it when an agent feature fails for lack of network.
+{
+  "project": "/Users/you/code/project",
+  "defaults": {
+    "kit_hosts": "keep"
+  },
+  "sandboxes": {}
+}

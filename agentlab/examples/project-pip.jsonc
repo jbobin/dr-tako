@@ -1,0 +1,16 @@
+// title: Python packages (pip)
+// group: Internet
+// gives: `pip install` works.
+// opens: pypi.org, files.pythonhosted.org, to every agent.
+// risk: What you download is others' code, and an open website can receive anything the agent can read.
+// change: Nothing.
+{
+  "project": "/Users/you/code/project",
+  "defaults": {
+    "egress": [
+      "pypi.org:443",
+      "files.pythonhosted.org:443"
+    ]
+  },
+  "sandboxes": {}
+}

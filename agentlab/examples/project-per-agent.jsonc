@@ -1,0 +1,21 @@
+// title: Different access per agent
+// group: Agents
+// gives: Claude may install Python packages; OpenCode gets more memory and no website.
+// opens: PyPI, to Claude only.
+// risk: As for Python packages, for Claude.
+// change: The agents and values.
+{
+  "project": "/Users/you/code/project",
+  "defaults": {},
+  "sandboxes": {
+    "claude": {
+      "egress": [
+        "pypi.org:443",
+        "files.pythonhosted.org:443"
+      ]
+    },
+    "opencode": {
+      "memory_mb": 8192
+    }
+  }
+}

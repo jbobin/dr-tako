@@ -1,0 +1,16 @@
+// title: Review without edits
+// group: Folders
+// gives: The agent reads the project and writes its report elsewhere.
+// opens: The project read only, and a results folder read and write.
+// risk: Treat what it wrote as untrusted before you run any of it.
+// change: The results folder's path (make it first).
+{
+  "project": "/Users/you/code/project",
+  "defaults": {
+    "folders": [
+      "/Users/you/code/project:ro",
+      "/Users/you/results:rw"
+    ]
+  },
+  "sandboxes": {}
+}

@@ -1,10 +1,16 @@
 """Change lab.json: ask an LLM for a proposal, or push hand edits to a running lab."""
 import copy
 import json
+import os
+from pathlib import Path
+import re
+import shlex
 
 from agentlab import assistant
+from agentlab import gateway
 from agentlab import sandboxes
 from agentlab import lab
+from agentlab import paths
 from agentlab import session
 from agentlab import settings
 
@@ -195,3 +201,200 @@ def chat(backend="local", project=None, ask=input, confirm=input):
             print("Sandbox changes take effect at the next start, in a new sandbox.")
     record("supervisor", "config_applied", {"changes": chosen, "scope": "project" if project else "lab"})
     return True
+
+# --- commented examples -----------------------------------------------------
+
+EXAMPLES = paths.PACKAGE / "examples"
+
+# The order they are listed in, group by group. "project-" ones go in a project's file; the others are lab.json's.
+EXAMPLE_ORDER = (
+    "project-offline", "project-pip", "project-npm", "project-github", "project-provider-hosts",
+    "project-reference", "project-review", "project-data", "project-clone",
+    "project-claude-account", "project-openai", "project-ollama", "project-gateway",
+    "project-resources", "project-image", "project-port",
+    "project-per-agent",
+    "lab-approvals", "lab-mcp-program", "lab-mcp-url", "lab-dashboard", "lab",
+)
+PLACEHOLDER = "/Users/you/code/project"  # stands for the project in the examples
+
+# The guide has its own examples. It is installed inside the package; in a source folder it is in docs/.
+GUIDES = {"guide-examples": "Guide: examples", "guide-all": "Guide: all of it"}
+
+def guide_text(name):
+    path = next((p for p in (paths.PACKAGE / "docs" / "GUIDE.md", paths.SOURCE / "docs" / "GUIDE.md") if p.is_file()),
+                None)
+    if not path:
+        return "The guide is not installed here. It is docs/GUIDE.md in the lab's source folder."
+    text = path.read_text(encoding="utf-8")
+    if name == "guide-examples" and "\n## Examples\n" in text:
+        return "## Examples\n" + text.split("\n## Examples\n", 1)[1].split("\n## ", 1)[0]
+    return text
+
+def strip_comments(text):
+    """Examples have comments on their own lines only, so URLs are never touched."""
+    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("//"))
+
+def example(name):
+    """One example file: the `// key: value` lines at its top describe it, the rest is its body."""
+    lines = (EXAMPLES / f"{name}.jsonc").read_text(encoding="utf-8").splitlines()
+    start = next(index for index, line in enumerate(lines) if not line.startswith("//"))
+    about, key = {}, ""
+    for line in lines[:start]:
+        if line.startswith("//   "):
+            about[key] += " " + line[5:]
+        else:
+            key, _, value = line[3:].partition(": ")
+            about[key] = value
+    return {**about, "name": name, "addable": name.startswith("project-"), "body": "\n".join(lines[start:])}
+
+def examples():
+    return [example(name) for name in EXAMPLE_ORDER]
+
+def combine(current, added):
+    """Lists are put together; an empty one empties. Anything else is replaced."""
+    if not isinstance(added, list) or not added:
+        return copy.deepcopy(added)
+    path = lambda entry: entry.rsplit(":", 1)[0] if isinstance(entry, str) else entry
+    if all(isinstance(e, str) and e.startswith(("/", "~")) for e in added):  # folders: one entry a path, and a clone first
+        kept = [e for e in current if path(e) not in {path(a) for a in added}]
+        return sorted([*kept, *added], key=lambda e: not e.endswith(":clone"))
+    return [*current, *(a for a in added if a not in current)]
+
+def add_example(name, text, folder, lab_document):
+    """The project settings typed in `text`, with an example added to them.
+
+    A list in a project file replaces lab.json's, so one that is added starts from what each agent has now: nothing
+    is lost, and no agent gets an entry only another one had."""
+    added = json.loads(strip_comments(example(name)["body"]).replace(PLACEHOLDER, json.dumps(folder)[1:-1]))
+    document = json.loads(text)
+    before = copy.deepcopy(document)
+    defaults = document.setdefault("defaults", {})
+    boxes = document.setdefault("sandboxes", {})
+
+    def effective(agent, field):
+        for place in (before.get("sandboxes", {}).get(agent, {}), before.get("defaults", {})):
+            if field in place:
+                return place[field]
+        return lab_document["sandboxes"][agent][field]
+
+    for field, value in added["defaults"].items():
+        if isinstance(value, list):
+            found = [json.dumps(lab_document["sandboxes"][agent][field]) for agent in settings.MODEL_AGENTS]
+            common = before.get("defaults", {}).get(field, json.loads(max(found, key=found.count)))
+            defaults[field] = combine(common, value)
+            for agent in settings.AGENTS:
+                if effective(agent, field) != common:
+                    boxes.setdefault(agent, {})[field] = combine(effective(agent, field), value)
+        else:
+            defaults[field] = value
+            for box in boxes.values():
+                if field in box:
+                    box[field] = value
+    for agent, changes in added["sandboxes"].items():
+        for field, value in changes.items():
+            boxes.setdefault(agent, {})[field] = (combine(effective(agent, field), value)
+                                                  if isinstance(value, list) else value)
+    return json.dumps(document, indent=2)
+
+# --- a project's settings file, edited as text ------------------------------
+
+def check_project(folder, text):
+    """The project document in `text`, validated for every agent as `run` would use it."""
+    try:
+        document = json.loads(text)
+        if not isinstance(document, dict) or document.get("project", folder) != folder:
+            raise ValueError(f'Keep "project": "{folder}".')
+        return propose_project(document, [], settings.load())
+    except (TypeError, AttributeError, KeyError) as error:
+        raise ValueError(f"A value has the wrong type: {error}") from None
+
+def save_project_edit(folder, original, document):
+    """Save what `check_project` accepted, unless the file changed since `original` was read."""
+    if settings.load_project(folder) != original:
+        raise ValueError("The project settings changed while you were editing. Close and open the editor again.")
+    path = settings.save_project(folder, document)
+    record("supervisor", "config_applied", {"changes": settings.diff(original, document), "scope": "project"})
+    return path
+
+# --- MCP servers -------------------------------------------------------------
+
+def parse_server(name, address):
+    """A lab.json server from what was typed: a URL, or a command line."""
+    text = address.strip()
+    if text.startswith(("http://", "https://")):
+        server = {"url": text}
+    else:
+        server = {"command": shlex.split(text)}
+    settings.validate_servers({name: server})
+    if "command" in server:
+        program = settings.resolve_command(server["command"])[0]
+        if not os.path.isabs(program) or not os.access(program, os.X_OK):
+            raise ValueError(f"{server['command'][0]} is not an executable program.")
+    return server
+
+def write_secret(name, line):
+    """secrets/<name>.env, readable by you only. Returns the file, or None if nothing was typed."""
+    line = line.strip()
+    if not line:
+        return None
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", line):
+        raise ValueError("A secret looks like KEY=value.")
+    path = gateway.SECRETS / f"{name}.env"
+    if path.exists():
+        raise ValueError(f"{path} already exists: edit it, or leave the secret empty.")
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w", encoding="utf-8") as file:
+        file.write(line + "\n")
+    return path
+
+def server_tool_names(name, server):
+    """Ask a server what it offers. A command server is run on your computer to do so: confirm that first."""
+    pool = gateway.Pool({name: server})
+    try:
+        offered = pool.use(name, lambda upstream: upstream.tools())
+    finally:
+        pool.close()
+    return [tool["name"] for tool in offered if re.fullmatch(settings.EXTERNAL_TOOL, f"{name}__{tool['name']}")]
+
+def shared_with_running():
+    """Every folder a running sandbox has, from its settings or added since."""
+    found = []
+    for manifest in session.sessions():
+        added = [g["value"] for g in manifest.get("grants", []) if g["kind"] == "folder"]
+        for record_ in manifest["resources"]:
+            found += [entry.rsplit(":", 1)[0] for entry in [*record_["box"]["folders"], *added]]
+    return found
+
+def change_server(name, server, modes, expected):
+    """Add, replace (with `modes`, {tool: mode}) or remove (server None) one server, and apply it to what runs.
+    Returns notes on what could not be reloaded."""
+    with session.lab_lock():
+        document = settings.load()
+        if settings.revision(document) != expected:
+            raise ValueError("lab.json changed meanwhile. Open the window again.")
+        policy = document["policy"]
+        policy["tools"] = {tool: mode for tool, mode in policy["tools"].items() if not tool.startswith(name + "__")}
+        if server is None:
+            document["servers"].pop(name, None)
+        else:
+            for code in settings.server_paths({name: server}):
+                for folder in shared_with_running():
+                    if settings.inside(code, Path(folder)) or settings.inside(Path(folder), code):
+                        raise ValueError(f"The server's code overlaps {folder}, which a running agent can see.")
+            document["servers"][name] = server
+            policy["tools"].update({f"{name}__{tool}": mode for tool, mode in modes.items()})
+        for overrides in policy["agents"].values():
+            for mode, names in overrides.items():
+                overrides[mode] = [tool for tool in names if tool in policy["tools"]]
+        settings.save(document)
+        record("supervisor", "config_applied", {"server": name, "removed": server is None,
+                                                "tools": modes or {}, "definition": server})
+        apply_live(document)
+        notes, states = [], sandboxes.states()
+        for sandbox in sorted(session.sandbox_names(session.sessions())):
+            if states.get(sandbox) == "running":
+                try:
+                    sandboxes.reload_tools(sandbox)
+                except Exception as error:
+                    notes.append(f"{sandbox}: tools not reloaded ({error}); stop and start it.")
+        return notes

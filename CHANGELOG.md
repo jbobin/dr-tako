@@ -3,6 +3,10 @@
 ## 0.6.0 (unreleased)
 
 ### Added
+- New sandboxes are made from the agent image already cached: `agentlab update` (or `b` then `u` on the full-screen interface) downloads a newer one. `doctor` warns when it is over 30 days old.
+- A catalogue of configuration examples in `agentlab/examples/`. In the settings editor of the full-screen interface they are listed by group, with what each opens and risks, and can be combined; the guide is there too.
+- Folders and websites can be added to a running sandbox until its session stops: `agentlab grant` / `revoke`, and buttons on the full-screen interface.
+- On the full-screen interface: add and remove MCP servers with per-tool permissions, and edit a project's settings file.
 - A full-screen interface: `agentlab` with no command, with the optional `tui` dependency (`pip install '.[tui]'`).
 - The `agentlab` command, installed with `pip`: `run`, `stop`, `attach`, `approve`, `doctor`, `setup` and others.
 - `run` works in any project folder and shares it with the agent, read and write (`--ro`, `--no-folder`).
@@ -23,6 +27,7 @@
 - CeCILL 2.1 license, test workflow.
 
 ### Fixed
+- A plain `run` no longer replaces a `:clone` or `:ro` of the current folder, set in `lab.json` or the project file, with a read and write share. `--rw` asks for that explicitly.
 - Empty folders left by Docker where Grafana's files belong no longer block `run` and `stop`, and `stop` shuts the containers down even when those files cannot be prepared.
 
 ### Changed

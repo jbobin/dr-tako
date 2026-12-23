@@ -1,0 +1,13 @@
+// title: Grafana dashboard
+// group: Lab-wide
+// gives: A day of history, refreshed less often and kept for a month.
+// opens: Nothing.
+// risk: Low.
+// change: In lab.json, under grafana.
+{
+  "grafana": {
+    "refresh": "10s",
+    "time_range": "24h",
+    "retention_days": 30
+  }
+}

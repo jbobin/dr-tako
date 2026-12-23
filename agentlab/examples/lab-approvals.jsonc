@@ -1,0 +1,22 @@
+// title: Approvals per agent
+// group: Lab-wide
+// gives: Codex may not search papers; OpenCode reads a paper's record without asking.
+// opens: One tool without approval, for OpenCode.
+// risk: An allowed tool runs on your computer without asking you.
+// change: In lab.json, under policy. Then: agentlab config apply
+{
+  "policy": {
+    "agents": {
+      "codex": {
+        "deny": [
+          "openalex__search_works"
+        ]
+      },
+      "opencode": {
+        "allow": [
+          "openalex__get_work"
+        ]
+      }
+    }
+  }
+}

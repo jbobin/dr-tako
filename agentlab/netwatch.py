@@ -78,11 +78,12 @@ def inside(name):
                          capture=True, timeout=30).stdout
     return parse_proc(text[:200_000])
 
-def sample(record, project=None):
+def sample(record, project=None, grants=()):
     name = record["name"]
     data = {"time": time.time(), "sandbox": name, "agent": record["agent"], "failed": [],
             "where": label(record["agent"], project, name),
-            "folders": [dict(zip(("path", "access"), entry.rsplit(":", 1))) for entry in record["box"]["folders"]]}
+            "folders": [dict(zip(("path", "access"), entry.rsplit(":", 1))) for entry in
+                        [*record["box"]["folders"], *(g["value"] for g in grants if g["kind"] == "folder")]]}
 
     def read(source, action, default):
         try:
@@ -117,7 +118,7 @@ def step(session_id):
         if not manifest or manifest.get("stopping"):
             return False
         if manifest["resources"]:
-            write(sample(manifest["resources"][0], manifest.get("project")))
+            write(sample(manifest["resources"][0], manifest.get("project"), manifest.get("grants", ())))
     return True
 
 def main():

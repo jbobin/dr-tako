@@ -28,7 +28,7 @@ the help text as before. Every command still works, also while the screen is ope
 | `r`, or Enter on a request | read a waiting request in full, then approve (`y`), deny (`n`) or skip (Esc) |
 | `s` | stop the highlighted session, keeping or deleting its sandbox |
 | `h` | halt every tool call at once, or resume |
-| `b` | list the lab's sandboxes, delete one (`d`) or the unused ones (`p`) |
+| `b` | list the lab's sandboxes, delete one (`d`) or the unused ones (`p`), download newer agent images (`u`) |
 | `g` | open Grafana (while a session with monitoring runs) |
 | `d` | run `doctor` |
 | `q` | quit; sessions keep running |
@@ -37,16 +37,31 @@ Move between the lists with Tab. Start, stop, delete and doctor run the matching
 its output is shown at the bottom. A new request rings the bell and sends a desktop notification. In the request
 dialog, `y` and `n` are ignored for the first moment, so that keys typed earlier cannot decide.
 
-Settings are not edited on this screen. Use `agentlab setup` for the model, and `config` or `lab.json` for the rest. For
-one project only, run one of these in its folder:
+### Change access from the screen
 
-```sh
-agentlab project                  # creates the project's settings file if needed, and prints its path
-agentlab config chat --project    # an assistant interviews you and fills it in
-```
+| Button (key) | Does |
+|---|---|
+| + Folder (`f`) | add a folder to the highlighted sandbox, read only unless you choose otherwise |
+| + Website (`w`) | open a `host:port` (port 443 if you give none) |
+| Access (`x`) | list what was added, and remove one (`d`) |
+| MCP (`m`) | add (`a`) or remove (`d`) a server, and set each tool to ask, allow or block (`t`) |
+| Settings (`e`) | edit this project's settings file, checked before it is saved |
 
-Changed sandbox settings give a new sandbox at the next start; work inside the old one is not carried over. See
-[Configure with an LLM](#configure-with-an-llm).
+**Folders and websites** apply at once, without restarting, and are removed when the session stops. Tick *Keep for this
+project* to also write one to the project's settings: the next start then makes a new sandbox that has it, without the
+work in the old one. From a terminal: `agentlab grant folder /path:ro`, `agentlab grant host pypi.org:443 --keep`,
+`agentlab revoke host pypi.org:443`. A host the sandbox denies (`block`, or the kit's hosts under
+`"kit_hosts": "block"`) stays blocked, so adding it is refused.
+
+**MCP servers** apply to every agent and are saved in `lab.json`. A server given as a command **runs on your computer
+with your permissions**, also while listing its tools: the screen shows the command and asks first. A secret typed
+there goes to `secrets/<name>.env`. Running sandboxes get the new tools at once; if an agent does not see them, attach
+to it again. Saving cancels the requests that are waiting.
+
+**Settings** opens the project file of the highlighted session's folder, or of the folder you launched from. The
+changes are listed, access changes marked, before you save. Changed sandbox settings give a new sandbox at the next
+start; work inside the old one is not carried over. `lab.json` itself is not edited here: use `setup`, `config`
+([Configure with an LLM](#configure-with-an-llm)) or an editor.
 
 If Docker has left empty folders where Grafana's files belong, starting and stopping replace them
 ([troubleshooting](DOCUMENTATION.md#12-troubleshooting)).
@@ -285,7 +300,7 @@ git log --oneline HEAD..refs/sandboxes/<sandbox>/main     # printed by stop; rev
 - The commits arrive as `refs/sandboxes/<sandbox>/<branch>`. Nothing is merged or checked out for you. What the agent committed is untrusted: read it before you run it, including scripts, hooks and build files.
 - Uncommitted work inside the sandbox is not fetched. Tell the agent to commit.
 - `sbx` gives the host a remote `sandbox-<name>` **only while the sandbox runs**. So `stop` fetches first, starting the sandbox if it had stopped, and `stop --remove` never deletes a clone whose commits could not be fetched.
-- To make it the default for a project, put `"folders": ["/path/to/project:clone"]` in that project's file (`agentlab project`). The clone must be the first folder, and only one is allowed.
+- To make it the default for a project, put `"folders": ["/path/to/project:clone"]` in that project's file (`agentlab project`). A plain `agentlab run` there then clones; `--rw` or `--ro` share the folder itself instead. The clone must be the first folder, and only one is allowed.
 
 ## Network
 
@@ -432,8 +447,43 @@ agentlab config apply
 |---|---|---|
 | `defaults`, `sandboxes` | engine, model, cpus, memory, context, `egress`, `host_services`, `kit_hosts`, `block`, `folders`, `image`, `ports` | next start, in a new sandbox |
 | `policy` | tool permissions (shared, with per-agent overrides) and how long an approval waits | immediately |
-| `servers` | gateway server commands; edited by hand only | next start |
+| `servers` | gateway server commands; edited by hand or in the full-screen interface | next start (at once from the interface) |
 | `grafana` | port, refresh, time range, retention, hidden panels, alert thresholds | immediately (`enabled`: next start) |
+
+**Examples** to copy from are in [`agentlab/examples/`](../agentlab/examples/). In the
+[full-screen interface](#the-full-screen-interface), **Settings** (`e`), then **Examples** (`ctrl+o`), lists them by
+group, with what each gives, opens and risks, and opens this guide or just its [examples](#examples).
+
+**Add to my settings** adds the highlighted example to what is in the editor, so several can be combined: lists are put
+together (an empty one empties), other values are replaced. A list in a project file replaces `lab.json`'s, so the
+entries each agent already has are carried over. Nothing is saved until **Save**, which shows the changes first. The
+lab-wide examples are for `lab.json`, so they can only be read there. Settings files are plain JSON: leave the `//` lines
+out when you copy by hand.
+
+| Group | Example | Gives |
+|---|---|---|
+| Internet | [Offline: model only](../agentlab/examples/project-offline.jsonc) | Closes this project's sandboxes: they reach their model and the lab's tools, nothing else. |
+| Internet | [Python packages (pip)](../agentlab/examples/project-pip.jsonc) | `pip install` works. |
+| Internet | [Node packages (npm)](../agentlab/examples/project-npm.jsonc) | `npm install` works. |
+| Internet | [GitHub over HTTPS](../agentlab/examples/project-github.jsonc) | `git clone` and `git fetch` from github.com. |
+| Internet | [Agent's provider hosts](../agentlab/examples/project-provider-hosts.jsonc) | The hosts each agent's Docker kit uses are open again. |
+| Folders | [Read-only reference](../agentlab/examples/project-reference.jsonc) | The agent reads a second folder, such as documentation or a dataset. |
+| Folders | [Review without edits](../agentlab/examples/project-review.jsonc) | The agent reads the project and writes its report elsewhere. |
+| Folders | [Read and write data](../agentlab/examples/project-data.jsonc) | A folder the agent can fill or modify, besides the project. |
+| Folders | [Private Git copy](../agentlab/examples/project-clone.jsonc) | The agent works on its own copy of the repository; your files are not touched. |
+| Model | [Claude account](../agentlab/examples/project-claude-account.jsonc) | Claude Code uses your Anthropic account instead of the local model. |
+| Model | [OpenAI / ChatGPT](../agentlab/examples/project-openai.jsonc) | Codex and OpenCode use your OpenAI account. |
+| Model | [Local Ollama](../agentlab/examples/project-ollama.jsonc) | Claude, Codex and OpenCode use a model served by Ollama on this computer. |
+| Model | [Company gateway](../agentlab/examples/project-gateway.jsonc) | OpenCode uses your company's LLM gateway. |
+| Sandbox | [More CPU and memory](../agentlab/examples/project-resources.jsonc) | A bigger sandbox, for builds and test suites. |
+| Sandbox | [Custom image](../agentlab/examples/project-image.jsonc) | OpenCode runs in your own container image, with your tools installed. |
+| Sandbox | [Publish a dev server](../agentlab/examples/project-port.jsonc) | http://127.0.0.1:3000 reaches a server running in the sandbox. |
+| Agents | [Different access per agent](../agentlab/examples/project-per-agent.jsonc) | Claude may install Python packages; OpenCode gets more memory and no website. |
+| Lab-wide | [Approvals per agent](../agentlab/examples/lab-approvals.jsonc) | Codex may not search papers; OpenCode reads a paper's record without asking. |
+| Lab-wide | [MCP server: a program](../agentlab/examples/lab-mcp-program.jsonc) | Agents can call the tools of a program of yours. |
+| Lab-wide | [MCP server: a URL](../agentlab/examples/lab-mcp-url.jsonc) | Agents can call a remote MCP server. |
+| Lab-wide | [Grafana dashboard](../agentlab/examples/lab-dashboard.jsonc) | A day of history, refreshed less often and kept for a month. |
+| Lab-wide | [Every setting, explained](../agentlab/examples/lab.jsonc) | All of lab.json, field by field. |
 
 Engines `openai`, `anthropic` and `gateway` are covered in [Use your own account or gateway](#use-your-own-account-or-gateway). `gateway` in `lab.json` is edited by hand only.
 
@@ -458,6 +508,16 @@ What the assistant is and is not: it is untrusted. It can only name settings tha
 **Privacy.** With the local model (the default) nothing leaves your computer. With `--claude`, the lab first tells you what is sent (the settings, facts about this computer, everything you type) and asks. Do not type secrets into either. The audit log keeps the accepted changes, not the conversation.
 
 **Quality.** A small local model can ask clumsy questions; it was checked on five scenarios with `devstral` (project read only plus scratch folder, safe Git editing, pip and npm only, a dev-server port, and a request for the whole internet and home folder, which it refused). If it drifts, use `--claude`, or edit the file by hand.
+
+## Agent images and updates
+
+The first sandbox of an agent downloads its image. The lab remembers that exact version, so later new sandboxes are made
+from `sbx`'s local cache in a few seconds, even when a newer version has been published.
+
+To get newer versions, run `agentlab update` (or `agentlab update claude` for one agent; on the full-screen interface,
+`b` then `u`). **Do it from time to time: a cached agent misses fixes, security ones included.** `agentlab doctor` and the
+full-screen interface warn after 30 days. Existing sandboxes keep the image they were made with: delete one, which loses
+the work inside it, to have it made again. This does not apply to [your own image](#your-own-image).
 
 ## Your own image
 

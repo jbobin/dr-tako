@@ -256,6 +256,18 @@ In T1, from `~/agentlab-t-proj`, type `agentlab`. An automated run has covered s
 | R8 | Shrink the window to 80×24; open `n`, then a request with `r` | All buttons are visible | |
 | R9 (P3) | On Linux without a graphical session, `a` | The agent opens in this terminal; leaving it brings the screen back | |
 
+An automated run has also covered, with a `shell` sandbox: adding and removing a folder and a website, adding the test
+notes server, and their removal at stop. Not covered:
+
+| ID | Steps | Expect | Result |
+|---|---|---|---|
+| R10 (P1) | With `opencode` attached, `f` on a folder outside the project; ask it to list that folder | It can read it, not write it | |
+| R11 (P1) | With `opencode` attached, `m`, add a server; ask it to use a tool of it | The agent sees the tool, at once or after attaching again. **Report which** | |
+| R12 | `w` with *Keep for this project*; `s`; start again | A new sandbox that can reach the host; `e` shows it in the file | |
+| R13 | `w` a host, `sbx stop <name>`, then `s` | The stop succeeds; `sbx policy ls <name>` no longer has the rule | |
+| R14 | `e`, give your home folder in `folders` | "Not saved", with the reason | |
+| R15 | Add a remote server by URL with `MCP_TOKEN=…` | Tools listed; `secrets/<name>.env` is mode 600 | |
+
 ## S. Cleanup
 ```sh
 agentlab stop --all --remove           # with AGENTLAB_HOME=~/agentlab-t

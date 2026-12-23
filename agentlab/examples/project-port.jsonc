@@ -1,0 +1,15 @@
+// title: Publish a dev server
+// group: Sandbox
+// gives: http://127.0.0.1:3000 reaches a server running in the sandbox.
+// opens: Port 3000 of the sandbox, to programs on your computer.
+// risk: Do not publish a port that serves your files.
+// change: The port.
+{
+  "project": "/Users/you/code/project",
+  "defaults": {
+    "ports": [
+      3000
+    ]
+  },
+  "sandboxes": {}
+}

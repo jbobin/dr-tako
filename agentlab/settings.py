@@ -109,7 +109,7 @@ def block_rules(values):
             raise ValueError("Blocked hosts must look like host, host:port or *.domain.")
     return list(dict.fromkeys(value.lower() for value in values))
 
-def _inside(path, parent):
+def inside(path, parent):
     """samefile, not string comparison: macOS ignores case and has several names for one folder."""
     return os.path.exists(parent) and any(os.path.exists(p) and os.path.samefile(p, parent) for p in (path, *path.parents))
 
@@ -147,7 +147,7 @@ def shared_folder(entry, servers):
         raise ValueError(f"Shared folder is not an existing absolute directory: {text}")
     path, home = Path(text).resolve(), Path.home().resolve()
     refuse = f"This folder may not be shared: {text}"
-    if _inside(home, path) or any(_inside(path, Path(tree)) for tree in SYSTEM_TREES):
+    if inside(home, path) or any(inside(path, Path(tree)) for tree in SYSTEM_TREES):
         raise ValueError(refuse + " (it is your home folder, above it, or a system folder).")
     temporary = Path(tempfile.gettempdir())
     if any(os.path.exists(parent) and os.path.samefile(path, parent) for parent in (*SHARED_PARENTS, temporary)):
@@ -162,7 +162,7 @@ def shared_folder(entry, servers):
         raise ValueError(f"A clone needs a Git repository: {text} is not in one.")
     # The lab's code and data, the Python that runs it, and server code all run or are trusted on your computer.
     for protected in (paths.code(), paths.HOME, Path(sys.prefix), *server_paths(servers)):
-        if _inside(path, protected) or _inside(protected, path):
+        if inside(path, protected) or inside(protected, path):
             raise ValueError(refuse + " (it overlaps the lab, its Python or a gateway server).")
     return str(path), access
 

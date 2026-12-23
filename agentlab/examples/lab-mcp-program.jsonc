@@ -1,0 +1,21 @@
+// title: MCP server: a program
+// group: Lab-wide
+// gives: Agents can call the tools of a program of yours.
+// opens: The program runs on your computer, outside the sandbox.
+// risk: It has your permissions: add only code you trust.
+// change: Easiest with the MCP button (m). By hand: lab.json, under servers and policy.
+{
+  "servers": {
+    "notes": {
+      "command": [
+        "python3",
+        "/Users/you/tools/notes_server.py"
+      ]
+    }
+  },
+  "policy": {
+    "tools": {
+      "notes__search": "approval"
+    }
+  }
+}
