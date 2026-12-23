@@ -131,6 +131,10 @@ agentlab attach opencode   # the agent you started
 
 A sandbox's name is derived from the data folder and that agent's settings, including the shared folders, so each project has its own. The same settings reuse the same sandbox and its contents. Changing any setting, or using another `AGENTLAB_HOME`, creates a **new** sandbox, which asks the model question again. Old ones remain until you delete them: `agentlab sandboxes ls` lists them, `agentlab sandboxes rm <name>` deletes one, `agentlab sandboxes prune` deletes every one that no session and no settings use any more (it asks first; `--yes` skips the question), and `agentlab stop --all --remove` deletes all. Before deleting a sandbox that has a clone, each of these fetches its commits, and keeps it if that fails; to discard them on purpose, run `sbx rm --force <name>`, then `agentlab sandboxes rm <name>`. For a sandbox made by an earlier version from a `:clone` setting that has changed since, the clone cannot be traced: fetch from it yourself before deleting it.
 
+Before a sandbox is used again, `run` compares it with the settings: its folders and whether it can write to them, its published ports, and the hosts it was allowed to reach. If it has more than they give, for instance a host opened with `sbx policy allow`, it is not used: the message lists each extra, with the command that removes it where there is one, or `agentlab sandboxes rm <name>`. Nothing is removed for you. It is also refused if `sbx` cannot be asked. Less access than the settings give is left as it is. `run` and `doctor` warn about global `sbx` allow rules, which open a host to every sandbox.
+
+A sandbox whose creation was interrupted was never attached, so the next `run` deletes it and makes it again. A session interrupted while starting shows as `interrupted` in `status` and the full-screen interface: `agentlab stop` cleans it up. `agentlab sandboxes ls` shows whether each sandbox has the `current` image, an `older` one or a `custom` one.
+
 ### Agent images
 
 After an agent's first sandbox, the lab records the version of its `sbx` kit, by digest, in `run/images.json`, and makes new sandboxes from that version with `--pull missing`: it comes from `sbx`'s cache, or is downloaded again if it was deleted there. Sandbox names do not depend on it. `agentlab update [agent]` makes a temporary sandbox from the newest kit (with an empty folder and no MCP server), records its version and deletes it; if that fails, the recorded version stays. A sandbox with a custom `image` is not affected. A recorded version older than 30 days is reported by `doctor` and the full-screen interface.
@@ -527,6 +531,7 @@ rm -r ~/.agentlab        # settings, logs, secrets, audit database
 | `agentlab/paths.py` | Code and data locations, first-run setup |
 | `agentlab/desktop.py` | Opening a terminal window and the browser, and desktop notifications, on macOS and Linux |
 | `agentlab/wizard.py` | `agentlab setup`: choosing the model |
+| `agentlab/reconcile.py` | Compares an existing sandbox with its settings before it is used again |
 | `agentlab/images.py` | Which version of each agent's kit new sandboxes use |
 | `agentlab/doctor.py` | `agentlab doctor` (also warns about an untested `sbx` version) |
 | `agentlab/default-lab.json` | Settings of a new data folder |

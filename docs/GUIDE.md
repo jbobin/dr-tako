@@ -575,6 +575,6 @@ Limits: no request contents or URLs, and no byte count per destination. Bytes an
 
 ## Sandboxes and data
 
-`agentlab sandboxes ls` lists the lab's sandboxes and which settings use each; `agentlab sandboxes rm <name>` deletes one, with the work inside it (commits of a clone are fetched first); `agentlab sandboxes prune` deletes all the ones nothing uses any more, after asking. `agentlab uninstall` removes everything the lab put on your computer except your data folder; see the [reference](DOCUMENTATION.md#13-uninstalling).
+`agentlab sandboxes ls` lists the lab's sandboxes, which settings use each and whether its image is the current one; `agentlab sandboxes rm <name>` deletes one, with the work inside it (commits of a clone are fetched first); `agentlab sandboxes prune` deletes all the ones nothing uses any more, after asking. `agentlab uninstall` removes everything the lab put on your computer except your data folder; see the [reference](DOCUMENTATION.md#13-uninstalling).
 
 An earlier copy of the lab kept its data in the source folder. The first command copies it to `~/.agentlab/` and leaves the originals. Its sandboxes are not reused.

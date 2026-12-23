@@ -27,6 +27,9 @@
 - CeCILL 2.1 license, test workflow.
 
 ### Fixed
+- A sandbox with more access than its settings (folders, ports, hosts) is no longer reused; `run` says what is extra.
+- A sandbox whose creation was interrupted is made again, and an interrupted start shows as such.
+- `sandboxes ls` shows each sandbox's image; `run` and `doctor` warn about global `sbx` allow rules.
 - Settings and session records are written in one step, so none is ever read half-written.
 - Hosts and ports are compared in one spelling (`PyPI.org.:0443` is `pypi.org:443`); a malformed `ports` gives a message.
 - A sandbox can have 16 requests in progress; an upstream server has 60 seconds in all.

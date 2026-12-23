@@ -7,6 +7,7 @@ import sys
 
 from agentlab import gateway
 from agentlab import images
+from agentlab import reconcile
 from agentlab import sandboxes
 from agentlab import settings
 
@@ -81,6 +82,11 @@ def server_checks(document):
         except ValueError as error:
             yield "fail", f"server {name}: {error}"
 
+def network_checks():
+    warning = reconcile.global_warning()
+    if warning:
+        yield "warn", warning
+
 def image_checks():
     message = images.warning()
     if message:
@@ -102,7 +108,7 @@ def run(folder=None):
         results = [("ok", f"{settings.PATH} is valid")]
     except (OSError, ValueError) as error:
         document, results = None, [("fail", f"{settings.PATH}: {error}")]
-    groups = [sbx_checks(), image_checks()]
+    groups = [sbx_checks(), network_checks(), image_checks()]
     if document:
         groups += [docker_checks(document), model_checks(document), server_checks(document),
                    folder_check(folder or Path.cwd())]

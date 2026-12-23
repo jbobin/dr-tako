@@ -135,7 +135,7 @@ class Sandboxes(Dialog):
         with Vertical(classes="box wide"):
             yield Static("d: delete the highlighted one   p: delete the unused ones   Esc: close\n"
                          "u: download newer agent images (new sandboxes otherwise use the cached ones)", markup=False)
-            yield make_table("boxes", "Sandboxes", "sandbox", "agent", "state", "used by")
+            yield make_table("boxes", "Sandboxes", "sandbox", "agent", "state", "image", "used by")
 
     def on_mount(self):
         self.table = self.query_one("#boxes", DataTable)
@@ -149,7 +149,7 @@ class Sandboxes(Dialog):
         except PROBLEMS as error:
             self.app.call_from_thread(self.app.say, f"Cannot list sandboxes: {error}", "error")
             return
-        self.app.call_from_thread(fill, self.table, [(r["name"], [r["name"], r["agent"], r["state"], r["use"]])
+        self.app.call_from_thread(fill, self.table, [(r["name"], [r["name"], r["agent"], r["state"], r["image"], r["use"]])
                                                      for r in rows])
 
     def action_update(self):
@@ -282,7 +282,9 @@ class Lab(App):
     def session_row(self, manifest):
         resources = manifest["resources"]
         name = resources[0]["name"] if resources else ""
-        state = "stop incomplete" if manifest.get("stopping") else self.states.get(name, "?" if name else "starting")
+        state = ("stop incomplete" if manifest.get("stopping")
+                 else "interrupted: stop it" if session.interrupted(manifest)
+                 else self.states.get(name, "?" if name else "starting"))
         return manifest["id"], [", ".join(r["agent"] for r in resources), manifest.get("project") or "no folder",
                                 name, state, len(manifest.get("grants", [])) or ""]
 

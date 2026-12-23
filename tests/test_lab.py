@@ -44,6 +44,7 @@ class Fake:
     def __init__(self):
         self.calls, self.states, self.settings, self.fail_create = [], {}, {}, None
         self.rules, self.refs, self.fail_fetch = [], [], False
+        self.mounts, self.added, self.ports = {}, {}, {}  # per sandbox, shaped as sbx reports them
 
     def cli(self, *args, **kwargs):
         self.calls.append(args)
@@ -54,7 +55,28 @@ class Fake:
         if args[:2] == ("sbx", "create"):
             if args[2] == self.fail_create:
                 raise ValueError("boom")
-            self.states[args[args.index("--name") + 1]] = "running"
+            name = args[args.index("--name") + 1]
+            self.states[name] = "running"
+            folders = args[3:args.index("--name")]
+            self.mounts[name] = [{"host_path": f.removesuffix(":ro"), "container_target": f.removesuffix(":ro"),
+                                  "read_only": f.endswith(":ro") or ("--clone" in args and i == 0)}
+                                 for i, f in enumerate(folders)]
+            self.added[name] = []
+            self.ports[name] = [{"host_ip": "127.0.0.1", "host_port": int(args[i + 1].split(":")[2]),
+                                 "sandbox_port": int(args[i + 1].split(":")[2]), "protocol": "tcp4"}
+                                for i, a in enumerate(args) if a == "--publish"]
+        if args[:3] == ("sbx", "--no-input", "mount"):
+            path, _, access = args[4].split(":")
+            self.added.setdefault(args[3], []).append(
+                {"host_path": path, "container_target": path, "read_only": access == "ro"})
+        if args[:3] == ("sbx", "--no-input", "umount"):
+            self.added[args[3]] = [m for m in self.added.get(args[3], []) if m["host_path"] != args[4]]
+        if args[:2] == ("sbx", "inspect"):
+            added = self.added.get(args[2], [])
+            return result(json.dumps({"host_mounts": self.mounts.get(args[2], []) + added, "runtime_mounts": added,
+                                      "kits": []}))
+        if args[:3] == ("sbx", "port", "ls"):
+            return result(json.dumps(self.ports.get(args[3], [])))
         if args[:2] == ("sbx", "stop"):
             self.states[args[2]] = "stopped"
         if args[:2] == ("sbx", "rm"):

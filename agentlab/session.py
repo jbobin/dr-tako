@@ -14,8 +14,10 @@ import time
 
 from agentlab import desktop
 from agentlab import grants
+from agentlab import images
 from agentlab import lab
 from agentlab import paths
+from agentlab import reconcile
 from agentlab.monitoring import render
 from agentlab import sandboxes
 from agentlab import sessionlog
@@ -56,6 +58,18 @@ def save_manifest(manifest):
 def sandbox_names(manifests):
     return {r["name"] for manifest in manifests for r in manifest["resources"]}
 
+def interrupted(manifest):
+    """Left half created: it says so, and no command is at work."""
+    if manifest.get("state") != "creating":
+        return False
+    RUN.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(RUN / "lab.lock", "a") as file:
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return False
+    return True
+
 def describe(manifest):
     agents = ", ".join(r["agent"] for r in manifest["resources"]) or "starting"
     return f"{agents} in {manifest['project']}" if manifest.get("project") else f"{agents}, no folder"
@@ -64,7 +78,8 @@ def show_sessions():
     found = sessions()
     print("Sessions" if found else "No session is running.")
     for manifest in found:
-        print(f"  {describe(manifest)}  ({', '.join(sorted(sandbox_names([manifest]))) or manifest['id']})")
+        print(f"  {describe(manifest)}  ({', '.join(sorted(sandbox_names([manifest]))) or manifest['id']})"
+              + ("  interrupted: `agentlab stop` cleans it up" if interrupted(manifest) else ""))
 
 def known_sandboxes():
     """Every sandbox the lab ever created and has not removed."""
@@ -203,10 +218,17 @@ def create_sandbox(agent, box, servers, manifest, origin):
     if name not in known:
         save_known(known + [name])
     before = origins()
+    # A sandbox not marked ready was interrupted while being set up, so it was never attached: nothing is in it.
+    ready = exists and before.get(name, {}).get("ready", True)
     # What is really shared as a clone, wherever it was asked for: deleting the sandbox must fetch from it first.
     first = (box["folders"] or [""])[0]
-    origin = {**origin, "clone": first.rsplit(":", 1)[0] if first.endswith(":clone") else None}
+    origin = {**origin, "clone": first.rsplit(":", 1)[0] if first.endswith(":clone") else None,
+              "custom": bool(box["image"]), "ready": ready}
     write_json(RUN / "origins.json", {**before, name: origin})
+    if exists and not ready:
+        print(f"Setting up {name} was not finished last time: making it again.")
+        sandboxes.cli("sbx", "rm", "--force", name, capture=True, timeout=120)
+        exists = False
     if not exists:
         for other, was in before.items():
             if (other != name and other in known and (was["agent"], was["project"]) == (agent, origin["project"])
@@ -214,13 +236,15 @@ def create_sandbox(agent, box, servers, manifest, origin):
                 print(f"Settings changed: {other} was made for this agent here and is not reused; work inside it "
                       f"is not carried over. Delete it with `agentlab sandboxes rm {other}`.")
     if exists:
-        sandboxes.apply_blocks(name, box, agent)
+        sandboxes.apply_blocks(name, box, agent)  # only takes away
+        reconcile.check(name, box, servers)
         sandboxes.reload_tools(name)
         lab.runtime_event("native_reused", {"session": name, "profile": agent})
         print(f"{agent}: reusing sandbox {name}")
         return
     sandboxes.cli("sbx", "mcp", "rm", "--force", name, check=False, capture=True)
     sandboxes.launch(agent, box, servers)
+    write_json(RUN / "origins.json", {**origins(), name: {**origin, "ready": True}})
     lab.runtime_event("native_created", {"session": name, "profile": agent, **box})
     print(f"{agent}: created sandbox {name}")
 
@@ -285,11 +309,17 @@ def _start(agent, terminals, browser, model, network, project, share):
     # What was asked for, and what it came to: the second is what is shared, and what `stop` acts on.
     asked, share = share, box["folders"][0].rsplit(":", 1)[1] if project and share else share
     name, running = sandboxes.resource_name(agent, box), sessions()
+    # The lock is held here, so a session still "creating" is one that was interrupted.
+    if any(other.get("state") == "creating" and name in sandbox_names([other]) for other in running):
+        raise ValueError("Starting this session was interrupted. Run `agentlab stop` to clean it up, then run again.")
     if any(other.get("stopping") for other in running):
         raise ValueError("A stop did not finish. Run `agentlab stop --all` first.")
     if name in sandbox_names(running):
         raise ValueError(f"{agent} is already running here. Open it with `agentlab attach {agent}`, or `agentlab stop`.")
     preflight(document, agent, box)
+    warning = reconcile.global_warning()
+    if warning:
+        print(f"Warning: {warning}")
     RUN.mkdir(mode=0o700, parents=True, exist_ok=True)
     resume_if_stop_halted()
     with lab.database() as c:
@@ -297,7 +327,8 @@ def _start(agent, terminals, browser, model, network, project, share):
         policy_revision, _ = lab.current_policy(c)
     manifest = {"id": time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2), "started": time.time(), "start_event_id": start_event,
                 "resources": [], "monitoring": False, "grafana": grafana, "errors": [],
-                "overrides": document["policy"]["agents"], "servers": sorted(document["servers"]), "project": project}
+                "overrides": document["policy"]["agents"], "servers": sorted(document["servers"]), "project": project,
+                "state": "creating"}
     save_manifest(manifest)
     try:
         lab.update_policy(document["policy"], policy_revision)
@@ -333,6 +364,8 @@ def _start(agent, terminals, browser, model, network, project, share):
         if not (terminals and open_terminal(f"attach-{name}", "-m", "agentlab.cli", "attach", agent,
                                              "--session", manifest["id"])):
             print(f"Attach {agent}: agentlab attach {agent}")
+        manifest["state"] = "running"
+        save_manifest(manifest)
         if box["host_services"]:
             print("On first attach sbx asks to let a sandbox reach its model service. Review and answer it in that terminal.")
     except BaseException as error:
@@ -350,7 +383,8 @@ def session_for(session_id, folder):
     running = sessions()
     found = [m for m in running if (m["id"] == session_id if session_id else
                                     len(running) == 1 or m.get("project") == folder)]
-    if len(found) != 1 or not found[0]["resources"] or found[0].get("stopping"):
+    if (len(found) != 1 or not found[0]["resources"] or found[0].get("stopping")
+            or found[0].get("state") == "creating"):
         raise ValueError("No single running session is meant. Run this from its project's folder, or name it with "
                          "--session.")
     return found[0]
@@ -458,16 +492,25 @@ def sandbox_rows():
             use = f"used by `{command_for(origin)}`"
         else:
             use = "older settings" + (f", was in {origin['project']}" if origin and origin["project"] else "")
-        rows.append({"name": name, "agent": item.get("agent", "?") if item else "?",
+        agent = item.get("agent", "?") if item else "?"
+        rows.append({"name": name, "agent": agent, "image": image_of(name, origin, agent) if item else "",
                      "state": item.get("status", item.get("state", "?")) if item else "gone", "use": use})
     return rows
+
+def image_of(name, origin, agent):
+    """Is the sandbox's image the one new sandboxes of its agent get?"""
+    if (origin or {}).get("custom"):
+        return "custom"
+    agent = (origin or {}).get("agent", agent)
+    kit, pin = sandboxes.kit_reference(name, agent), images.reference(agent)
+    return ("current" if kit == pin else "older") if kit and pin else "?"
 
 def list_sandboxes():
     rows = sandbox_rows()
     if not rows:
         print("The lab has no sandboxes.")
     for row in rows:
-        print(f"{row['name']}  {row['agent']:10} {row['state']:10} {row['use']}")
+        print(f"{row['name']}  {row['agent']:10} {row['state']:10} {row['image']:8} {row['use']}")
 
 def unused_sandboxes():
     """The lab's sandboxes that no session runs and no settings use any more: {name: origin or None}."""
@@ -710,7 +753,7 @@ def _stop(manifest, remove=False, incomplete=None):
             return None
 
     # Marked first: from now on no call of this session is sent, even one authorised a moment ago.
-    step("mark stopping", lambda: (manifest.update(stopping=True), save_manifest(manifest)))
+    step("mark stopping", lambda: (manifest.update(stopping=True, state="stopping"), save_manifest(manifest)))
     # With other sessions running, only this sandbox's requests are cancelled; the last one halts the lab.
     if others:
         step("cancel requests", lambda: [lab.cancel_session(name) for name in names])
