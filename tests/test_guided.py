@@ -167,6 +167,29 @@ class Screens(Guided):
                                  "approved")
         self.drive(steps)
 
+    def test_quitting_from_the_guided_screens(self):
+        def fits(app):
+            for button in app.screen.query(Button):
+                if button.display and button.parent.display:
+                    self.assertTrue(0 <= button.region.x and button.region.right <= 80, button.id)
+
+        for how in ("button", "key"):
+            async def steps(app, pilot):
+                fits(app)
+                await (pilot.click("#quit") if how == "button" else pilot.press("q"))
+                await pilot.pause()
+                self.assertFalse(app.is_running)
+            self.drive(steps, size=(80, 24))
+
+        async def home(app, pilot):
+            fits(app)
+            await pilot.click("#quit")
+            await pilot.pause()
+            self.assertFalse(app.is_running)
+        with contextlib.redirect_stdout(io.StringIO()):
+            session.start("claude", terminals=False, browser=False)
+        self.drive(home, size=(80, 24))
+
     def test_the_logo_gives_way_to_a_small_terminal(self):
         async def steps(app, pilot):
             mark = app.screen.query_one(tui_widgets.Logo)

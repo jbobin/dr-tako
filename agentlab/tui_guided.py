@@ -34,7 +34,7 @@ TITLES = {"ready": "1 of 4 — Is everything ready?", "ai": "2 of 4 — Which AI
           "task": "3 of 4 — What do you want to do?", "preview": "4 of 4 — What it will be able to do"}
 
 class Wizard(ModalScreen):
-    BINDINGS = [Binding("v", "dismiss('expert')", "Expert view")]
+    BINDINGS = [Binding("v", "dismiss('expert')", "Expert view"), Binding("q", "app.quit", "Quit")]
 
     def __init__(self):
         super().__init__(classes="page")
@@ -48,6 +48,7 @@ class Wizard(ModalScreen):
         with VerticalScroll(classes="content"):
             yield from getattr(self, f"show_{self.step}")()
         with Horizontal(classes="buttons"):
+            yield Button("Quit (q)", id="quit")
             yield Button("Expert view (v)", id="expert")
             if self.step != "ready":
                 yield Button("Back", id="back")
@@ -132,6 +133,9 @@ class Wizard(ModalScreen):
     async def on_button_pressed(self, event):
         event.stop()
         ident = event.button.id
+        if ident == "quit":
+            await self.app.action_quit()
+            return
         if ident == "expert":
             self.dismiss("expert")
             return
@@ -166,7 +170,8 @@ class Wizard(ModalScreen):
 class Home(ModalScreen):
     """One assistant, its questions, and three things to do with it."""
     BINDINGS = [Binding("v", "dismiss('expert')", "Expert view"), Binding("y", "decide(True)", "Allow once"),
-                Binding("n", "decide(False)", "Deny"), Binding("o", "open", "Open assistant")]
+                Binding("n", "decide(False)", "Deny"), Binding("o", "open", "Open assistant"),
+                Binding("q", "app.quit", "Quit")]
 
     def __init__(self):
         super().__init__(classes="page")
@@ -185,6 +190,7 @@ class Home(ModalScreen):
             yield Button("Deny (n)", id="deny", disabled=True)
             yield Button("Allow once (y)", id="allow", variant="warning", disabled=True)
         with Horizontal(classes="buttons"):
+            yield Button("Quit (q)", id="quit")
             yield Button("Expert view (v)", id="expert")
             yield Button("New task", id="new")
             yield Button("Pause tools", id="pause")
@@ -251,6 +257,7 @@ class Home(ModalScreen):
         for button in self.query("#allow, #deny"):
             button.disabled = not self.armed
         self.query_one("#open").disabled = self.manifest is None
+        self.query_one("#finish").display = self.manifest is not None  # "New task" takes its room
         self.query_one("#finish").disabled = self.manifest is None or bool(app.job)
         self.query_one("#new").display = self.manifest is None and not app.job
         self.query_one("#pause", Button).label = "Resume tools" if app.halted else "Pause tools"
@@ -284,10 +291,12 @@ class Home(ModalScreen):
         self.app.push_screen(Choice("Finish with this assistant?\nIts isolated workspace is kept for next time.",
                                     ("finish", "Finish")), answered)
 
-    def on_button_pressed(self, event):
+    async def on_button_pressed(self, event):
         event.stop()
         ident = event.button.id
-        if ident in ("expert", "new"):
+        if ident == "quit":
+            await self.app.action_quit()
+        elif ident in ("expert", "new"):
             self.dismiss(ident)
         elif ident in ("allow", "deny"):
             self.action_decide(ident == "allow")

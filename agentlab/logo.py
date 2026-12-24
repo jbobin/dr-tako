@@ -1,5 +1,6 @@
-"""The head of the octopus in docs/agentlab-octopus.png as dots, four to a character cell, converted once. A letter is a
-colour in COLOURS and "." is nothing. A cell shows two colours at most, and the dots are chosen so."""
+"""The octopus, drawn by hand after docs/agentlab-octopus-16.png (16 x 16): flat colours and hard edges. Each
+character cell holds one pixel above another, written as four dots, 16 cells by 8. A letter is a colour in COLOURS
+and "." is nothing."""
 
 COLOURS = {
     "n": "#10163e",
@@ -7,24 +8,23 @@ COLOURS = {
     "t": "#22c8c4",
     "c": "#fcf0d6",
     "r": "#e81e28",
-    "b": "#963e1e",
 }
 
 SMALL = (
-    "............onnnnnno............",
-    ".......nnnnnoooooooonnnnn.......",
-    "....nnooooooooooooooooooonn.....",
-    "..nnoocccooooooooooooooooonnn...",
-    ".nooocooooooooooooooooooooooonn.",
-    "nnocoooooooooooooooooooooooooon.",
-    "oooooooooonnnnnnttnttttttttnnnon",
-    "ooonnnttttttttttttttttttttttttnn",
-    "oontccttttttttttttttttttttttttnn",
-    "nnntcnnntnnnnntntttntnnnccccttnn",
-    "tnntttncccccccnttttncccccctnttnn",
-    "nnnnttcnncccnctnoonnttoonntttnn.",
-    ".noonnttttttnnooooooontttttnnn.n",
-    "nnnnoooooooooooooooooooooonnn...",
-    "oonnnnnnoooooooooooooooonnnn....",
-    "oo.n........ooooooo.....cc...n..",
+    "..........nnnnnnnn..............",
+    "........oooooooooooo............",
+    "......ooccoooooooooooo..........",
+    "......oooooooooooooooo..........",
+    "....tttttttttttttttttttt....tt..",
+    "....ttnnnnnnttttnnnnnntt..cccccc",
+    "....ttccnnccttttccnncctt..ccttcc",
+    "....tttttttttttttttttttt..cccccc",
+    "......oooooooooooooooo....oooo..",
+    "..oooo..ccccttttcccc....oooo....",
+    "oooo..ooccccttttccccoooooooo....",
+    "rrrr..ooccccccttttccccoo........",
+    "ccccccooccccccccccccccoo..oooo..",
+    "..oooo..nnccccnnnnccnn....oooo..",
+    "....oooottttttttttttttoooooooo..",
+    "......tttttttttttttttttt........",
 )

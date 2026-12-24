@@ -213,7 +213,8 @@ class Lab(App):
     .page .content { height: 1fr; padding: 0 2; }
     .page #state { padding: 1 2; }
     .page #request { border: round $primary; padding: 0 1; }
-    .page .buttons { padding: 0 2; margin-top: 0; }
+    .page .buttons { padding: 0 1; margin-top: 0; }
+    .page .buttons Button { min-width: 8; margin-left: 1; }
     .page .warn { color: $warning; }
     .page .fail { color: $error; }
     #examples-list { width: 30; height: 100%; }
