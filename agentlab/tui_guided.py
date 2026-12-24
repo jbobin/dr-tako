@@ -99,11 +99,11 @@ class Wizard(ModalScreen):
         self.check()
 
     def on_resize(self):
-        self.query_one(Logo).fit(self.app.size, large=self.step == "ready")
+        self.query_one(Logo).fit(self.app.size)
 
     async def redraw(self):
         await self.recompose()
-        self.on_resize()
+        self.on_resize()  # a new octopus, to be fitted again
 
     def check(self):
         self.results = None
@@ -197,7 +197,7 @@ class Home(ModalScreen):
         self.set_interval(0.5, self.refresh_state)
 
     def on_resize(self):
-        self.query_one(Logo).fit(self.app.size, large=self.manifest is None)
+        self.query_one(Logo).fit(self.app.size)
 
     def state_text(self):
         app, manifest = self.app, self.manifest
@@ -227,11 +227,8 @@ class Home(ModalScreen):
     def refresh_state(self):
         app = self.app
         newest = max(app.manifests, key=lambda m: m["started"], default=None)
-        changed = (newest is None) != (self.manifest is None)
         self.manifest = newest if newest and newest["resources"] else None
         self.query_one("#state", Static).update(clean_lines(self.state_text()))
-        if changed:
-            self.on_resize()
         waiting = sorted(app.pending.values(), key=lambda row: row["created"])
         request = waiting[0] if waiting else None
         if (request and request["id"]) != (self.request and self.request["id"]):

@@ -37,17 +37,13 @@ def draw(rows):
     return art
 
 class Logo(Static):
-    """The octopus, as large as the terminal leaves room for, or not at all."""
-    def fit(self, size, large=True, small_from=28, large_from=38):
-        rows = (logo.LARGE if large and size.height >= large_from and size.width >= 60
-                else logo.SMALL if size.height >= small_from and size.width >= 60 else None)
-        self.display = rows is not None
-        if rows is not None and rows is not getattr(self, "rows", None):
-            self.rows = rows
-            self.styles.width = len(rows[0]) // 2
-            self.update(draw(rows))
+    """The octopus, if the terminal is tall and wide enough to spare it the room."""
+    def fit(self, size, from_height=28):
+        self.display = size.height >= from_height and size.width >= 60
 
     def on_mount(self):
+        self.styles.width = len(logo.SMALL[0]) // 2
+        self.update(draw(logo.SMALL))
         self.fit(self.app.size)
 
 def clean(value):

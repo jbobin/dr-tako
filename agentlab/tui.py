@@ -276,7 +276,7 @@ class Lab(App):
     def on_resize(self):
         # Only where the tables keep their room.
         for mark in self.screen_stack[0].query("#mark"):
-            mark.fit(self.size, large=False, small_from=42)
+            mark.fit(self.size, from_height=42)
 
     # --- the guided mode ----------------------------------------------------
 

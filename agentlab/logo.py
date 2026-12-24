@@ -1,4 +1,4 @@
-"""The octopus of docs/agentlab-octopus.png as dots, four to a character cell, converted once. A letter is a
+"""The head of the octopus in docs/agentlab-octopus.png as dots, four to a character cell, converted once. A letter is a
 colour in COLOURS and "." is nothing. A cell shows two colours at most, and the dots are chosen so."""
 
 COLOURS = {
@@ -9,45 +9,6 @@ COLOURS = {
     "r": "#e81e28",
     "b": "#963e1e",
 }
-
-LARGE = (
-    "............................nnnnnnnnnnnnnnn.............................",
-    "........................nnnnoooooooooooooonnnnn.........................",
-    "......................nnnnooooooooooooooooooooonnn......................",
-    "....................nnoocccccoooooooooooooooooooonnn....................",
-    "..................nnooocccooooooooooooooooooooooooonn...................",
-    ".................nnoocoooooooooooooooooooooooooooooonn..................",
-    "................nnoocooooooooooooooooooooonnnnnnooooonn.................",
-    "...............nnoooooooonnnnnnnnnnnnnttttttttttttnnnon........nnn......",
-    "...............nnoooonnntttttttttttttttttttttttttttttnnn...nnnntnnn.....",
-    "...............nnoonnnttcttttttttttttttttttttttttttttnnn.nnnttttttnnn...",
-    "...............nnnnnttcctttttnnnnnnntttnnnnnnnnnnnnnttnnnnccccnnnnnncn..",
-    "...............ntttnttnnnncctnnnnccntttnnccnncccccnttnnnnnccccccccccnn..",
-    "...............nttnnttttnccccccccnntnnnttnncccccnntttnn.nccttcttttccn...",
-    "...............nnnoontttcnnnnnnnncnnoonnntcnnnnntttnnn.nnccctttnnnnn....",
-    ".......nnnnnnnnnn.nnonnnttttttttnnooooooonnnttttnnnnn..nccccccnooooonn..",
-    ".....nnnoooooooonnnnnooonnnnnnnnoooonooooooooooooonn...nnnnccnooooooonn.",
-    "....nnooooooooooooonnnnnooooooooooooooooooooooonnn........nnonnnnnooonn.",
-    "....nooonnnnnooooooonnccnnnnnooooooooooooooonnnocnnn....nnnoooooooocon..",
-    "....nnooooonnnoooooooncnnccccnnnoooooooononnccccnncnnnnoooooooocccnnn...",
-    ".....nnnnnnn.nnocooooncccnnnnnccnoooooonnncccnccnncccnooooooocconn......",
-    ".....nnn...nnnnoonnnonccccccnccccnnnnnnnncccnnccntnccnnooooocnnn........",
-    "..nnnnncn.nnoooooooonnncccccnnncccntttnnccnncnnnnnnnccnoccnnnn..........",
-    "..nccnnn.nooooooooooooonnnnccccnnccntnncnnccnncccccnccnnnooonnnn........",
-    "..nnnn...noooononnccoooooonccccccccnnncnccccnncccccnnnoooooooooonn......",
-    ".nnnnn.nnnnnnnnnnnnocooooonnccnnnnccnncccccccnnnnnnnooooonoooooooon.....",
-    "......nncnrrrrrrnnnnccooooncccnnnnccncccccccccccccnoooonnnonnooooonn....",
-    ".....nnrrrrrrrrrnnncnnnnnncccccnnnnnnnnnccccccccccnooooonn..nccooooon...",
-    "....nnrnnnnnnnnnnccnccccccccnncccccccnnnnnnccccccnnnnnnnn...nnoooooon...",
-    "....nccccccccccccccnccnnnnnnccnnnnnnnnnnncnnnntnntnnnn.....nnccooooon...",
-    "....ncccccccccccccnnnntnnnnnncnnnnnnnnnnncnnntnttttnntnnnnnnnccooooon...",
-    "......nnooooooooonnntnncccntncnnnnnnnnnnccnncnnnnnnncntnnooccoooooonn...",
-    "......nnooooooooonntntcccctnnccnnnncccnccccccccccnncccnnnnocoooooonn....",
-    ".......nnoccoooonttnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnttnooooonn......",
-    "........nnnnocconntttttttttttttttttttttttttttttttttttttttnnoonnn........",
-    "...........nnnnnnntttttttttttttttttttttttttttttttttttttttnnnn...........",
-    "..................nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn..............",
-)
 
 SMALL = (
     "............onnnnnno............",
