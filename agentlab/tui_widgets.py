@@ -24,17 +24,14 @@ def colour(pixel, background):
                          for value, under in zip((red, green, blue), background))
 
 def draw(rows, background=(0, 0, 0)):
-    """The pixels as text: each character shows two, one above the other."""
+    """The pixels as text: one coloured space for each."""
     art = Text(no_wrap=True)
-    pixels = [[colour(pixel, background) for pixel in row.split()] for row in rows]
-    for number in range(0, len(pixels), 2):
-        for upper, lower in zip(pixels[number], pixels[number + 1]):
-            if upper:
-                art.append("▀", style=f"{upper} on {lower}" if lower else upper)
-            else:
-                art.append("▄" if lower else " ", style=lower or "")
+    for row in rows:
+        for pixel in row.split():
+            shade = colour(pixel, background)
+            art.append(" ", style=f"on {shade}" if shade else "")
         art.append("\n")
-    art.rstrip()
+    art.right_crop(1)  # the last line end; spaces are the picture, so nothing else is stripped
     return art
 
 class Logo(Static):

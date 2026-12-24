@@ -76,9 +76,9 @@ class Guided(LabCase):
 
     @unittest.skipUnless(HAS_TEXTUAL, "Textual is not installed")
     def test_the_logo_is_the_two_pictures_and_fades_into_the_screen(self):
-        for rows, size in ((logo.LARGE, 36), (logo.SMALL, 16)):
-            self.assertEqual([len(row.split()) for row in rows], [size] * size)
-            self.assertEqual(len(tui_widgets.draw(rows).plain.split("\n")), size // 2)
+        for rows, width, height in ((logo.LARGE, 36, 18), (logo.SMALL, 16, 8)):
+            self.assertEqual([len(row.split()) for row in rows], [width] * height)
+            self.assertEqual(tui_widgets.draw(rows).plain.split("\n"), [" " * width] * height)
         self.assertEqual(tui_widgets.colour("ff000080", (0, 0, 0)), "#800000")
         self.assertEqual(tui_widgets.colour("ff0000ff", (9, 9, 9)), "#ff0000")
         self.assertIsNone(tui_widgets.colour(".", (0, 0, 0)))
