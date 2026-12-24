@@ -222,7 +222,8 @@ class Lab(App):
     .box .arguments { max-height: 30vh; margin: 1 0; border: round $secondary; }
     .buttons { height: auto; align-horizontal: right; margin-top: 1; }
     .buttons Button { margin-left: 2; }
-    .tight Button { min-width: 0; margin-left: 1; }
+    #reach-panel { height: 1fr; padding: 0 2; }
+    #reach-panel .buttons Button { margin-left: 1; }
     """
     BINDINGS = [Binding("n", "new", "New"), Binding("a", "attach", "Attach"), Binding("s", "stop", "Stop"),
                 Binding("r", "review", "Review"), Binding("h", "halt", "Halt/Resume"),

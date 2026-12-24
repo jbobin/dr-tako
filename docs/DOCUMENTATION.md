@@ -54,6 +54,8 @@ The reference: every command and setting, and how the lab behaves. For step-by-s
 | A model | llama.cpp on port 8080 or Ollama on port 11434, serving the model named in `lab.json`; or a hosted account or gateway |
 | Claude Code CLI (optional) | Only for `config ask --claude` and `config chat --claude` |
 
+Install from the source folder. The `agentlab` on PyPI is another project: do not install it by name.
+
 ```sh
 pip install '.[tui]'     # from the source folder; `-e` to work on the code
 sbx settings set ssh.agentForwardingEnabled false     # once: the lab refuses to start otherwise

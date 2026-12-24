@@ -34,7 +34,7 @@ One screen follows:
 | Open assistant (`o`) | talk to it. The first time, it asks you to let it reach the model on your computer: answer yes |
 | Allow once (`y`), Deny (`n`) | answer when it asks to use a tool |
 | Technical details | read exactly what it asks |
-| What it can reach (`r`) | see and change its folders, websites and tools ([below](#change-what-it-can-reach)) |
+| What it can reach (the list) | see and change its folders, websites and tools ([below](#change-what-it-can-reach)) |
 | Pause tools | refuse every tool call until you resume |
 | New task, Finish | start something else; stop the assistant and keep its workspace |
 | Quit (`q`) | close the screen. The assistant keeps running |
@@ -46,7 +46,8 @@ have the two account choices.
 
 ### Change what it can reach
 
-**What it can reach** lists the folders, websites and tools of the running assistant.
+While the assistant runs, the screen lists the folders, websites and tools it has, under **What it can reach**. A
+waiting question takes the list's place until you answer it.
 
 | Button | Does | Lasts |
 |---|---|---|
