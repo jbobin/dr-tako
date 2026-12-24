@@ -222,6 +222,7 @@ class Lab(App):
     .box .arguments { max-height: 30vh; margin: 1 0; border: round $secondary; }
     .buttons { height: auto; align-horizontal: right; margin-top: 1; }
     .buttons Button { margin-left: 2; }
+    .tight Button { min-width: 0; margin-left: 1; }
     """
     BINDINGS = [Binding("n", "new", "New"), Binding("a", "attach", "Attach"), Binding("s", "stop", "Stop"),
                 Binding("r", "review", "Review"), Binding("h", "halt", "Halt/Resume"),
@@ -377,7 +378,8 @@ class Lab(App):
 
     # --- commands run as child processes ------------------------------------
 
-    def start_job(self, args, cwd=None):
+    def start_job(self, args, cwd=None, then=None):
+        """`then`: (args, cwd) of the command to run next, if this one succeeds."""
         if self.job:
             self.say("Wait for the current operation to finish.", "warning")
             return
@@ -392,7 +394,7 @@ class Lab(App):
         self.output.write_line(clean(f"$ agentlab {' '.join(args)}"))
         self.tail.clear()
         self.failed = False
-        self.job = {"process": process, "log": Path(log), "read": 0, "name": args[0]}
+        self.job = {"process": process, "log": Path(log), "read": 0, "name": args[0], "then": then}
 
     def poll_job(self):
         if not self.job:
@@ -410,15 +412,18 @@ class Lab(App):
             self.tail.append(clean(line))
         if code is None:
             return
-        name, self.job = self.job["name"], None
+        name, then, self.job = self.job["name"], self.job["then"], None
         self.failed = bool(code)
         log.unlink(missing_ok=True)
-        if code:
-            self.say(f"`agentlab {name}` failed: see Output.", "error")
+        if code:  # the guided screen shows no output, so say why here
+            reason = next((line for line in reversed(self.tail) if line.startswith("Error:")), None)
+            self.say(reason or f"`agentlab {name}` failed: see Output.", "error")
         else:
             self.say(f"`agentlab {name}` finished.")
         self.poll_lab()
         self.poll_sandboxes()
+        if then and not code:
+            self.start_job(*then)
 
     # --- actions ------------------------------------------------------------
 

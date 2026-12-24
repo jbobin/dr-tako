@@ -189,6 +189,70 @@ class Settings(LabCase):
         self.assertEqual((data["revision"], data["policy"], data["pending"]), (5, self.document["policy"], []))
         self.assertTrue(lab.halted())
 
+class Signpost(LabCase):
+    """What an agent finds when everything shared is read only."""
+    def shared(self, *entries):
+        for entry in entries:
+            Path(entry.rsplit(":", 1)[0]).mkdir(parents=True, exist_ok=True)
+        return {"folders": list(entries)}
+
+    def test_links_and_notes_point_at_the_shared_folders(self):
+        one, two = (self.tmp / "a" / "project").resolve(), (self.tmp / "b" / "project").resolve()
+        box = self.shared(f"{one}:ro", f"{two}:ro")
+        for _ in range(2):  # a second start changes nothing
+            self.assertEqual(sandboxes.signpost("s", box, {}), ["project", "project-2"])
+        scratch = sandboxes.scratch_folder("s")
+        self.assertEqual((os.readlink(scratch / "project"), os.readlink(scratch / "project-2")), (str(one), str(two)))
+        for title in ("CLAUDE.md", "AGENTS.md"):
+            self.assertIn(f"`{one}` (read only), also `./project/`", (scratch / title).read_text())
+
+    def test_nothing_the_agent_left_is_followed_or_overwritten(self):
+        project, outside = (self.tmp / "project").resolve(), self.tmp / "outside"
+        box = self.shared(f"{project}:ro")
+        outside.write_text("mine")
+        scratch = sandboxes.scratch_folder("s")
+        scratch.mkdir(parents=True)
+        (scratch / "CLAUDE.md").symlink_to(outside)
+        (scratch / "AGENTS.md").write_text("the agent's notes")
+        (scratch / "project").mkdir()
+        self.assertEqual(sandboxes.signpost("s", box, {}), ["project-2"])
+        self.assertEqual(outside.read_text(), "mine")
+        self.assertFalse((scratch / "CLAUDE.md").is_symlink())
+        self.assertEqual((scratch / "AGENTS.md").read_text(), "the agent's notes")
+        self.assertFalse((scratch / "project").is_symlink())
+
+    def test_a_read_only_project_gets_the_empty_folder_even_beside_a_writable_one(self):
+        results, project = (self.tmp / "results").resolve(), (self.tmp / "project").resolve()
+        box = self.shared(f"{project}:ro", f"{results}:rw")
+        entries, _ = sandboxes.mounts("s", box, {})
+        self.assertEqual(entries, [str(sandboxes.scratch_folder("s")), str(results), f"{project}:ro"])
+        entries, _ = sandboxes.mounts("t", {"folders": box["folders"][::-1]}, {})
+        self.assertEqual(entries, [str(results), f"{project}:ro"])
+
+    def test_the_note_names_the_project_instructions_only(self):
+        project, other = (self.tmp / "project").resolve(), (self.tmp / "other").resolve()
+        box = self.shared(f"{project}:ro", f"{other}:rw")
+        (project / "AGENTS.md").write_text("rules")
+        (other / "CLAUDE.md").write_text("not ours")
+        sandboxes.signpost("s", box, {})
+        note = (sandboxes.scratch_folder("s") / "CLAUDE.md").read_text()
+        self.assertIn(f"follow them: `{project}/AGENTS.md`.", note)
+        self.assertNotIn(f"{other}/CLAUDE.md", note)
+        self.assertIn(f"`{other}` (read and write)", note)
+
+    def test_added_folders_are_linked_and_unlinked_without_touching_the_agents(self):
+        project, data = (self.tmp / "project").resolve(), (self.tmp / "data-set").resolve()
+        box = self.shared(f"{project}:ro")
+        data.mkdir()
+        sandboxes.signpost("s", box, {})
+        scratch = sandboxes.scratch_folder("s")
+        (scratch / "mine").symlink_to(data)
+        self.assertEqual(sandboxes.signpost("s", box, {}, [f"{data}:ro"]), ["project", "data-set"])
+        self.assertEqual(sandboxes.signpost("s", box, {}), ["project"])
+        self.assertFalse(os.path.lexists(scratch / "data-set"))
+        self.assertTrue((scratch / "mine").is_symlink())
+        self.assertNotIn(str(data), (scratch / "CLAUDE.md").read_text())
+
 class Models(LabCase):
     """--model and --network."""
     def box(self, agent, *flags):

@@ -37,6 +37,38 @@ class Running(test_lab.LabCase):
         return [c for c in self.fake.calls if verb in c[:4]]
 
 class Grants(Running):
+    def read_only(self):
+        session.start("claude", terminals=False, browser=False, project=str(self.project), share="ro")
+        manifest, = session.sessions()
+        name = manifest["resources"][0]["name"]
+        return name, sandboxes.scratch_folder(name)
+
+    def test_added_folders_are_linked_where_a_read_only_agent_starts(self):
+        name, scratch = self.read_only()
+        session.grant("folder", f"{self.data}:rw")
+        self.assertTrue((scratch / self.data.name).is_symlink())
+        session.revoke("folder", str(self.data))
+        self.assertFalse((scratch / self.data.name).is_symlink())
+        session.grant("folder", f"{self.data}:rw")
+        session.stop()
+        self.assertFalse((scratch / self.data.name).is_symlink())
+        self.assertTrue((scratch / self.project.name).is_symlink())
+
+    def test_a_sandbox_made_without_the_empty_folder_is_reused_without_a_note(self):
+        results = self.tmp / "results"
+        results.mkdir()
+        self.document["sandboxes"]["claude"]["folders"] = [f"{results.resolve()}:rw"]
+        settings.save(self.document)
+        with patch.object(sandboxes, "starts_in_scratch", lambda box: False):  # as sandboxes were made before
+            name, scratch = self.read_only()
+            session.stop()
+        made = session.origins()[name]
+        del made["scratch"]
+        session.write_json(session.RUN / "origins.json", {name: made})
+        self.assertEqual(self.read_only()[0], name)
+        self.assertFalse((scratch / "CLAUDE.md").exists())
+        self.assertFalse(session.origins()[name]["scratch"])
+
     def test_added_access_keeps_the_sandbox_and_ends_with_the_session(self):
         name = self.start()
         session.grant("folder", f"{self.data}:ro")

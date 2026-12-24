@@ -1,6 +1,6 @@
 # Agent Lab documentation
 
-Agent Lab runs coding agents (Claude Code, Codex, OpenCode, Copilot, Cursor) or a plain shell in Docker Sandboxes, gives them supervised MCP tools, and records what happened. One file, `lab.json`, configures it. One command, `agentlab`, starts and stops it.
+The reference: every command and setting, and how the lab behaves. For step-by-step tasks, see the [guide](GUIDE.md).
 
 1. [Concepts](#1-concepts)
 2. [Installation](#2-installation)
@@ -46,30 +46,29 @@ Agent Lab runs coding agents (Claude Code, Codex, OpenCode, Copilot, Cursor) or 
 
 ## 2. Installation
 
-Built and run on an Apple Silicon Mac with `sbx` 0.57.0. **Linux:** the code handles it and the unit tests pass there, but no sandbox, Grafana stack or terminal window has been tried on it. `sbx` currently needs Ubuntu 24.04 or later with KVM, and your user in the `kvm` group (`sudo usermod -aG kvm $USER`, then sign in again); see [Docker's page](https://docs.docker.com/sandboxes-cli/install/). The agent window opens in the first of `x-terminal-emulator`, `gnome-terminal`, `konsole`, `xfce4-terminal`, `alacritty` or `xterm`; with no display or none of these, `run` prints the `agentlab attach` command.
-
 | Requirement | Notes |
 |---|---|
-| Python 3.10 or later | Standard library only, except the full-screen interface (Textual: `pip install '.[tui]'`) |
-| Docker with Compose | For Grafana, Prometheus and the exporter |
-| [Docker Sandboxes](https://docs.docker.com/sandboxes-cli/install/) (`sbx`) | Run `sbx login` once |
-| llama.cpp on port 8080, or Ollama on port 11434 | Must serve the model named in `lab.json` |
-| Claude Code CLI (optional) | Only for the Claude assistant |
-
-Install the command once, from the source folder:
+| Python 3.10 or later | Standard library only; the full-screen and guided screens need Textual (the `[tui]` extra) |
+| [Docker Sandboxes](https://docs.docker.com/sandboxes-cli/install/) (`sbx`) | Run `sbx login` once. Tested with 0.57 |
+| Docker with Compose | For Grafana, and for a tool server that runs in Docker. Not needed with `run --no-grafana`, `grafana.enabled` false or in the guided mode |
+| A model | llama.cpp on port 8080 or Ollama on port 11434, serving the model named in `lab.json`; or a hosted account or gateway |
+| Claude Code CLI (optional) | Only for `config ask --claude` and `config chat --claude` |
 
 ```sh
-pip install '.[tui]' # or `pip install -e '.[tui]'` to work on the code; without [tui], no full-screen interface
-```
-
-This adds `agentlab` to that Python. At the first command it creates `~/.agentlab/` for your settings and data, or `AGENTLAB_HOME` if set; `lab.json` in this document is the one there. If the source folder holds data from an earlier version, it is copied there and the originals are left.
-
-Turn off SSH forwarding once. The lab refuses to start otherwise.
-
-```sh
-sbx settings set ssh.agentForwardingEnabled false
+pip install '.[tui]'     # from the source folder; `-e` to work on the code
+sbx settings set ssh.agentForwardingEnabled false     # once: the lab refuses to start otherwise
 sbx daemon restart
 ```
+
+The first command creates `~/.agentlab/` (or `AGENTLAB_HOME`) for your settings and data; `lab.json` in this document
+is the one there. Data kept in the source folder by an earlier version is copied there, the originals are left, and its
+sandboxes are not reused.
+
+**Platforms.** Built and run on an Apple Silicon Mac. On **Linux** the unit tests pass, but no sandbox, Grafana stack or
+terminal window has been tried. `sbx` needs Ubuntu 24.04 or later with KVM, and your user in the `kvm` group
+(`sudo usermod -aG kvm $USER`, then sign in again). The agent window opens in the first of `x-terminal-emulator`,
+`gnome-terminal`, `konsole`, `xfce4-terminal`, `alacritty` or `xterm`; otherwise `run` prints the `agentlab attach`
+command.
 
 ### Host settings the lab changes
 
@@ -77,73 +76,104 @@ For local models, `agentlab run` sets `feature.model`, `model.server.enabled` an
 
 ## 3. Running a session
 
-```sh
-agentlab run                                               # OpenCode (the default), on the current folder
-agentlab run --ro                                          # share the current folder read only
-agentlab run --rw                                          # read and write, even if the settings say clone or :ro
-agentlab run --no-folder                                   # share nothing
-agentlab run --clone                                       # work on a private clone of this Git repository
-agentlab run --no-notify                                   # no desktop notification when a request waits
-agentlab run claude                                        # or codex, copilot, cursor, shell
-agentlab run claude --model anthropic --network provider   # this session's model and network
-agentlab run --no-terminals                                # do not open the agent window
-agentlab run --no-browser                                  # do not open Grafana
-agentlab stop                                              # stop the session (this folder's, if several run)
-agentlab stop --all                                        # stop every session
-agentlab stop --remove                                     # also delete its sandbox and the work inside
-agentlab stop --all --remove                               # delete every sandbox of the lab
-agentlab doctor                                            # check the requirements
-agentlab update [agent]                                    # download newer agent images
-agentlab setup                                             # choose the model
-agentlab project                                           # this folder's own sandbox settings
-agentlab grant folder /data:ro | grant host pypi.org:443   # add to a running sandbox, until stop (section 6)
-agentlab config ask "…" | chat | apply                     # change settings (section 8)
-agentlab sandboxes ls | prune | rm <name>                  # the lab's sandboxes
-agentlab uninstall                                         # remove what the lab put on your computer (section 13)
-```
-
-**The current folder** is shared read and write at the same path, and the agent starts in it. If `lab.json` or the project file lists that folder as `:clone` or `:ro`, a plain `run` does that instead; `--rw`, `--ro` and `--clone` say which you want. It is checked like any shared folder ([section 6](#shared-folders)); if it is refused, `run` stops and suggests `--no-folder`. With `--ro`, the agent starts in an empty scratch folder instead, because `sbx` needs a writable first folder, and finds your project at its usual path.
-
-**What start does, in order:** checks requirements, applies the policy, configures model routing, starts Grafana and opens it, creates or reuses the chosen agent's sandbox, applies network blocks, opens its Terminal, then asks for approvals in the terminal where you ran it. If any step fails, it stops what it had started. Because that terminal stays busy, run `agentlab stop` from another one. Ctrl+C closes only the approvals view; the lab keeps running.
-
-`agentlab run --no-grafana` starts one session without Grafana. For a first use, `agentlab` offers a [guided mode](GUIDE.md#start-here-the-guided-mode); the choice between it and the full-screen interface is kept in `ui.json` in the data folder.
-
-**From one screen:** `agentlab` with no command starts (`n`) and stops (`s`) sessions too, and shows their waiting requests ([guide](GUIDE.md#the-full-screen-interface)). It runs the same `run` and `stop` commands, so the steps above apply, except that approvals are answered on that screen. Quitting it leaves the sessions running.
-
-**First attach:** `sbx` asks whether each new sandbox may reach `localhost:17434`, its model service. Read the question and answer it in that agent's terminal.
-
-**First test:** with the example server, ask an agent *"Search OpenAlex for papers on sparse blind source separation."* The request appears in the `agentlab run` terminal, and Grafana counts it as pending. Answer `y` within 45 seconds and the agent gets the result directly; after that it collects it with `request_status`, and you may have to tell it to.
-
-**Several sessions** can run at once, one per `agentlab run`: other projects, or other agents on the same one. The same agent with the same settings runs only once. They share the audit database, the policy, the halt switch and Grafana:
-
-- `halt` stops the tools of all of them. Stopping one session cancels only its own waiting requests; stopping the last one halts.
-- Starting with a changed `policy` cancels the waiting requests of every session.
-- A model that needs `sbx` to restart cannot be started while sandboxes are running.
-- Two agents on the same folder with read and write can overwrite each other's work.
-
-To reopen the agent during a session:
+### Commands
 
 ```sh
-agentlab attach opencode   # the agent you started
+agentlab                                   # guided mode or full-screen interface
+agentlab run [agent]                       # opencode (default), claude, codex, copilot, cursor, shell
+agentlab attach <agent>                    # reopen a running agent
+agentlab stop [--all] [--remove]           # this folder's session, or all; --remove deletes the sandbox and its work
+agentlab approve [id] | deny <id>          # section 5
+agentlab status | halt | resume
+agentlab grant|revoke folder|host <value>  # section 6
+agentlab setup                             # choose the model
+agentlab project                           # this folder's own settings
+agentlab config ask "…" | chat | apply     # section 8
+agentlab tools <server>                    # what a gateway server offers
+agentlab sandboxes ls | prune | rm <name>
+agentlab update [agent]                    # download newer agent images
+agentlab doctor
+agentlab uninstall                         # section 13
 ```
 
-**What stop does:** fetches the commits of a `--clone` session into your repository (the host's remote exists only while the sandbox runs), halts tool calls (or, with other sessions running, cancels this one's requests), stops the sandbox, collects the log, and stops Grafana after the last session. Sandboxes and Grafana data are kept. If Grafana's files cannot be prepared, `stop` still reads and shuts down its containers, by their Compose project name. If something cannot be stopped, it says so and exits with an error; run `agentlab stop` again. It also exits with an error if an added access could not be removed, or if `--remove` had to keep a sandbox.
+| `run` option | Does |
+|---|---|
+| `--rw`, `--ro`, `--clone`, `--no-folder` | how the current folder is shared |
+| `--model local\|anthropic\|openai\|gateway` | where the model runs, for this session |
+| `--network provider\|all` | only what the model needs, or all the agent kit's hosts |
+| `--no-grafana` | start without Grafana |
+| `--no-terminals`, `--no-browser`, `--no-notify` | no agent window, Grafana tab or desktop notification |
 
-**Before a clone is deleted** (`stop --remove`, `sandboxes rm` and `prune`, `uninstall`), its commits are fetched, and the sandbox is kept if it still has changed or new files, stashes or commits on no branch, or cannot be asked. `agentlab sandboxes rm --discard <name>` deletes it anyway. Files that Git ignores, other worktrees and files outside the clone are not looked at.
+The guided mode and the full-screen interface are described in the [guide](GUIDE.md#start-here-the-guided-mode). They
+run the same `run` and `stop` commands. Which one `agentlab` opens is kept in `ui.json`.
 
-`attach` opens a running session only, not one that is stopping or whose start was interrupted.
+### The current folder
+
+It is shared read and write at the same path, and the agent starts in it. A `:ro` or `:clone` entry for it in the
+settings applies instead, unless a flag says otherwise. It passes the same checks as any [shared folder](#shared-folders);
+if refused, `run` stops and suggests `--no-folder`. With `--ro`, the agent starts in an
+[empty scratch folder](#shared-folders).
+
+### Start and stop
+
+`run` checks requirements, applies the policy, sets up model routing, starts Grafana, creates or reuses the sandbox,
+applies network blocks, opens the agent's terminal, then asks for approvals where you ran it. If a step fails, it stops
+what it had started. Ctrl+C closes only the approvals view: stop with `agentlab stop`.
+
+The first time, `sbx` asks in the agent's terminal whether a new sandbox may reach `localhost:17434`, its model service.
+
+`stop`:
+
+1. fetches the commits of a clone into your repository;
+2. halts tool calls, or with other sessions running, cancels this one's requests;
+3. removes [added access](#added-while-running) and stops the sandbox;
+4. writes the session log, and stops Grafana after the last session.
+
+Sandboxes and Grafana data are kept. It exits with an error if something could not be stopped, an added access could
+not be removed, or `--remove` had to keep a sandbox; run it again after fixing the cause.
+
+`attach` refuses a session that is stopping or whose start was interrupted.
+
+### Several sessions
+
+One per `run`: other projects, or other agents on the same one. The same agent with the same settings runs once. They
+share the audit database, the policy, the halt switch and Grafana:
+
+- `halt` stops the tools of all. Stopping one session cancels only its requests; stopping the last one halts.
+- Starting with a changed `policy` cancels every waiting request.
+- A model that needs `sbx` to restart cannot be started while sandboxes run.
+- Two agents writing in the same folder can overwrite each other's work.
 
 ### When a sandbox is reused
 
-A sandbox's name is derived from the data folder and that agent's settings, including the shared folders, so each project has its own. The same settings reuse the same sandbox and its contents. Changing any setting, or using another `AGENTLAB_HOME`, creates a **new** sandbox, which asks the model question again. Old ones remain until you delete them: `agentlab sandboxes ls` lists them, `agentlab sandboxes rm <name>` deletes one, `agentlab sandboxes prune` deletes every one that no session and no settings use any more (it asks first; `--yes` skips the question), and `agentlab stop --all --remove` deletes all. Before deleting a sandbox that has a clone, each of these fetches its commits, and keeps it if that fails; to discard them on purpose, run `sbx rm --force <name>`, then `agentlab sandboxes rm <name>`. For a sandbox made by an earlier version from a `:clone` setting that has changed since, the clone cannot be traced: fetch from it yourself before deleting it.
+A sandbox's name comes from the data folder, the agent and its settings, including shared folders. The same settings
+reuse it with its contents. Any change makes a **new** one and keeps the old one until you delete it
+(`sandboxes rm`, `sandboxes prune`, or `stop --all --remove`).
 
-Before a sandbox is used again, `run` compares it with the settings: its folders and whether it can write to them, its published ports, and the hosts it was allowed to reach. If it has more than they give, for instance a host opened with `sbx policy allow`, it is not used: the message lists each extra, with the command that removes it where there is one, or `agentlab sandboxes rm <name>`. Nothing is removed for you. It is also refused if `sbx` cannot be asked. Less access than the settings give is left as it is. `run` and `doctor` warn about global `sbx` allow rules, which open a host to every sandbox.
+Before reusing one, `run` compares it with the settings:
 
-A sandbox whose creation was interrupted was never attached, so the next `run` deletes it and makes it again. A session interrupted while starting shows as `interrupted` in `status` and the full-screen interface: `agentlab stop` cleans it up. `agentlab sandboxes ls` shows whether each sandbox has the `current` image, an `older` one or a `custom` one.
+- **More access than the settings give** (folders, write access, published ports, allowed hosts): it is not used. The
+  message lists each extra and, where there is one, the command that removes it. Nothing is removed for you.
+- **Less access:** left as it is.
+- **`sbx` cannot be asked:** it is not used.
+
+`run` and `doctor` warn about global `sbx` allow rules, which open a host to every sandbox. A sandbox whose creation was
+interrupted was never attached: the next `run` makes it again. A session interrupted while starting shows as
+`interrupted`; `agentlab stop` cleans it up.
+
+**Clones are not deleted blindly.** `stop --remove`, `sandboxes rm` and `prune`, and `uninstall` first fetch the
+commits, and keep the sandbox if it has changed or new files, stashes, commits on no branch, or cannot be asked.
+`sandboxes rm --discard <name>` deletes it anyway; if fetching itself fails, run `sbx rm --force <name>`, then
+`sandboxes rm <name>`. Files that Git ignores, other worktrees and files outside the clone are not looked at. A clone
+made by an earlier version from a `:clone` setting that changed since cannot be traced: fetch from it yourself.
 
 ### Agent images
 
-After an agent's first sandbox, the lab records the version of its `sbx` kit, by digest, in `run/images.json`, and makes new sandboxes from that version with `--pull missing`: it comes from `sbx`'s cache, or is downloaded again if it was deleted there. Sandbox names do not depend on it. `agentlab update [agent]` makes a temporary sandbox from the newest kit (with an empty folder and no MCP server), records its version and deletes it; if that fails, the recorded version stays. A sandbox with a custom `image` is not affected. A recorded version older than 30 days is reported by `doctor` and the full-screen interface.
+After an agent's first sandbox, the lab records its `sbx` kit's digest in `run/images.json` and creates new sandboxes
+from it, from `sbx`'s cache when possible. Sandbox names do not depend on it. `agentlab update` records the newest
+version through a temporary, empty sandbox; on failure the old one stays. Custom images are not affected. `doctor` and
+the full-screen interface report a version older than 30 days. `sandboxes ls` shows each image as `current`, `older` or
+`custom`.
 
 ## 4. Configuration reference
 
@@ -151,7 +181,9 @@ After an agent's first sandbox, the lab records the version of its `sbx` kit, by
 
 `defaults` holds the sandbox fields shared by all agents, and `sandboxes.<agent>` only what differs. `policy.agents` may likewise list only the agents and modes that differ. When the lab saves the file (`config ask`, `config chat`, `setup`), it rewrites it in this short form. A version 2 file is converted at the first command and kept as `lab.json.v2`.
 
-**Per-project settings** are in `~/.agentlab/projects/<name>-<hash>.json`, created by `agentlab project`: `{"project": "…", "defaults": {…}, "sandboxes": {…}}`, applied over `lab.json` when you run in that folder, then `--model` and `--network`. Only sandbox fields can be set there. The file is outside the project on purpose.
+**Per-project settings** (`agentlab project`) are in `~/.agentlab/projects/<name>-<hash>.json`:
+`{"project": "…", "defaults": {…}, "sandboxes": {…}}`. Only sandbox fields. They apply over `lab.json` when you run in
+that folder; `--model` and `--network` come last.
 
 ### When changes take effect
 
@@ -183,7 +215,7 @@ After an agent's first sandbox, the lab records the version of its `sbx` kit, by
 
 `context_tokens` does not resize your model server; set the server's own context to match.
 
-Hosted engines and the LLM gateway, their credentials and the `--model` and `--network` flags are described in the [guide](GUIDE.md#use-your-own-account-or-gateway). They send your prompts off your computer and may cost money.
+Hosted engines and the LLM gateway, their credentials and the `--model` and `--network` flags are described in the [guide](GUIDE.md#models-and-accounts). They send your prompts off your computer and may cost money.
 
 ### `policy`
 
@@ -218,50 +250,31 @@ Hosted engines and the LLM gateway, their credentials and the `--model` and `--n
 
 ## 5. Permissions and approvals
 
-### Tools
-
-Tools come from the servers in `lab.json` ([section 7](#7-gateway-servers)). One is built in: `request_status` (allow or deny) reports on a request and collects an approved call.
-
 ### How a mode is decided
 
+Tools come from the servers in `lab.json` ([section 7](#7-gateway-servers)), plus one built in, `request_status` (allow
+or deny), which reports on a request and collects an approved call.
+
 1. A tool not in `policy.tools` is denied.
-2. If the tool is in one of the agent's `allow`, `approval` or `deny` lists, that mode applies.
+2. If it is in the agent's `allow`, `approval` or `deny` list, that mode applies.
 3. Otherwise the shared mode in `policy.tools` applies.
 
 The agent's identity is set when the lab registers its sandbox, not by the agent.
 
-Example: both OpenAlex tools ask for approval, except that Codex may not search.
-
-```json
-"tools":  {"request_status": "allow", "openalex__search_works": "approval", "openalex__get_work": "approval"},
-"agents": {"codex": {"allow": [], "approval": [], "deny": ["openalex__search_works"]}}
-```
-
 ### Approving
 
-Answer in the `agentlab run` terminal, on the full-screen interface, or with commands in any terminal:
+Answer in the `agentlab run` terminal, on the full-screen or guided screen, or with `agentlab approve [id]` and
+`agentlab deny <id>`. The request shows the agent, its folder, the tool, the full arguments and the time left.
 
-```sh
-agentlab approve        # reopen the approvals view
-agentlab status
-agentlab approve <id>   # or deny <id>
-```
-
-The approvals view shows, for each waiting request, the agent, its folder, the tool, the full arguments and the time left, then asks:
-
-```
-Approve? [y = approve, n = deny, Enter = skip]
-```
-
-Only `y` approves. Keys typed before the question appeared are discarded. A skipped request stays pending until it expires, and can still be answered with `agentlab approve <id>`. The view ends when the session does; if a question is open at that moment, press Enter.
-
-On the full-screen interface (`agentlab`), press `r`, or Enter on the request: a dialog shows the same information, and you answer `y` (approve), `n` (deny) or Esc (skip). Nothing opens by itself, and Skip has the focus. `y` and `n` are ignored for the first 0.8 seconds, so that keys typed earlier cannot decide. The other supervision screen is Grafana, which only reads; `agentlab status` lists recent events.
-
-When a request first appears, the terminal rings its bell and shows a desktop notification with the agent, project and tool, never the arguments (`--no-notify` turns it off). It comes from a `run` or `approve` terminal, or from the full-screen interface while it is open (`--no-notify` does not apply there). If you closed all of them, nothing is notified until you open one again. macOS may ask once whether Terminal can send notifications; Linux needs a graphical session and `notify-send`.
-
-The agent's call waits up to 45 seconds for your answer; if you approve in time, it runs and returns its result. Otherwise the agent gets a request ID, and an approved call runs when the same sandbox next calls `request_status` with it. It runs once. Up to 5 requests may be pending per agent.
-
-A request not answered within `approval_ttl_seconds` expires. So does an approved gateway call that the agent does not collect in that time. Any policy change cancels waiting requests.
+- Only `y` approves. Keys typed before the question appeared are discarded; on the screens, `y` and `n` are ignored for
+  the first 0.8 seconds.
+- A skipped request stays pending until it expires.
+- The agent's call waits 45 seconds. Approved in time, it returns its result. Otherwise the agent gets a request ID,
+  and the call runs once, when that sandbox calls `request_status` with it.
+- A request unanswered, or approved and not collected, within `approval_ttl_seconds` expires. Up to 5 may be pending
+  per agent. Any policy change cancels them.
+- Notifications name the agent, project and tool, never the arguments, and come only from an open `run`, `approve` or
+  full-screen window.
 
 ### Halt
 
@@ -298,20 +311,35 @@ A new `egress` entry applies to a **new** sandbox, not to a running one (the set
 
 ### Shared folders
 
-Besides the current folder, `folders` entries share more: absolute paths ending in `:ro`, `:rw` or `:clone`. The [guide](GUIDE.md#share-a-folder) shows how to share one, what is refused (the refused list is there too) and the risk of `:rw`; [clones](GUIDE.md#work-on-a-clone) and the [scratch-folder setup](GUIDE.md#test-a-project-from-a-scratch-folder) have their own sections. The scratch folder that `sbx` needs when every share is `:ro` is in `~/.agentlab/run/workspaces/` and is not deleted by `agentlab stop --remove`.
+`folders` entries share more than the current folder: absolute paths ending in `:ro`, `:rw` or `:clone` (tasks:
+[guide](GUIDE.md#your-files)).
 
-Two entries may not overlap in a way that defeats one of them: a read-only folder inside a writable one (the agent can rename a folder above it and put its own in its place), or anything overlapping a clone. A writable folder inside a read-only one is allowed. This also applies to the current folder, which `run` adds to the list.
+- **Refused:** `/`, your home folder or above, system folders (`/System`, `/Library`, `/Applications`, `/usr`, `/opt`,
+  `/etc` and the like; on Linux also `/boot`, `/dev`, `/proc`, `/sys`, `/root`, `/var/lib` and others), `/mnt`, `/media`
+  or `/home` as a whole, the shared temporary folders themselves, hidden folders and `~/Library`, the lab's code and
+  data, the Python that runs it, and gateway server folders.
+- **Overlaps:** refused are a read-only folder inside a writable one (the agent can rename a folder above it and put its
+  own in its place) and anything overlapping a clone. A writable folder inside a read-only one is allowed. The current
+  folder counts too.
+- **Scratch folder.** When the current folder (or else the first listed) is `:ro`, the agent starts in an empty folder
+  in `run/workspaces/`, because `sbx` needs a writable first folder. The lab links every shared folder there, including
+  those added while running, and writes a `CLAUDE.md` and `AGENTS.md` naming them and the project's own instruction
+  files. It never follows or overwrites what the agent made there. A running agent does not read the note again.
+  `stop --remove` does not delete the folder. Read and write projects and clones have no scratch folder or note.
+- A sandbox keeps the folder it started in: one made by an earlier version with a read-only project beside a writable
+  folder gets the scratch folder only when it is made again.
 
 ### Added while running
 
-`agentlab grant folder|host` (buttons on the full-screen interface) uses `sbx mount` and `sbx policy allow network` on
-the running sandbox. The addition is recorded in the session, not in the sandbox's settings, so the sandbox keeps its
-name. It goes through the same checks as `folders` and `egress`; in addition, a clone, a folder that overlaps one the
-sandbox has, and a host that a deny rule covers are refused. `sbx` itself keeps mounts and rules across a stop, so
-`agentlab stop` takes each one back and keeps the session open until it has.
-A folder can be added only while the sandbox runs, so open the agent first. They appear in Grafana, the audit log and
-the session log. `--keep` also writes the entry to the project file. If you stop a sandbox with `sbx stop` instead,
-it still has them until `agentlab stop`.
+`agentlab grant folder|host`, or the buttons on the full-screen interface, change a running sandbox with `sbx mount`
+and `sbx policy allow network`. Open the agent first: a folder can only be added while the sandbox runs.
+
+- Same checks as `folders` and `egress`. Also refused: a clone, a folder overlapping one the sandbox has, a host that a
+  deny rule covers.
+- Recorded in the session, not in the settings, so the sandbox keeps its name. `--keep` also writes the project file.
+- `sbx` keeps mounts and rules across a stop, so `agentlab stop` takes each one back and keeps the session open until it
+  has. After `sbx stop`, the sandbox still has them until `agentlab stop`.
+- They appear in Grafana, the audit log and the session log.
 
 ## 7. Gateway servers
 
@@ -321,9 +349,12 @@ The gateway puts any stdio MCP server under the lab's policy, approval and audit
 
 ### Adding one
 
-The [guide](GUIDE.md#mcp-servers) describes the OpenAlex example server, the steps to add another, and a GitHub example. Tools are named `<server>__<tool>`, and an agent only sees tools that are not denied for it.
+The steps and examples are in the [guide](GUIDE.md#mcp-servers). Tools are named `<server>__<tool>`, and an agent only
+sees tools that are not denied for it.
 
-A running sandbox keeps the server program it started with. If that definition in `lab.json` is changed or removed and not reloaded (a failed reload, or `config apply` after a hand edit), its calls are refused until the session is stopped and started. Changing or removing a server in the full-screen interface also cancels its waiting requests. Changes inside the server's own code or secrets file are not detected.
+A running sandbox keeps the server program it started with. If its definition in `lab.json` is changed or removed and
+not reloaded, its calls are refused until the session is restarted. Changing or removing a server on the full-screen
+interface cancels its waiting requests. Changes inside the server's code or secrets file are not detected.
 
 ### Secrets
 
@@ -366,9 +397,18 @@ A change of engine or model that would send prompts and project data outside thi
 agentlab config chat [--project] [--claude]
 ```
 
-An assistant, primed with `agentlab/briefing.md` (concepts, rules, interview questions, recipes; a test fails if it misses a setting), asks what you want to set up, then replies with changes. Each model reply must be JSON `{"say", "changes", "done"}`; anything else is refused and retried once. At most 20 turns and 4,000 characters per message. The changes go through the same validation as a hand edit (`settings.validate`; for `--project`, each agent's box as `run` would build it). Unlike `config ask`, it may propose `folders`, `image` and `ports`, because you confirm **each access change on its own**; ordinary changes are confirmed together. The model cannot touch `servers` or `gateway`. Saved to `lab.json` (a changed file during the conversation aborts) or, with `--project`, to this folder's project file. The audit log records the proposal and the accepted changes, not the conversation. `--claude` asks before sending anything.
+An assistant primed with `agentlab/briefing.md` (a test fails if it misses a setting) asks what you want, then proposes
+changes.
 
-`agentlab config apply` pushes a hand-edited `lab.json` to the running lab: permissions and Grafana. A policy change cancels waiting requests.
+- Each model reply must be JSON `{"say", "changes", "done"}`, else it is refused and retried once. At most 20 turns and
+  4,000 characters per message.
+- Changes go through the same validation as a hand edit.
+- It may propose `folders`, `image` and `ports`, unlike `config ask`, because you confirm **each access change on its
+  own**. It cannot touch `servers` or `gateway`.
+- It saves to `lab.json` (not if the file changed meanwhile) or, with `--project`, to this folder's project file.
+- The audit log records the proposal and accepted changes, not the conversation. `--claude` asks before sending.
+
+`agentlab config apply` pushes a hand-edited `lab.json` to the running lab: permissions and Grafana.
 
 ## 9. Monitoring
 
@@ -416,7 +456,7 @@ Network records come from `sbx` and are cumulative for a reused sandbox. Logs co
 
 ### Where data lives
 
-All but the last two are in `~/.agentlab/`.
+All but the last three are in `~/.agentlab/`.
 
 | Location | Contents |
 |---|---|
@@ -424,12 +464,14 @@ All but the last two are in `~/.agentlab/`.
 | `projects/` | Per-folder settings made by `agentlab project` |
 | `state/lab.sqlite` | Policy, halt state, requests, audit events |
 | `state/network/` | What each running session's collector last saw |
-| `run/` | Running sessions, rendered Grafana files, known sandboxes, scratch folders |
+| `run/` | Running sessions, rendered Grafana files, known sandboxes, cached image versions (`images.json`), scratch folders |
+| `ui.json` | Whether `agentlab` opens the guided or the full-screen interface |
 | `logs/` | Session logs |
 | `secrets/` | Gateway server secrets |
 | `grafana-password` | Grafana password |
 | Docker volumes `agentlab-observability_*` | Grafana and Prometheus data. Another data folder has its own, named `agentlab-observability-<8 characters>_*` |
 | `sbx` | Sandboxes, their rules, MCP registrations, model settings |
+| `~/AgentLab/` | The guided mode's `demo` and `research` folders |
 
 Two data folders can run Grafana at the same time if their `grafana.port` differ. Files here are replaced in one step, so an interrupted write leaves the old one. The audit history is never deleted by the lab.
 
@@ -443,6 +485,9 @@ To reset the audit history, stop the lab and delete `~/.agentlab/state/`. Sessio
 - Tools are denied unless listed; refusals are recorded.
 - Approvals are typed in a terminal on your computer. There is no network approval interface, and agents have no approval tool.
 - Agents cannot reach Grafana through `egress`, which refuses local addresses.
+- A sandbox with more access than its settings give is not reused.
+- A clone with work that a fetch would not bring is not deleted unless you ask.
+- A tool server whose code is in a folder an agent can see is refused, so an agent cannot rewrite what runs on your computer.
 - Server commands can be changed only by you: in `lab.json`, or on the full-screen interface, which shows the command and asks before running it. The configuration assistant cannot touch them.
 - Access is added while running only by you, from your computer; agents have no tool for it. Each addition is confirmed, recorded, and removed when the session stops.
 - The configuration assistant's replies are untrusted: validated like a hand edit, and each access change is confirmed by you.
@@ -470,7 +515,7 @@ To reset the audit history, stop the lab and delete `~/.agentlab/state/`. Sessio
 - Network: an unlisted host is refused; an `egress` entry opens its host in a new sandbox, and removing it closes it again.
 - Published ports (and the alert for one not in `lab.json`), a custom image, and `config chat` with a local model on five scenarios.
 
-**Not verified:** Claude Code, Codex, Copilot and Cursor calling a tool in a real session, and how long each waits (Copilot's and Cursor's connection was checked in their sandboxes, without signing in); the GitHub server; gateway servers over HTTP (tested against a local test server only); a web-fetch server. Linux: unit tests only. The [manual test plan](MANUAL_TESTS.md) lists what to run by hand.
+**Not verified:** Claude Code, Codex, Copilot and Cursor calling a tool in a real session, and how long each waits (Copilot's and Cursor's connection was checked in their sandboxes, without signing in); the GitHub server; opening an assistant from the guided mode and getting an answer, and its account choices; gateway servers over HTTP (tested against a local test server only); a web-fetch server. Linux: unit tests only. The [manual test plan](MANUAL_TESTS.md) lists what to run by hand.
 
 ## 12. Troubleshooting
 
@@ -480,6 +525,12 @@ To reset the audit history, stop the lab and delete `~/.agentlab/state/`. Sessio
 | `Cannot share the current folder` | Run from a project folder, or add `--no-folder` |
 | `opencode mcp list` shows no server just after start | Ask again after a few seconds |
 | Agent says OpenAlex (or another tool's service) is not reachable | It probably fetched the URL, which is blocked. Name the tool in your prompt, e.g. `openalex__search_works`; do not add the host to `egress`. To open other hosts on purpose: [Give an agent internet access](GUIDE.md#give-an-agent-internet-access) |
+| `… has more access than your settings give` | Something was opened outside the lab. Run the removal command it shows, or delete the sandbox |
+| `Settings changed: … is not reused` | A new sandbox is made. Fetch what you need from the old one, then `agentlab sandboxes rm <name>` |
+| `kept …: its clone has …` | Run the agent there again and commit, or `agentlab sandboxes rm --discard <name>` |
+| `Starting this session was interrupted` | `agentlab stop`, then `agentlab run` |
+| `Stop is incomplete` | Read the notes above it, fix the cause, run `agentlab stop` again |
+| `A folder can only be added to a running sandbox` | Open the agent first |
 | `model '…' is not served at …` | Start the model server, or change `model` |
 | `Disable SSH forwarding…` | Run the two commands in section 2 |
 | `The lab was halted by hand` | `agentlab resume` |

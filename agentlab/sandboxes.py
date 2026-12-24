@@ -4,6 +4,7 @@ import json
 import os
 import platform
 import shutil
+import stat
 import subprocess
 import sys
 import urllib.request
@@ -14,6 +15,8 @@ from agentlab import settings
 
 REGISTRATION = 4  # bump when the MCP server's arguments change, so sandboxes are recreated
 ENDPOINTS = {"llamacpp": "http://127.0.0.1:8080/v1", "ollama": "http://127.0.0.1:11434/v1"}
+SIGNPOSTS = ("CLAUDE.md", "AGENTS.md")  # what agents read in the folder they start in
+SIGNPOST_MARK = "<!-- Written by Agent Lab, and rewritten at each start. -->"
 GATEWAY_PROVIDER = "agentlab-gateway"  # its key: `sbx secret set agentlab-gateway`
 # What a hosted engine needs for its API and sign-in; all that "kit_hosts": "block" leaves open for it.
 CLOUD_DOMAINS = {
@@ -231,18 +234,79 @@ def apply_blocks(name, box, agent=None):
             raise ValueError(f"sbx did not record the block for: {', '.join(still[:5])}")
     return wanted
 
+def scratch_folder(name):
+    return paths.RUN / "workspaces" / name
+
+def starts_in_scratch(box):
+    """When the first folder, the project, is read only, the agent starts in an empty folder of the lab's."""
+    return bool(box["folders"]) and box["folders"][0].endswith(":ro")
+
 def mounts(name, box, servers):
     """`sbx create` arguments for the shared folders, and whether the first is a clone. The first one must be
     writable, which a clone is: the agent works in its own copy."""
     # Checked again here: a folder may have become a link since lab.json was saved.
     folders = sorted((settings.shared_folder(entry, servers) for entry in box["folders"]), key=lambda f: f[1] == "ro")
-    if folders and folders[0][1] == "ro":
-        scratch = paths.RUN / "workspaces" / name
+    if starts_in_scratch(box):
+        scratch = scratch_folder(name)
         scratch.mkdir(mode=0o700, parents=True, exist_ok=True)
         folders.insert(0, (str(scratch), "rw"))
     # sbx wants the clone's folder without ":ro": it makes the source read only itself, and refuses ":ro" there.
     return [path + (":ro" if access == "ro" else "") for path, access in folders], \
         any(access == "clone" for _, access in folders)
+
+def _ours(path):
+    """Whether a note can be written at `path`: nothing is there, or a link, or a note of the lab's."""
+    try:
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError:
+        return True
+    if stat.S_ISLNK(mode):
+        return True
+    if not stat.S_ISREG(mode):
+        return False
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        return stream.readline(200).rstrip() == SIGNPOST_MARK.encode()
+
+def signpost(name, box, servers, added=()):
+    """For a sandbox whose agent starts in the scratch folder: link there every shared folder, those `added` while
+    running too, and say where they are. Returns the link names. The agent can write in that folder, so nothing found
+    in it is followed; which links are the lab's is recorded outside it."""
+    folders = [settings.shared_folder(entry, servers) for entry in (*box["folders"], *added)]
+    scratch = scratch_folder(name)
+    scratch.mkdir(mode=0o700, parents=True, exist_ok=True)
+    record = paths.RUN / "signposts" / f"{name}.json"
+    record.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    made = json.loads(record.read_text(encoding="utf-8")) if record.exists() else {}
+    for link, target in made.items():
+        if os.path.islink(scratch / link) and os.readlink(scratch / link) == target:
+            (scratch / link).unlink()
+    links = {}
+    for folder, _ in folders:
+        base = os.path.basename(folder)
+        candidate, number = base, 1
+        while (candidate in (*SIGNPOSTS, *links)
+               or (os.path.lexists(scratch / candidate) and not os.path.islink(scratch / candidate))):
+            number += 1
+            candidate = f"{base}-{number}"
+        (scratch / candidate).unlink(missing_ok=True)
+        os.symlink(folder, scratch / candidate)
+        links[candidate] = folder
+    record.write_text(json.dumps(links), encoding="utf-8")
+    listed = "".join(f"- `{folder}` ({'read only' if access == 'ro' else 'read and write'}), also `./{link}/`\n"
+                     for (folder, access), link in zip(folders, links))
+    note = (f"{SIGNPOST_MARK}\n# Your files are not in this folder\n\nThe user shared:\n\n{listed}\n"
+            "Write your own files here, in the folder you started in, or in a folder marked read and write.\n")
+    project = folders[0][0] if box["folders"] else None
+    own = [f"`{project}/{title}`" for title in SIGNPOSTS if project and os.path.isfile(f"{project}/{title}")]
+    if own:
+        note += f"\nBefore you start, read the project's instructions and follow them: {', '.join(own)}.\n"
+    for title in SIGNPOSTS:
+        if _ours(scratch / title):
+            (scratch / title).unlink(missing_ok=True)
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+            with os.fdopen(os.open(scratch / title, flags, 0o600), "w", encoding="utf-8") as stream:
+                stream.write(note)
+    return list(links)
 
 # The program each agent's image must hold, for the check on a custom image.
 AGENT_PROGRAMS = {"claude": "claude", "codex": "codex", "opencode": "opencode", "copilot": "copilot",

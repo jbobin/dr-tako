@@ -16,9 +16,9 @@ MODES = [("Ask me each time", "approval"), ("Allow without asking", "allow"), ("
 # --- folders and websites ---------------------------------------------------
 
 class AddAccess(Dialog):
-    def __init__(self, kind, project):
+    def __init__(self, kind, project, keep=True):
         super().__init__()
-        self.kind, self.project = kind, project
+        self.kind, self.project, self.keep = kind, project, keep
 
     def compose(self):
         with Vertical(classes="box"):
@@ -30,8 +30,12 @@ class AddAccess(Dialog):
             else:
                 yield Label("Website to open (host, or host:port)")
                 yield Input(id="value", placeholder="pypi.org:443")
-            yield Checkbox("Keep for this project (later starts make a new sandbox with it)", id="keep",
-                           disabled=not self.project)
+                if not self.keep:
+                    yield Static("Python packages: pypi.org and files.pythonhosted.org\nNode packages: "
+                                 "registry.npmjs.org", markup=False)
+            if self.keep:
+                yield Checkbox("Keep for this project (later starts make a new sandbox with it)", id="keep",
+                               disabled=not self.project)
             with Horizontal(classes="buttons"):
                 yield Button("Cancel", id="cancel")
                 yield Button("Add…", id="next", variant="primary")
@@ -65,7 +69,7 @@ class AddAccess(Dialog):
             except ValueError as error:
                 self.app.say(error, "error")
                 return
-        self.dismiss((value, self.query_one("#keep", Checkbox).value))
+        self.dismiss((value, self.keep and self.query_one("#keep", Checkbox).value))
 
 def what_opens(kind, value):
     if kind == "host":
@@ -77,24 +81,26 @@ def what_opens(kind, value):
                 "before you run any of it.")
     return f"The agent will be able to read everything in {path}."
 
-def add_access(app, kind):
-    manifest = app.selected_session()
+def add_access(app, kind, manifest=None, keep=True):
+    """`manifest`: the session, else the one selected on the expert screen. `keep`: offer to save it too."""
+    manifest = manifest or app.selected_session()
     if not manifest or not manifest["resources"]:
         return
 
     def typed(answer):
         if not answer:
             return
-        value, keep = answer
+        value, kept = answer
 
         def confirmed(yes):
             if yes:
-                app.start_job(["grant", kind, value, "--session", manifest["id"], *(["--keep"] if keep else [])])
+                app.start_job(["grant", kind, value, "--session", manifest["id"], *(["--keep"] if kept else [])])
         later = ("\nIt is also saved for this project: the next start makes a new sandbox, without the work in this one."
-                 if keep else "")
-        app.push_screen(Choice(f"{what_opens(kind, value)}\nUntil the session stops.{later}", ("add", "Add it")),
+                 if kept else "")
+        until = "Until the session stops." if keep else "Until you press Finish."
+        app.push_screen(Choice(f"{what_opens(kind, value)}\n{until}{later}", ("add", "Add it")),
                         confirmed)
-    app.push_screen(AddAccess(kind, manifest.get("project")), typed)
+    app.push_screen(AddAccess(kind, manifest.get("project"), keep), typed)
 
 class Access(Dialog):
     """What was added to a running sandbox."""

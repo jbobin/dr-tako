@@ -1,30 +1,27 @@
-"""The octopus, drawn by hand after docs/agentlab-octopus-16.png (16 x 16): flat colours and hard edges. Each
-character cell holds one pixel above another, written as four dots, 16 cells by 8. A letter is a colour in COLOURS
-and "." is nothing."""
+"""Dr. Octo in 16 columns by 8 lines. Each letter is a palette colour and "." is transparent."""
 
 COLOURS = {
-    "n": "#10163e",
-    "o": "#f45a14",
-    "t": "#22c8c4",
-    "c": "#fcf0d6",
-    "r": "#e81e28",
+    "n": "#181a22",
+    "o": "#fa7b4a",
+    "t": "#2ccfc3",
+    "c": "#fff0d3",
 }
 
 SMALL = (
-    "..........nnnnnnnn..............",
-    "........oooooooooooo............",
-    "......ooccoooooooooooo..........",
-    "......oooooooooooooooo..........",
-    "....tttttttttttttttttttt....tt..",
-    "....ttnnnnnnttttnnnnnntt..cccccc",
-    "....ttccnnccttttccnncctt..ccttcc",
-    "....tttttttttttttttttttt..cccccc",
-    "......oooooooooooooooo....oooo..",
-    "..oooo..ccccttttcccc....oooo....",
-    "oooo..ooccccttttccccoooooooo....",
-    "rrrr..ooccccccttttccccoo........",
-    "ccccccooccccccccccccccoo..oooo..",
-    "..oooo..nnccccnnnnccnn....oooo..",
-    "....oooottttttttttttttoooooooo..",
-    "......tttttttttttttttttt........",
+    "..........oooooooooooo..........",
+    "..........oooooooooooo..........",
+    "......oooooooooooooooooooo......",
+    "......oooooooooooooooooooo......",
+    "....ooooooooccoooooooooooooo....",
+    "....ooooooooccoooooooooooooo....",
+    "....tttttttttttttttttttttttt....",
+    "....tttttttttttttttttttttttt....",
+    "....ttccccnnccttttccnncccctt....",
+    "....ttccccnnccttttccnncccctt....",
+    "......oooooooonnnnoooooooo......",
+    "......oooooooonnnnoooooooo......",
+    "..oo....ooooccccccccoooo....oo..",
+    "..oo....ooooccccccccoooo....oo..",
+    "....oooooo..oooo..oooo..oooooo..",
+    "....oooooo..oooo..oooo..oooooo..",
 )

@@ -415,6 +415,34 @@ def check_server_code(name, server, folders):
             if settings.inside(code, Path(folder)) or settings.inside(Path(folder), code):
                 raise ValueError(f"The server's code overlaps {folder}, which an agent can see.")
 
+def set_agent_mode(agent, tool, mode, expected):
+    """What one agent may do with one tool, as its override of the shared mode. Applied to what runs. Returns notes on
+    what could not be reloaded."""
+    with session.lab_lock():
+        document = settings.load()
+        if settings.revision(document) != expected:
+            raise ValueError("lab.json changed meanwhile. Open the window again.")
+        policy = document["policy"]
+        if tool not in policy["tools"] or mode not in settings.MODES:
+            raise ValueError(f"No such tool or permission: {tool}, {mode}.")
+        overrides = policy["agents"].setdefault(agent, {name: [] for name in settings.MODES})
+        for names in overrides.values():
+            if tool in names:
+                names.remove(tool)
+        if mode != policy["tools"][tool]:
+            overrides[mode].append(tool)
+        applied = _commit(document, expected)  # the lock is already held
+        record("supervisor", "config_applied", {"agent": agent, "tool": tool, "mode": mode})
+        notes, states = [line for line in applied if "could not" in line], sandboxes.states()
+        for manifest in session.sessions():
+            for resource in manifest["resources"]:
+                if resource["agent"] == agent and states.get(resource["name"]) == "running":
+                    try:
+                        sandboxes.reload_tools(resource["name"])
+                    except Exception as error:
+                        notes.append(f"{resource['name']}: tools not reloaded ({error}); stop and start it.")
+        return notes
+
 def change_server(name, server, modes, expected):
     """Add, replace (with `modes`, {tool: mode}) or remove (server None) one server, and apply it to what runs.
     Returns notes on what could not be reloaded."""

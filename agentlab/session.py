@@ -224,6 +224,13 @@ def create_sandbox(agent, box, servers, manifest, origin):
     first = (box["folders"] or [""])[0]
     origin = {**origin, "clone": first.rsplit(":", 1)[0] if first.endswith(":clone") else None,
               "custom": bool(box["image"]), "ready": ready}
+    # Where the agent starts is settled when the sandbox is made. Those made before this was recorded had the lab's
+    # empty folder only when every share was read only.
+    if ready:
+        only_ro = bool(box["folders"]) and all(entry.endswith(":ro") for entry in box["folders"])
+        origin["scratch"] = before.get(name, {}).get("scratch", only_ro)
+    else:
+        origin["scratch"] = sandboxes.starts_in_scratch(box)
     write_json(RUN / "origins.json", {**before, name: origin})
     if exists and not ready:
         print(f"Setting up {name} was not finished last time: making it again.")
@@ -247,6 +254,18 @@ def create_sandbox(agent, box, servers, manifest, origin):
     write_json(RUN / "origins.json", {**origins(), name: {**origin, "ready": True}})
     lab.runtime_event("native_created", {"session": name, "profile": agent, **box})
     print(f"{agent}: created sandbox {name}")
+
+def link_shared(manifest):
+    """Refresh what an agent that starts in the lab's empty folder finds there. Returns the link names."""
+    record = manifest["resources"][0]
+    if not origins().get(record["name"], {}).get("scratch"):
+        return []
+    added = [g["value"] for g in manifest.get("grants", []) if g["kind"] == "folder"]
+    try:
+        return sandboxes.signpost(record["name"], record["box"], settings.load()["servers"], added)
+    except (OSError, ValueError) as error:  # a convenience: the folders are mounted either way
+        print(f"Could not link the shared folders where {record['agent']} starts: {error}", file=sys.stderr)
+        return []
 
 def open_terminal(title, *command):
     """Run a lab script in a new terminal window. False if none can be opened."""
@@ -363,6 +382,10 @@ def _start(agent, terminals, browser, model, network, project, share, monitoring
                        {"agent": agent, "project": project, "share": share if project else None,
                         "asked": asked if project else None,
                         "model": model, "network": network})
+        links = link_shared(manifest)
+        if links:
+            print(f"  {agent} starts in an empty folder. What you shared is linked there: "
+                  + ", ".join(f"{link}/" for link in links))
         if manifest["monitoring"]:
             start_netwatch(manifest["id"])
         if not (terminals and open_terminal(f"attach-{name}", "-m", "agentlab.cli", "attach", agent,
@@ -431,6 +454,8 @@ def grant(kind, value, session_id=None, folder=None, keep=False):
             raise
         lab.runtime_event("access_granted", {"session": record["name"], **entry})
         print(f"Added {value} to {record['name']} until the session stops.")
+        if kind == "folder":
+            link_shared(manifest)
         if keep:
             path = keep_for_project(project, record, kind, value)
             print(f"Also saved in {path}: the next start here makes a new sandbox with it. Work inside this one is "
@@ -442,6 +467,8 @@ def take_back(manifest, entry):
     manifest["grants"].remove(entry)
     save_manifest(manifest)
     lab.runtime_event("access_revoked", {"session": name, **entry})
+    if entry["kind"] == "folder":
+        link_shared(manifest)
 
 def revoke(kind, value, session_id=None, folder=None):
     with lab_lock():

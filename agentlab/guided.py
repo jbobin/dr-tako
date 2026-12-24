@@ -139,6 +139,62 @@ def prepare(planned):
         document = configure.check_project(folder, json.dumps(document))
         configure.save_project_edit(folder, original, document)
 
+FILES = {"ro": "can read", "rw": "can read and CHANGE", "clone": "works on a copy of"}
+TOOL_MODES = {"approval": "asks you", "allow": "runs without asking", "deny": "blocked"}
+
+def shared_as(manifest):
+    """How the running assistant has its project folder: "ro", "rw", "clone", or None."""
+    project = manifest.get("project")
+    for entry in manifest["resources"][0]["box"]["folders"]:
+        path, access = entry.rsplit(":", 1)
+        if project and Path(path).resolve() == Path(project):
+            return access
+    return None
+
+def reach(manifest, document):
+    """What the running assistant can reach, as rows (key, kind, can, what). The key says what may be done with the
+    row: "project", "added:<number of the grant>", "set:<n>" (from the settings) or "tool:<name>"."""
+    record, project = manifest["resources"][0], manifest.get("project")
+    box, grants = record["box"], manifest.get("grants", [])
+    rows = []
+    for entry in box["folders"]:
+        path, access = entry.rsplit(":", 1)
+        ours = project and Path(path).resolve() == Path(project)
+        rows.append(("project" if ours else f"set:{len(rows)}", "Folder",
+                     FILES[access] + ("" if ours else " (settings)"), path))
+    for site in box["egress"]:
+        rows.append((f"set:{len(rows)}", "Website", "open (settings)", site))
+    if box["kit_hosts"] == "keep":
+        rows.append((f"set:{len(rows)}", "Website", "open (settings)", "the sites built into its kit"))
+    for number, grant in enumerate(grants):
+        if grant["kind"] == "folder":
+            path, access = grant["value"].rsplit(":", 1)
+            rows.append((f"added:{number}", "Folder", f"{FILES[access]} (added)", path))
+        else:
+            rows.append((f"added:{number}", "Website", "open (added)", grant["value"]))
+    if not any(row[1] == "Folder" for row in rows):
+        rows.insert(0, ("set:none", "Folder", "none", "none of your files"))
+    for tool in document["policy"]["tools"]:
+        server, mark, name = tool.partition("__")
+        if mark:
+            mode = lab.effective_mode(document["policy"], tool, record["agent"])
+            rows.append((f"tool:{tool}", "Tool", TOOL_MODES[mode], f"{server}: {name}"))
+    return rows
+
+def switch(manifest, document):
+    """Start the same assistant again with its project read only instead of read and write, or the reverse. Returns
+    (new share, arguments to stop it, arguments to start it). Checked here, before anything is stopped."""
+    record, project = manifest["resources"][0], manifest.get("project")
+    share = {"ro": "rw", "rw": "ro"}.get(shared_as(manifest))
+    if not share:
+        raise ValueError("Only a project shared read only or read and write can be switched.")
+    made = session.origins().get(record["name"], {})
+    model, network = made.get("model"), made.get("network")
+    session.chosen_box(document, record["agent"], model, network, project=project, share=share)
+    run = ["run", record["agent"], f"--{share}", *(["--model", model] if model else []),
+           *(["--network", network] if network else []), *([] if manifest["monitoring"] else ["--no-grafana"])]
+    return share, ["stop", "--session", manifest["id"]], run
+
 def describe_request(row):
     """A waiting request in plain words. Fixed sentences only; the arguments are shown as they are."""
     server, _, tool = row["tool"].partition("__")

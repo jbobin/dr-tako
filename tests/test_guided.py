@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from test_lab import LabCase, newest  # first: it puts the source folder on sys.path
-from agentlab import guided, lab, logo, sandboxes, session, settings
+from agentlab import configure, guided, lab, logo, sandboxes, session, settings
 
 HAS_TEXTUAL = bool(importlib.util.find_spec("textual"))
 if HAS_TEXTUAL:
@@ -90,6 +90,43 @@ class Guided(LabCase):
         self.assertIn("sent to OpenAlex", said)
         self.assertIn("Technical details", guided.describe_request({"tool": "notes__write_note", "args": {}}))
 
+    def start_look(self):
+        """A read only assistant on a folder of yours, as the third task starts it."""
+        (self.tmp / "mine").mkdir(exist_ok=True)
+        mine = str((self.tmp / "mine").resolve())
+        with contextlib.redirect_stdout(io.StringIO()):
+            session.start("claude", terminals=False, browser=False, project=mine, share="ro", monitoring=False)
+        return mine
+
+    def test_what_a_running_assistant_can_reach(self):
+        mine = self.start_look()
+        with contextlib.redirect_stdout(io.StringIO()):
+            session.grant("host", "pypi.org:443")
+        rows = guided.reach(newest(), settings.load())
+        self.assertIn(("project", "Folder", "can read", mine), rows)
+        self.assertIn(("added:0", "Website", "open (added)", "pypi.org:443"), rows)
+        self.assertIn(("tool:notes__write_note", "Tool", "asks you", "notes: write_note"), rows)
+
+    def test_a_tool_permission_changes_for_one_assistant(self):
+        before = settings.revision(settings.load())
+        configure.set_agent_mode("claude", "notes__write_note", "deny", before)
+        policy = settings.load()["policy"]
+        self.assertEqual(lab.effective_mode(policy, "notes__write_note", "claude"), "deny")
+        self.assertEqual(lab.effective_mode(policy, "notes__write_note", "codex"), "approval")
+        with self.assertRaisesRegex(ValueError, "changed meanwhile"):
+            configure.set_agent_mode("claude", "notes__write_note", "allow", before)
+        configure.set_agent_mode("claude", "notes__write_note", "approval", settings.revision(settings.load()))
+        self.assertNotIn("notes__write_note", str(settings.load()["policy"]["agents"]["claude"]))
+
+    def test_switching_the_project_is_checked_before_anything_stops(self):
+        self.start_look()
+        manifest = newest()
+        share, stop, run = guided.switch(manifest, settings.load())
+        self.assertEqual((share, stop, run), ("rw", ["stop", "--session", manifest["id"]],
+                                              ["run", "claude", "--rw", "--no-grafana"]))
+        with self.assertRaisesRegex(ValueError, "can be switched"):
+            guided.switch({**manifest, "project": None}, settings.load())
+
 @unittest.skipUnless(HAS_TEXTUAL, "Textual is not installed")
 class Screens(Guided):
     def setUp(self):
@@ -166,6 +203,65 @@ class Screens(Guided):
                 self.assertEqual(c.execute("SELECT status FROM requests WHERE id=?", (request,)).fetchone()[0],
                                  "approved")
         self.drive(steps)
+
+    def test_adding_removing_and_switching_from_the_panel(self):
+        mine = self.start_look()
+        with contextlib.redirect_stdout(io.StringIO()):
+            session.grant("host", "pypi.org:443")
+        ident, codes = newest()["id"], []
+
+        def spawn(args, cwd, output):
+            self.jobs.append((args, cwd))
+            code = codes.pop(0) if codes else None
+            return SimpleNamespace(poll=lambda: code)
+
+        def inside(app):
+            for button in app.screen.query(Button):
+                self.assertTrue(0 <= button.region.x and button.region.right <= 80, button.id)
+                self.assertLessEqual(button.region.bottom, 24, button.id)
+
+        def row(app, key):
+            table = app.screen.query_one("#rows")
+            table.move_cursor(row=table.get_row_index(key))
+
+        async def steps(app, pilot):
+            await pilot.press("r")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, tui_guided.Reach)
+            inside(app)
+            await pilot.click("#website")
+            await pilot.pause()
+            app.screen.query_one("#value").value = "example.com"
+            await pilot.click("#next")
+            await pilot.pause()
+            await pilot.click("#add")
+            await pilot.pause(0.6)
+            self.assertEqual(self.jobs[-1][0], ["grant", "host", "example.com:443", "--session", ident])
+            app.job = None
+            await pilot.pause(1.2)
+            row(app, "added:0")
+            await pilot.click("#remove")
+            await pilot.pause()
+            self.assertEqual(self.jobs[-1][0], ["revoke", "host", "pypi.org:443", "--session", ident])
+            app.job = None
+            await pilot.pause(1.2)
+            for code in (1, 0):  # a stop that fails is not followed by a start
+                del self.jobs[:]
+                codes.append(code)
+                row(app, "project")
+                await pilot.click("#change")
+                await pilot.pause()
+                await pilot.click("#switch")
+                await pilot.pause(1.2)
+                ran = [args[0] for args, _ in self.jobs]
+                self.assertEqual(ran, ["stop"] if code else ["stop", "run"])
+                if code:
+                    await pilot.press("r")
+                    await pilot.pause()
+            self.assertEqual(self.jobs[-1], (["run", "claude", "--rw", "--no-grafana"], mine))
+
+        with patch.object(tui, "spawn", spawn):
+            self.drive(steps, size=(80, 24))
 
     def test_quitting_from_the_guided_screens(self):
         def fits(app):
