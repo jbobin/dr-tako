@@ -193,6 +193,8 @@ class Screens(Guided):
 
         async def steps(app, pilot):
             self.assertIsInstance(app.screen, tui_guided.Home)
+            panel = app.screen.query_one(tui_guided.Reach)
+            self.assertFalse(panel.display)  # the question has its room
             await pilot.press("y")  # typed before the question could be read
             await pilot.pause()
             self.assertIn(request, app.pending)
@@ -202,6 +204,7 @@ class Screens(Guided):
             with lab.database() as c:
                 self.assertEqual(c.execute("SELECT status FROM requests WHERE id=?", (request,)).fetchone()[0],
                                  "approved")
+            self.assertTrue(panel.display)  # answered: the list is back
         self.drive(steps)
 
     def test_adding_removing_and_switching_from_the_panel(self):
@@ -225,9 +228,9 @@ class Screens(Guided):
             table.move_cursor(row=table.get_row_index(key))
 
         async def steps(app, pilot):
-            await pilot.press("r")
-            await pilot.pause()
-            self.assertIsInstance(app.screen, tui_guided.Reach)
+            panel = app.screen.query_one(tui_guided.Reach)
+            self.assertTrue(panel.display)  # there at once, with nothing to open
+            self.assertGreaterEqual(panel.query_one("#rows").content_region.height, 4)
             inside(app)
             await pilot.click("#website")
             await pilot.pause()
@@ -255,9 +258,6 @@ class Screens(Guided):
                 await pilot.pause(1.2)
                 ran = [args[0] for args, _ in self.jobs]
                 self.assertEqual(ran, ["stop"] if code else ["stop", "run"])
-                if code:
-                    await pilot.press("r")
-                    await pilot.pause()
             self.assertEqual(self.jobs[-1], (["run", "claude", "--rw", "--no-grafana"], mine))
 
         with patch.object(tui, "spawn", spawn):

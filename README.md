@@ -13,7 +13,8 @@ Linux (on Linux only the tests have run, not a real session).
 
 You need Python 3.10 or later, [Docker Sandboxes](https://docs.docker.com/sandboxes-cli/install/) (`sbx`, then
 `sbx login`), and a model: llama.cpp or Ollama on your computer, or a hosted account. Docker with Compose is needed for
-Grafana. Details: [installation](docs/DOCUMENTATION.md#2-installation).
+Grafana. Details: [installation](docs/DOCUMENTATION.md#2-installation). Install from the source folder: the `agentlab`
+on PyPI is another project.
 
 ```sh
 pip install '.[tui]'                                                       # from the source folder

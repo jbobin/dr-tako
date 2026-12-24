@@ -211,7 +211,7 @@ def screen_available():
         return False
     if importlib.util.find_spec("textual"):
         return True
-    print("For the full-screen interface: pip install 'agentlab[tui]' (from the source folder: pip install '.[tui]')\n")
+    print("For the full-screen interface: pip install '.[tui]', from the source folder\n")
     return False
 
 def main(argv=None):

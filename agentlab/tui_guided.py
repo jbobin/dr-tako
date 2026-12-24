@@ -188,43 +188,31 @@ class ToolMode(Dialog):
         event.stop()
         self.dismiss(self.query_one("#mode", Select).value if event.button.id == "save" else None)
 
-class Reach(Dialog):
-    """What the running assistant can reach, and the ways to change it."""
-    BINDINGS = [Binding("escape", "dismiss(None)", "Back")]
+class Reach(Vertical):
+    """What the running assistant can reach, and the ways to change it: part of the home screen."""
 
-    def __init__(self, ident):
-        super().__init__()
-        self.ident, self.rows = ident, []
+    def __init__(self):
+        super().__init__(id="reach-panel")
+        self.rows = []
+        self.display = False  # until there is a running assistant
 
     @property
     def manifest(self):
-        return next((m for m in self.app.manifests if m["id"] == self.ident and m["resources"]), None)
+        return self.screen.manifest
 
     def compose(self):
-        with Vertical(classes="box wide"):
-            yield Static("What your assistant can reach", classes="title", markup=False)
-            yield make_table("rows", "Reach", "kind", "it can", "what")
-            yield Static("", id="note", markup=False)
-            with Horizontal(classes="buttons tight"):
-                yield Button("+ Folder", id="folder")
-                yield Button("+ Website", id="website")
-                yield Button("Change", id="change")
-                yield Button("Remove", id="remove")
-                yield Button("Tool servers", id="servers")
-                yield Button("Back", id="back", variant="primary")
-
-    def on_mount(self):
-        self.table = self.query_one("#rows", DataTable)
-        self.table.focus()
-        self.load()
-        self.set_interval(1, self.load)
+        yield make_table("rows", "What it can reach", "kind", "it can", "what")
+        yield Static("", id="note", markup=False)
+        with Horizontal(classes="buttons"):
+            for ident, label in (("folder", "+ Folder"), ("website", "+ Website"), ("change", "Change"),
+                                 ("remove", "Remove"), ("servers", "Tool servers")):
+                yield Button(label, id=ident, compact=True)
 
     def load(self):
         manifest = self.manifest
         if manifest is None:
-            if self.app.screen is self:
-                self.dismiss(None)
             return
+        table = self.query_one("#rows", DataTable)
         try:
             rows = guided.reach(manifest, settings.load())
         except PROBLEMS as error:
@@ -233,17 +221,15 @@ class Reach(Dialog):
         if rows != self.rows:
             self.rows = rows
             home = os.path.expanduser("~") + os.sep  # shortened, so that more of a path is in sight
-            fill(self.table, [(key, [kind, can, "~/" + what[len(home):] if what.startswith(home) else what])
-                              for key, kind, can, what in rows])
-        note = "Working on it…" if self.app.job else "Added folders and websites are removed when you press Finish."
-        if self.app.pending:
-            note = "Your assistant is waiting for an answer: press Back."
-        self.query_one("#note", Static).update(note)
+            fill(table, [(key, [kind, can, "~/" + what[len(home):] if what.startswith(home) else what])
+                         for key, kind, can, what in rows])
+        self.query_one("#note", Static).update(
+            "Working on it…" if self.app.job else "Added folders and websites are removed when you press Finish.")
         for button in self.query("#folder, #website, #change, #remove"):
             button.disabled = bool(self.app.job)
 
     def chosen(self):
-        key = key_of(self.table)
+        key = key_of(self.query_one("#rows", DataTable))
         return next((row for row in self.rows if row[0] == key), None)
 
     def change(self):
@@ -272,7 +258,6 @@ class Reach(Dialog):
         def answered(yes):
             if yes:
                 self.app.start_job(stop, project, then=(run, project))
-                self.dismiss(None)
         self.app.push_screen(Choice(f"Let your assistant {now} {project}?\nIt is stopped and started again in "
                                     "another workspace: this conversation is not carried over. The current workspace "
                                     "is kept, and comes back if you switch back.", ("switch", "Restart it")), answered)
@@ -319,9 +304,7 @@ class Reach(Dialog):
     def on_button_pressed(self, event):
         event.stop()
         ident = event.button.id
-        if ident == "back":
-            self.dismiss(None)
-        elif ident == "change":
+        if ident == "change":
             self.change()
         elif ident == "remove":
             self.take_away()
@@ -334,7 +317,7 @@ class Home(ModalScreen):
     """One assistant, its questions, and three things to do with it."""
     BINDINGS = [Binding("v", "dismiss('expert')", "Expert view"), Binding("y", "decide(True)", "Allow once"),
                 Binding("n", "decide(False)", "Deny"), Binding("o", "open", "Open assistant"),
-                Binding("r", "reach", "What it can reach"), Binding("q", "app.quit", "Quit")]
+                Binding("q", "app.quit", "Quit")]
 
     def __init__(self):
         super().__init__(classes="page")
@@ -345,6 +328,7 @@ class Home(ModalScreen):
         with Horizontal(id="top"):
             yield Logo()
             yield Static(id="state", markup=False)
+        yield Reach()
         with VerticalScroll(classes="content"):
             yield Static(id="request", markup=False)
             yield Static(id="technical", markup=False)
@@ -352,8 +336,6 @@ class Home(ModalScreen):
             yield Button("Technical details", id="more")
             yield Button("Deny (n)", id="deny", disabled=True)
             yield Button("Allow once (y)", id="allow", variant="warning", disabled=True)
-        with Horizontal(classes="buttons", id="reaching"):
-            yield Button("What it can reach (r)", id="reach")
         with Horizontal(classes="buttons"):
             yield Button("Quit (q)", id="quit")
             yield Button("Expert view (v)", id="expert")
@@ -422,7 +404,7 @@ class Home(ModalScreen):
         for button in self.query("#allow, #deny"):
             button.disabled = not self.armed
         self.query_one("#open").disabled = self.manifest is None
-        self.query_one("#reaching").display = self.can_reach()
+        self.show_reach(request is None and self.can_reach())
         self.query_one("#finish").display = self.manifest is not None  # "New task" takes its room
         self.query_one("#finish").disabled = self.manifest is None or bool(app.job)
         self.query_one("#new").display = self.manifest is None and not app.job
@@ -430,16 +412,22 @@ class Home(ModalScreen):
 
     def can_reach(self):
         manifest = self.manifest
-        return bool(manifest and not self.app.job and manifest.get("state") != "creating"
-                    and not manifest.get("stopping") and not session.interrupted(manifest))
+        return bool(manifest and manifest.get("state") != "creating" and not manifest.get("stopping")
+                    and not session.interrupted(manifest))
 
-    def action_reach(self):
-        def closed(_):
-            self.request = None  # a question that arrived meanwhile is armed again: it was not on screen
-            self.armed = False
-            self.refresh_state()
-        if self.can_reach():
-            self.app.push_screen(Reach(self.manifest["id"]), closed)
+    def show_reach(self, shown):
+        """The list has the room of the question, and gives it up as soon as one is waiting."""
+        panel = self.query_one(Reach)
+        if shown:
+            panel.load()
+        if shown != panel.display:
+            panel.display = shown
+            self.query_one(".content").display = not shown
+            # A key typed for the list must not press what takes its place.
+            self.set_focus(panel.query_one("#rows") if shown else None)
+
+    def on_screen_resume(self):
+        self.request, self.armed = None, False  # a question that arrived under a dialog is armed again
 
     def arm(self, shown):
         if self.request and self.request["id"] == shown:
@@ -486,7 +474,5 @@ class Home(ModalScreen):
             self.app.action_halt()
         elif ident == "open":
             self.action_open()
-        elif ident == "reach":
-            self.action_reach()
         elif ident == "finish" and self.manifest:
             self.finish()
