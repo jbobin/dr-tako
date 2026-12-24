@@ -40,6 +40,12 @@ read it and answer. Then try: *"Search OpenAlex for papers on sparse blind sourc
 For local models, `run` turns on model routing in `sbx`, a setting for your whole machine, and restarts the `sbx`
 daemon if no sandbox is running.
 
+## New here? Use the guided mode
+
+Type `agentlab` alone and choose **Guided**: it checks what is missing, asks which AI and which task, shows what the
+assistant will be able to do, and starts it. Approvals are then asked in plain words. `v` switches to the full screen
+below. See [Start here](docs/GUIDE.md#start-here-the-guided-mode).
+
 ## One screen instead of commands
 
 Type `agentlab` alone in a terminal: sessions, waiting requests, recent events and the output of each operation on one

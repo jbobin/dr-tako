@@ -1,0 +1,170 @@
+"""The guided mode: what each choice comes to, and the screens. The screens are skipped without Textual."""
+import asyncio
+import contextlib
+import importlib.util
+import io
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from test_lab import LabCase, newest  # first: it puts the source folder on sys.path
+from agentlab import guided, lab, sandboxes, session, settings
+
+HAS_TEXTUAL = bool(importlib.util.find_spec("textual"))
+if HAS_TEXTUAL:
+    from textual.widgets import Button, RadioButton
+    from agentlab import tui, tui_guided, tui_widgets
+
+LOCAL = ("A model on this computer: devstral (llama.cpp)", "opencode", "llamacpp", "devstral")
+CLAUDE = ("My Claude account", "claude", "anthropic", None)
+
+class Guided(LabCase):
+    def setUp(self):
+        super().setUp()
+        (self.tmp / "data").mkdir()
+        for target, name, value in ((guided, "ROOT", self.tmp / "AgentLab"),
+                                    (session, "preflight", lambda *a: None),
+                                    (session, "compose_runner", lambda grafana: self.fake.compose),
+                                    (session, "start_netwatch", lambda session_id: None),
+                                    (sandboxes, "get_models", lambda engine: ["devstral"] if engine == "llamacpp" else [])):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_who_is_asked_how_to_use_the_lab(self):
+        self.assertIsNone(guided.start_mode())
+        with contextlib.redirect_stdout(io.StringIO()):
+            session.start("claude", terminals=False, browser=False)
+        self.assertEqual(guided.start_mode(), "expert")  # already used it
+        guided.remember("guided")
+        self.assertEqual(guided.start_mode(), "guided")
+
+    def test_choices_are_what_can_answer_here(self):
+        self.assertEqual([c[1] for c in guided.choices()], ["opencode", "claude", "codex"])
+
+    def test_each_task_shares_what_it_says(self):
+        (self.tmp / "mine").mkdir()
+        mine = str((self.tmp / "mine").resolve())
+        for task, flag, words in (("try", "--rw", "read AND CHANGE"), ("research", "--no-folder", "cannot see any"),
+                                  ("look", "--ro", f"can read {mine}")):
+            with self.subTest(task):
+                planned = guided.plan(task, LOCAL, mine)
+                self.assertEqual(planned["args"], ["run", "opencode", flag, "--no-grafana"])
+                self.assertIn(words, planned["preview"])
+                self.assertIn("runs on this computer", planned["preview"])
+        self.assertIn("test_average.py", [p.name for p in (self.tmp / "AgentLab" / "demo").iterdir()])
+        self.assertIn("Anthropic, over the internet", guided.plan("research", CLAUDE)["preview"])
+        with self.assertRaisesRegex(ValueError, "existing folder"):
+            guided.plan("look", LOCAL, "nowhere")
+
+    def test_the_choice_goes_to_the_folders_settings_only(self):
+        before = settings.PATH.read_text()
+        planned = guided.plan("research", CLAUDE)
+        self.assertFalse(settings.project_file(planned["folder"]).exists())  # a preview saves nothing
+        guided.prepare(planned)
+        self.assertEqual(settings.PATH.read_text(), before)
+        self.assertEqual(settings.project_overrides(planned["folder"], "claude")["engine"], "anthropic")
+
+    def test_a_start_without_grafana(self):
+        document = settings.load()
+        document["grafana"]["enabled"] = True
+        settings.save(document)
+        with contextlib.redirect_stdout(io.StringIO()):
+            session.start("claude", terminals=False, browser=False, monitoring=False)
+        self.assertFalse(newest()["monitoring"])
+        self.assertTrue(settings.load()["grafana"]["enabled"])
+
+    def test_requests_in_plain_words(self):
+        said = guided.describe_request({"tool": "openalex__search_works", "args": {"query": "sparse coding"}})
+        self.assertIn("sparse coding", said)
+        self.assertIn("sent to OpenAlex", said)
+        self.assertIn("Technical details", guided.describe_request({"tool": "notes__write_note", "args": {}}))
+
+@unittest.skipUnless(HAS_TEXTUAL, "Textual is not installed")
+class Screens(Guided):
+    def setUp(self):
+        super().setUp()
+        self.jobs = []
+        for target, name, value in ((tui, "spawn", self.spawn), (guided, "checks", lambda: [("ok", "sbx is ready")]),
+                                    (tui.desktop, "notify", lambda *a: None)):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def spawn(self, args, cwd, output):
+        self.jobs.append((args, cwd))
+        return SimpleNamespace(poll=lambda: None)
+
+    def drive(self, steps, mode="guided", size=(100, 44)):
+        async def main():
+            app = tui.Lab(mode)
+            async with app.run_test(size=size) as pilot:
+                await pilot.pause(0.3)
+                await steps(app, pilot)
+        asyncio.run(main())
+
+    async def next(self, pilot):
+        await pilot.click("#next")
+        await pilot.pause(0.3)
+
+    def test_the_first_time_asks_and_remembers(self):
+        async def steps(app, pilot):
+            self.assertIsInstance(app.screen, tui_guided.ModeQuestion)
+            await pilot.click("#guided")
+            await pilot.pause(0.3)
+            self.assertIsInstance(app.screen, tui_guided.Wizard)
+            self.assertEqual(guided.start_mode(), "guided")
+            await pilot.press("v")
+            await pilot.pause()
+            self.assertNotIsInstance(app.screen, tui_guided.Wizard)
+            self.assertEqual(guided.start_mode(), "expert")
+        self.drive(steps, mode=None)
+
+    def test_the_wizard_starts_what_it_showed(self):
+        async def steps(app, pilot):
+            for _ in range(3):
+                await self.next(pilot)
+            self.assertEqual(app.screen.step, "preview")
+            self.assertEqual(self.jobs, [])
+            await self.next(pilot)
+            self.assertEqual(self.jobs, [(["run", "opencode", "--rw", "--no-grafana"],
+                                          str((self.tmp / "AgentLab" / "demo").resolve()))])
+            self.assertIsInstance(app.screen, tui_guided.Home)
+        self.drive(steps)
+
+    def test_a_missing_requirement_stops_the_wizard(self):
+        async def steps(app, pilot):
+            self.assertTrue(app.screen.query_one("#next", Button).disabled)
+        with patch.object(guided, "checks", lambda: [("fail", "sbx is not installed")]):
+            self.drive(steps)
+
+    def test_answering_a_request_on_the_home_screen(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            session.start("claude", terminals=False, browser=False)
+        record = newest()["resources"][0]
+        request = self.call(self.connect("claude", record["name"]), "notes__write_note", name="a", text="x")["id"]
+
+        async def steps(app, pilot):
+            self.assertIsInstance(app.screen, tui_guided.Home)
+            await pilot.press("y")  # typed before the question could be read
+            await pilot.pause()
+            self.assertIn(request, app.pending)
+            await pilot.pause(tui_widgets.ARM_DELAY + 0.3)
+            await pilot.press("y")
+            await pilot.pause(0.6)
+            with lab.database() as c:
+                self.assertEqual(c.execute("SELECT status FROM requests WHERE id=?", (request,)).fetchone()[0],
+                                 "approved")
+        self.drive(steps)
+
+    def test_the_logo_gives_way_to_a_small_terminal(self):
+        async def steps(app, pilot):
+            mark = app.screen.query_one(tui_widgets.Logo)
+            self.assertEqual(mark.display, expected)
+            self.assertLessEqual(app.screen.query_one("#next").region.bottom, app.size.height)
+            self.assertTrue(list(app.screen.query(RadioButton)) == [])
+        for size, expected in (((100, 44), True), ((100, 24), False)):
+            self.drive(steps, size=size)
+
+def load_tests(loader, tests, pattern):
+    return unittest.TestSuite(case(n) for case in (Guided, Screens) for n in vars(case) if n.startswith("test_"))

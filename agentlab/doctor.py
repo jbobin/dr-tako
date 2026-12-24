@@ -101,6 +101,15 @@ def folder_check(folder):
     except ValueError as error:
         yield "warn", f"this folder cannot be shared ({error}) Use `agentlab run --no-folder` here."
 
+def collect(groups):
+    found = []
+    for group in groups:
+        try:
+            found.extend(group)
+        except Exception as error:  # one broken check must not hide the others
+            found.append(("fail", f"check failed: {type(error).__name__}: {error}"[:300]))
+    return found
+
 def run(folder=None):
     """Print every check. True when nothing failed."""
     try:
@@ -112,11 +121,7 @@ def run(folder=None):
     if document:
         groups += [docker_checks(document), model_checks(document), server_checks(document),
                    folder_check(folder or Path.cwd())]
-    for group in groups:
-        try:
-            results.extend(group)
-        except Exception as error:  # one broken check must not hide the others
-            results.append(("fail", f"check failed: {type(error).__name__}: {error}"[:300]))
+    results += collect(groups)
     for state, text in results:
         print({"ok": "ok    ", "warn": "warn  ", "fail": "FAIL  "}[state] + text)
     return all(state != "fail" for state, _ in results)

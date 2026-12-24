@@ -106,6 +106,8 @@ agentlab uninstall                                         # remove what the lab
 
 **What start does, in order:** checks requirements, applies the policy, configures model routing, starts Grafana and opens it, creates or reuses the chosen agent's sandbox, applies network blocks, opens its Terminal, then asks for approvals in the terminal where you ran it. If any step fails, it stops what it had started. Because that terminal stays busy, run `agentlab stop` from another one. Ctrl+C closes only the approvals view; the lab keeps running.
 
+`agentlab run --no-grafana` starts one session without Grafana. For a first use, `agentlab` offers a [guided mode](GUIDE.md#start-here-the-guided-mode); the choice between it and the full-screen interface is kept in `ui.json` in the data folder.
+
 **From one screen:** `agentlab` with no command starts (`n`) and stops (`s`) sessions too, and shows their waiting requests ([guide](GUIDE.md#the-full-screen-interface)). It runs the same `run` and `stop` commands, so the steps above apply, except that approvals are answered on that screen. Quitting it leaves the sessions running.
 
 **First attach:** `sbx` asks whether each new sandbox may reach `localhost:17434`, its model service. Read the question and answer it in that agent's terminal.
@@ -523,6 +525,8 @@ rm -r ~/.agentlab        # settings, logs, secrets, audit database
 |---|---|
 | `agentlab/cli.py` | The `agentlab` command: its arguments and subcommands |
 | `agentlab/tui.py` | The full-screen interface (needs Textual); slow actions run the command as a child process |
+| `agentlab/guided.py`, `agentlab/tui_guided.py` | The guided mode: what its choices come to, and its screens |
+| `agentlab/logo.py` | The octopus as pixels, drawn with text characters |
 | `agentlab/tui_access.py`, `agentlab/tui_widgets.py` | The interface's screens for access, servers and project settings, and shared pieces |
 | `agentlab/grants.py` | Folders and websites added to a running sandbox |
 | `agentlab/session.py` | Start, stop, attach, grant and revoke |

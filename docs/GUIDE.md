@@ -2,7 +2,7 @@
 
 How to use the lab for particular needs, grouped by what you want to do. Start with the [README](../README.md); every setting is in the [reference](DOCUMENTATION.md); what to test by hand is in the [manual test plan](MANUAL_TESTS.md).
 
-**Get started:** [The full-screen interface](#the-full-screen-interface) · [Agents](#agents) · [Use your own account or gateway](#use-your-own-account-or-gateway) · [Several projects at once](#several-projects-at-once) · [Examples](#examples)
+**Get started:** [Start here: the guided mode](#start-here-the-guided-mode) · [The full-screen interface](#the-full-screen-interface) · [Agents](#agents) · [Use your own account or gateway](#use-your-own-account-or-gateway) · [Several projects at once](#several-projects-at-once) · [Examples](#examples)
 
 **Your project and folders:** [Share a folder](#share-a-folder) · [Test a project from a scratch folder](#test-a-project-from-a-scratch-folder) · [Work on a clone](#work-on-a-clone)
 
@@ -16,6 +16,25 @@ How to use the lab for particular needs, grouped by what you want to do. Start w
 
 **Reference notes:** [What Grafana shows](#what-grafana-shows) · [Limits](#limits) · [Sandboxes and data](#sandboxes-and-data)
 
+## Start here: the guided mode
+
+New to the lab? Install it (`pip install '.[tui]'`), run `agentlab`, and choose **Guided**. It takes four steps:
+
+1. **Is everything ready?** Each missing requirement says what to do. **Check again** afterwards.
+2. **Which AI?** A model on your computer, or your Claude or ChatGPT account.
+3. **What do you want to do?** *Try it safely* (a sample project in `~/AgentLab/demo`), *Research* (no folder of
+   yours), or *Look at my project* (one folder, read only).
+4. **What it will be able to do.** Which files it sees, where your text goes, which websites and tools. Then **Start**.
+
+Then one screen: **Open assistant** (`o`) to talk to it, **Allow once** (`y`) or **Deny** (`n`) when it asks to use a
+tool, **Pause tools**, and **Finish** when you are done. The first time, the assistant's window asks you to allow it
+to reach the model on your computer: answer yes.
+
+`v` switches between the guided screens and the full-screen interface below; the lab remembers which you used last.
+If you already have sandboxes, it starts on the full-screen interface. The guided mode writes its choice to the
+folder's project settings (never `lab.json`) and starts without Grafana. The two account choices have not been tried
+live yet.
+
 ## The full-screen interface
 
 Run `agentlab` with no command. It needs Textual (`pip install '.[tui]'`); without it, or without a terminal, you get
@@ -23,6 +42,7 @@ the help text as before. Every command still works, also while the screen is ope
 
 | Key | Does |
 |---|---|
+| `v` | the guided mode |
 | `n` | start an agent: choose the agent, folder, sharing, model and network |
 | `a` | open the highlighted session's agent in a new terminal (in this one if none can be opened) |
 | `r`, or Enter on a request | read a waiting request in full, then approve (`y`), deny (`n`) or skip (Esc) |

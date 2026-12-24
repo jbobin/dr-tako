@@ -3,6 +3,7 @@
 ## 0.6.0 (unreleased)
 
 ### Added
+- A guided mode for newcomers, beside the full-screen interface (`v` switches): requirements, AI, task, a plain preview, then one screen to follow the assistant. `run --no-grafana`.
 - New sandboxes are made from the agent image already cached: `agentlab update` (or `b` then `u` on the full-screen interface) downloads a newer one. `doctor` warns when it is over 30 days old.
 - A catalogue of configuration examples in `agentlab/examples/`. In the settings editor of the full-screen interface they are listed by group, with what each opens and risks, and can be combined; the guide is there too.
 - Folders and websites can be added to a running sandbox until its session stops: `agentlab grant` / `revoke`, and buttons on the full-screen interface.

@@ -260,13 +260,14 @@ def open_terminal(title, *command):
 MODELS = ("local", *settings.REMOTE_ENGINES, "gateway")
 NETWORKS = {"provider": "block", "all": "keep"}  # --network -> kit_hosts
 
-def chosen_box(document, agent, model=None, network=None, project=None, share=None):
+def chosen_box(document, agent, model=None, network=None, project=None, share=None, extra=None):
     """The agent's lab.json settings, then the project's, then this session's flags. `share` ("rw", "ro" or "clone")
     adds the project folder, first so the agent starts in it. "default": a clone or read only if the settings
     list this folder that way, else read and write."""
     box = copy.deepcopy(document["sandboxes"][agent])
     if project:
         box.update(settings.project_overrides(project, agent))
+    box.update(extra or {})  # settings not saved yet, for a preview
     if model and agent in settings.OWN_ACCOUNT_AGENTS:
         raise ValueError(f"{agent} uses its own account: --model does not apply.")
     if model == "local" and box["engine"] not in settings.LOCAL_ENGINES:
@@ -297,12 +298,15 @@ def chosen_box(document, agent, model=None, network=None, project=None, share=No
         settings.validate_sandbox(agent, box, document["servers"])
     return box
 
-def start(agent=DEFAULT_AGENT, terminals=True, browser=True, model=None, network=None, project=None, share=None):
+def start(agent=DEFAULT_AGENT, terminals=True, browser=True, model=None, network=None, project=None, share=None,
+          monitoring=True):
     with lab_lock():
-        return _start(agent, terminals, browser, model, network, project, share)
+        return _start(agent, terminals, browser, model, network, project, share, monitoring)
 
-def _start(agent, terminals, browser, model, network, project, share):
+def _start(agent, terminals, browser, model, network, project, share, monitoring):
     document = settings.load()
+    if not monitoring:  # this session only: lab.json is not changed
+        document = {**document, "grafana": {**document["grafana"], "enabled": False}}
     grafana = document["grafana"]
     project = str(Path(project).resolve()) if project else None
     box = chosen_box(document, agent, model, network, project, share)

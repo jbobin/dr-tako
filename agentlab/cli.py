@@ -31,6 +31,7 @@ def parser():
     run.add_argument("agent", nargs="?", choices=settings.AGENTS, default=session.DEFAULT_AGENT,
                      help=f"default: {session.DEFAULT_AGENT}")
     run.add_argument("--model", choices=session.MODELS, help="where the model runs (default: lab.json)")
+    run.add_argument("--no-grafana", action="store_true", help="start this session without Grafana")
     run.add_argument("--network", choices=list(session.NETWORKS), help="only what the model needs, or all the kit's hosts")
     folder = run.add_mutually_exclusive_group()
     folder.add_argument("--rw", action="store_true",
@@ -162,6 +163,7 @@ def dispatch(args):
             wizard.choose_model()
         manifest = session.start(args.agent, terminals=not args.no_terminals, browser=not args.no_browser,
                       model=args.model, network=args.network, project=os.getcwd(),
+                      monitoring=not args.no_grafana,
                       share=None if args.no_folder else "clone" if args.clone else "ro" if args.ro
                       else "rw" if args.rw else "default")
         session.approvals_here(manifest, notify=not args.no_notify)
