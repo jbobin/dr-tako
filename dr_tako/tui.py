@@ -128,7 +128,14 @@ class NewSession(Dialog):
             self.app.say("Give the full path of an existing folder.", "error")
             return
         values = [self.query_one(f"#{ident}", Select).value for ident in ("agent", "share", "model", "network")]
-        self.dismiss((run_args(*values), str(folder)))
+        agent, _, model, _ = values
+
+        def start():
+            self.dismiss((run_args(*values), str(folder)))
+        if model == "gateway" and agent not in settings.OWN_ACCOUNT_AGENTS:
+            tui_access.ask_gateway(self.app, start)
+        else:
+            start()
 
 class Sandboxes(Dialog):
     BINDINGS = [Binding("escape", "dismiss(None)", "Close"), Binding("d", "delete", "Delete"),
@@ -444,7 +451,9 @@ class Lab(App):
             if not answer:
                 return
             args, folder = answer
-            if (paths.HOME / "choose-model").exists() and not self.in_terminal(command("setup")):
+            # A gateway was just chosen: `setup` would ask for a model again.
+            if ((paths.HOME / "choose-model").exists() and "gateway" not in args
+                    and not self.in_terminal(command("setup"))):
                 return
             self.start_job(args, folder)
         self.push_screen(NewSession(), answered)

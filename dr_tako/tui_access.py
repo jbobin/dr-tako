@@ -7,11 +7,80 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, Checkbox, DataTable, Input, Label, Select, Static, TextArea
 
 from dr_tako import configure
+from dr_tako import sandboxes
 from dr_tako import settings
 from dr_tako.tui_examples import Catalogue
 from dr_tako.tui_widgets import PROBLEMS, Choice, Dialog, clean, clean_lines, fill, key_of, make_table
 
 MODES = [("Ask me each time", "approval"), ("Allow without asking", "allow"), ("Block", "deny")]
+
+# --- the model gateway -------------------------------------------------------
+
+class Gateway(Dialog):
+    """Where the organisation's model gateway is. Shows what is saved, so that Enter keeps it."""
+    def __init__(self, document):
+        super().__init__()
+        self.current, self.expected = document["gateway"] or {}, settings.revision(document)
+
+    def compose(self):
+        with Vertical(classes="box tall"):  # the whole height: a refusal must not push the buttons out of 24 lines
+            yield Label("Your organisation's AI gateway")
+            yield Label("Address")
+            yield Input(self.current.get("url", ""), id="url", placeholder="https://llm.example.com/v1")
+            yield Label("Model name")
+            yield Input(self.current.get("model", ""), id="model", placeholder="the name the gateway gives it")
+            yield Label("API it speaks")
+            yield Select([("openai", "openai"), ("anthropic", "anthropic")], value=self.current.get("wire", "openai"),
+                         allow_blank=False, id="wire")
+            yield Static("Your prompts and what the assistant reads are sent there.", id="problem", markup=False)
+            with Horizontal(classes="buttons"):
+                yield Button("Cancel", id="cancel")
+                yield Button("Use it", id="use", variant="primary")
+
+    def on_input_submitted(self, event):
+        self.accept()
+
+    def on_button_pressed(self, event):
+        event.stop()
+        if event.button.id == "cancel":
+            self.dismiss(False)
+        else:
+            self.accept()
+
+    def accept(self):
+        gateway = {"url": self.query_one("#url", Input).value.strip(), "wire": self.query_one("#wire", Select).value,
+                   "model": self.query_one("#model", Input).value.strip()}
+        try:
+            configure.set_gateway(gateway, self.expected)
+        except PROBLEMS as error:
+            problem = self.query_one("#problem", Static)
+            problem.update(clean(str(error)))
+            problem.add_class("fail")
+            return
+        self.dismiss(True)
+
+def ask_gateway(app, then):
+    """Ask where the gateway is, and for its key if sbx holds none, then call `then`. Cancel calls nothing."""
+    try:
+        document = settings.load()
+    except PROBLEMS as error:
+        app.say(error, "error")
+        return
+
+    def answered(saved):
+        if not saved:
+            return
+        name = sandboxes.GATEWAY_PROVIDER
+        try:
+            if not sandboxes.has_secret(name):
+                # sbx asks for it in the terminal: the key never passes through here.
+                app.in_terminal([sandboxes.executable("sbx"), "secret", "set", name])
+                if not sandboxes.has_secret(name):
+                    app.say(f"No key is stored for the gateway. If it needs one: sbx secret set {name}", "warning")
+        except PROBLEMS as error:
+            app.say(f"Could not check the gateway's key: {error}", "warning")
+        app.call_later(then)
+    app.push_screen(Gateway(document), answered)
 
 # --- folders and websites ---------------------------------------------------
 

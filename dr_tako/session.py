@@ -297,7 +297,8 @@ def chosen_box(document, agent, model=None, network=None, project=None, share=No
         box.update(engine=model, model=None, host_services=[])
     elif model == "gateway":
         if not document["gateway"]:
-            raise ValueError('--model gateway: fill "gateway" in lab.json first.')
+            raise ValueError(f'--model gateway: fill "gateway" ("url", "wire", "model") in {settings.PATH} first, or '
+                             'choose the gateway in `dr-tako`. See "Models and accounts" in the guide.')
         box.update(engine="gateway", model=document["gateway"]["model"], host_services=[settings.MODEL_SERVICE])
     if network:
         box["kit_hosts"] = NETWORKS[network]

@@ -347,6 +347,22 @@ def save_project_edit(folder, original, document):
     record("supervisor", "config_applied", {"changes": settings.diff(original, document), "scope": "project"})
     return path
 
+# --- the model gateway -------------------------------------------------------
+
+def set_gateway(gateway, expected):
+    """Keep the address, model and API of the organisation's model gateway. Its key is stored by sbx, not here."""
+    settings.validate_gateway(gateway)
+    with session.lab_lock():
+        document = settings.load()
+        if settings.revision(document) != expected:
+            raise ValueError("lab.json changed meanwhile. Open the window again.")
+        if document["gateway"] == gateway:
+            return
+        before = copy.deepcopy(document)
+        document["gateway"] = gateway
+        settings.save(document)
+    record("supervisor", "config_applied", {"changes": settings.diff(before, document)})
+
 # --- MCP servers -------------------------------------------------------------
 
 def parse_server(name, address):

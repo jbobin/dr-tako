@@ -332,7 +332,12 @@ Claude Code can use `anthropic`, Codex `openai`, OpenCode either. Set up the cre
 | Claude Pro or Max account | type `/login` inside Claude Code |
 | OpenAI API key | `sbx secret set openai` |
 | ChatGPT account | `sbx secret set openai --oauth` |
-| Gateway key | fill `gateway` in `lab.json`, then `sbx secret set dr-tako-gateway` |
+| Gateway key | choose the gateway in `dr-tako` (below), or `sbx secret set dr-tako-gateway` |
+
+**Your company's gateway:** in `dr-tako`, choose **My organisation's AI gateway** (guided, step 2) or the model
+`gateway` (expert screen, `n`). A form asks for its address, model name and API, filled with what you gave last time. If
+`sbx` holds no key for it, `sbx` then asks you for the key in the terminal; Dr.Tako never sees it. The form saves to
+`lab.json`, which you can also write yourself:
 
 ```json
 "gateway": {"url": "https://llm.example.com/v1", "wire": "openai", "model": "your-model"}
