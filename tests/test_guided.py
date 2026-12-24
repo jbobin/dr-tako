@@ -75,13 +75,14 @@ class Guided(LabCase):
         self.assertTrue(settings.load()["grafana"]["enabled"])
 
     @unittest.skipUnless(HAS_TEXTUAL, "Textual is not installed")
-    def test_the_logo_is_the_two_pictures_and_fades_into_the_screen(self):
+    def test_the_logo_is_drawn_in_quarter_blocks(self):
         for rows, width, height in ((logo.LARGE, 36, 18), (logo.SMALL, 16, 8)):
-            self.assertEqual([len(row.split()) for row in rows], [width] * height)
-            self.assertEqual(tui_widgets.draw(rows).plain.split("\n"), [" " * width] * height)
-        self.assertEqual(tui_widgets.colour("ff000080", (0, 0, 0)), "#800000")
-        self.assertEqual(tui_widgets.colour("ff0000ff", (9, 9, 9)), "#ff0000")
-        self.assertIsNone(tui_widgets.colour(".", (0, 0, 0)))
+            self.assertEqual([len(row) for row in rows], [width * 2] * (height * 2))
+            for top, bottom in zip(rows[::2], rows[1::2]):  # two colours a cell at most, nothing counting as one
+                self.assertTrue(all(len(set(top[x:x + 2] + bottom[x:x + 2])) <= 2 for x in range(0, width * 2, 2)))
+            self.assertEqual([len(line) for line in tui_widgets.draw(rows).plain.split("\n")], [width] * height)
+        self.assertEqual(tui_widgets.draw(("o.", ".o")).plain, "▚")
+        self.assertEqual(tui_widgets.draw(("on", "nn")).plain, "▘")
 
     def test_requests_in_plain_words(self):
         said = guided.describe_request({"tool": "openalex__search_works", "args": {"query": "sparse coding"}})

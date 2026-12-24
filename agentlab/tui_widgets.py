@@ -15,23 +15,25 @@ ARM_DELAY = 0.8  # seconds before a request listens: keys typed earlier must not
 # Without a lab.json that works, or with sbx unwell, the screen says so and stays open.
 PROBLEMS = (ValueError, KeyError, OSError, sqlite3.Error, subprocess.SubprocessError)
 
-def colour(pixel, background):
-    """One pixel over the screen's background, or None where there is nothing."""
-    if pixel == ".":
-        return None
-    red, green, blue, alpha = bytes.fromhex(pixel)
-    return "#" + "".join(f"{(value * alpha + under * (255 - alpha) + 127) // 255:02x}"
-                         for value, under in zip((red, green, blue), background))
+# Quarter blocks, indexed by the dots that are inked: 1 upper left, 2 upper right, 4 lower left, 8 lower right.
+QUARTERS = " ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█"
 
-def draw(rows, background=(0, 0, 0)):
-    """The pixels as text: one coloured space for each."""
+def draw(rows):
+    """The dots as text: each character shows a square of two by two, in one or two colours."""
     art = Text(no_wrap=True)
-    for row in rows:
-        for pixel in row.split():
-            shade = colour(pixel, background)
-            art.append(" ", style=f"on {shade}" if shade else "")
+    for top, bottom in zip(rows[::2], rows[1::2]):
+        for x in range(0, len(top), 2):
+            dots = top[x:x + 2] + bottom[x:x + 2]
+            ink = next((dot for dot in dots if dot != "."), None)
+            if ink is None:
+                art.append(" ")
+                continue
+            paper = next((dot for dot in dots if dot not in (".", ink)), None)
+            character = QUARTERS[sum(1 << number for number, dot in enumerate(dots) if dot == ink)]
+            style = logo.COLOURS[ink] + (f" on {logo.COLOURS[paper]}" if paper else "")
+            art.append(character, style=style)
         art.append("\n")
-    art.right_crop(1)  # the last line end; spaces are the picture, so nothing else is stripped
+    art.right_crop(1)  # the last line end only
     return art
 
 class Logo(Static):
@@ -42,8 +44,8 @@ class Logo(Static):
         self.display = rows is not None
         if rows is not None and rows is not getattr(self, "rows", None):
             self.rows = rows
-            self.styles.width = len(rows[0].split())
-            self.update(draw(rows, self.background_colors[1].rgb))  # soft edges fade into the screen
+            self.styles.width = len(rows[0]) // 2
+            self.update(draw(rows))
 
     def on_mount(self):
         self.fit(self.app.size)
