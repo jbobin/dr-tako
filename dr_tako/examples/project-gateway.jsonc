@@ -1,0 +1,19 @@
+// title: Company gateway
+// group: Model
+// gives: OpenCode uses your company's LLM gateway.
+// opens: The gateway set in lab.json.
+// risk: What the agent reads is sent to the gateway.
+// change: First fill "gateway" in lab.json and run: sbx secret set dr-tako-gateway. Then the model's name.
+{
+  "project": "/Users/you/code/project",
+  "defaults": {},
+  "sandboxes": {
+    "opencode": {
+      "engine": "gateway",
+      "model": "your-model",
+      "host_services": [
+        "localhost:17434"
+      ]
+    }
+  }
+}

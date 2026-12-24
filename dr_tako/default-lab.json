@@ -1,0 +1,55 @@
+{
+  "version": 3,
+  "defaults": {
+    "engine": "llamacpp",
+    "model": "devstral",
+    "cpus": 2,
+    "memory_mb": 4096,
+    "context_tokens": 65536,
+    "egress": [],
+    "host_services": [
+      "localhost:17434"
+    ],
+    "kit_hosts": "block",
+    "block": [],
+    "folders": []
+  },
+  "sandboxes": {
+    "claude": {},
+    "codex": {},
+    "opencode": {}
+  },
+  "policy": {
+    "version": 2,
+    "tools": {
+      "request_status": "allow",
+      "openalex__search_works": "approval",
+      "openalex__get_work": "approval"
+    },
+    "approval_ttl_seconds": 300
+  },
+  "grafana": {
+    "enabled": true,
+    "port": 3001,
+    "refresh": "5s",
+    "time_range": "1h",
+    "retention_days": 7,
+    "hidden_panels": [],
+    "alerts": {
+      "approval_age_fraction": 0.6,
+      "denied_calls": 2,
+      "window_minutes": 5
+    }
+  },
+  "gateway": null,
+  "servers": {
+    "openalex": {
+      "command": [
+        "python3",
+        "-I",
+        "-m",
+        "dr_tako.servers.openalex"
+      ]
+    }
+  }
+}

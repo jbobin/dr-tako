@@ -1,0 +1,16 @@
+// title: Private Git copy
+// group: Folders
+// gives: The agent works on its own copy of the repository; your files are not touched.
+// opens: The repository, read only. Commits come back at stop, under refs/sandboxes/.
+// risk: Low. Only committed work comes back.
+// change: Nothing, if the project is a Git repository.
+{
+  "project": "/Users/you/code/project",
+  // `dr-tako run --rw` or `--ro` share the folder itself instead.
+  "defaults": {
+    "folders": [
+      "/Users/you/code/project:clone"
+    ]
+  },
+  "sandboxes": {}
+}

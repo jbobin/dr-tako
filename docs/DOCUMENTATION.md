@@ -1,4 +1,4 @@
-# Agent Lab documentation
+# Dr.Tako documentation
 
 The reference: every command and setting, and how the lab behaves. For step-by-step tasks, see the [guide](GUIDE.md).
 
@@ -22,7 +22,7 @@ The reference: every command and setting, and how the lab behaves. For step-by-s
 ```
               Your computer                                Sandbox VMs
  ┌─────────────────────────────────────────┐        ┌──────────────────────┐
- │ agentlab run terminal ─ approve         │        │ Claude Code          │
+ │ dr-tako run terminal ─ approve         │        │ Claude Code          │
  │        │                                │  MCP   │ Codex                │
  │   lab.py: policy + audit database  ◄────┼────────┤ OpenCode             │
  │        │                                │        │  (one VM each)       │
@@ -38,7 +38,7 @@ The reference: every command and setting, and how the lab behaves. For step-by-s
 | Tool | An action an agent can request over MCP |
 | Policy | Which tools are allowed, need approval, or are denied |
 | Gateway server | Any MCP server you plug in; it runs on your computer |
-| Session | Everything between `agentlab run` and `agentlab stop` |
+| Session | Everything between `dr-tako run` and `dr-tako stop` |
 | Project settings | A per-folder file that overrides `lab.json` when you run in that folder |
 | Clone | A private copy of a Git repository for the agent; its commits come back at `stop` |
 
@@ -54,7 +54,7 @@ The reference: every command and setting, and how the lab behaves. For step-by-s
 | A model | llama.cpp on port 8080 or Ollama on port 11434, serving the model named in `lab.json`; or a hosted account or gateway |
 | Claude Code CLI (optional) | Only for `config ask --claude` and `config chat --claude` |
 
-Install from the source folder. The `agentlab` on PyPI is another project: do not install it by name.
+Install from the source folder: it is not published on PyPI.
 
 ```sh
 pip install '.[tui]'     # from the source folder; `-e` to work on the code
@@ -62,40 +62,53 @@ sbx settings set ssh.agentForwardingEnabled false     # once: the lab refuses to
 sbx daemon restart
 ```
 
-The first command creates `~/.agentlab/` (or `AGENTLAB_HOME`) for your settings and data; `lab.json` in this document
-is the one there. Data kept in the source folder by an earlier version is copied there, the originals are left, and its
-sandboxes are not reused.
+The first command creates `~/.dr-tako/` (or `DR_TAKO_HOME`) for your settings and data; `lab.json` in this document
+is the one there.
+
+### Coming from Agent Lab
+
+The project was called Agent Lab. Before installing, stop its sessions (`agentlab stop --all`), then
+`pip uninstall agentlab`.
+
+- **Copied** on the first run, if you did not name a data folder: `lab.json`, project settings, secrets, logs and the
+  audit history, from `~/.agentlab` to `~/.dr-tako`. The old folder is left as it is.
+- **Made again:** sandboxes (sign in again where you use an account) and Grafana's volumes, so dashboards start empty.
+- **Renamed, to set yourself:** `AGENTLAB_HOME` is now `DR_TAKO_HOME`; a gateway key stored as `agentlab-gateway` must be
+  stored again with `sbx secret set dr-tako-gateway`; the beginner folders are now under `~/Dr-Tako`.
+- **Left behind**, for you to delete when you no longer need them: `sbx ls` lists sandboxes named `agent-lab-…`
+  (`sbx rm <name>`), `docker volume ls` the volumes `agentlab-observability_*`, and `sbx settings` may still hold model
+  providers named `agentlab-…`.
 
 **Platforms.** Built and run on an Apple Silicon Mac. On **Linux** the unit tests pass, but no sandbox, Grafana stack or
 terminal window has been tried. `sbx` needs Ubuntu 24.04 or later with KVM, and your user in the `kvm` group
 (`sudo usermod -aG kvm $USER`, then sign in again). The agent window opens in the first of `x-terminal-emulator`,
-`gnome-terminal`, `konsole`, `xfce4-terminal`, `alacritty` or `xterm`; otherwise `run` prints the `agentlab attach`
+`gnome-terminal`, `konsole`, `xfce4-terminal`, `alacritty` or `xterm`; otherwise `run` prints the `dr-tako attach`
 command.
 
 ### Host settings the lab changes
 
-For local models, `agentlab run` sets `feature.model`, `model.server.enabled` and an entry in `model.providers`. These affect all of `sbx` on your computer, not only the lab. It then restarts the `sbx` daemon, unless a sandbox is active, in which case it changes nothing and says so. [Section 13](#13-uninstalling) shows how to undo this.
+For local models, `dr-tako run` sets `feature.model`, `model.server.enabled` and an entry in `model.providers`. These affect all of `sbx` on your computer, not only the lab. It then restarts the `sbx` daemon, unless a sandbox is active, in which case it changes nothing and says so. [Section 13](#13-uninstalling) shows how to undo this.
 
 ## 3. Running a session
 
 ### Commands
 
 ```sh
-agentlab                                   # guided mode or full-screen interface
-agentlab run [agent]                       # opencode (default), claude, codex, copilot, cursor, shell
-agentlab attach <agent>                    # reopen a running agent
-agentlab stop [--all] [--remove]           # this folder's session, or all; --remove deletes the sandbox and its work
-agentlab approve [id] | deny <id>          # section 5
-agentlab status | halt | resume
-agentlab grant|revoke folder|host <value>  # section 6
-agentlab setup                             # choose the model
-agentlab project                           # this folder's own settings
-agentlab config ask "…" | chat | apply     # section 8
-agentlab tools <server>                    # what a gateway server offers
-agentlab sandboxes ls | prune | rm <name>
-agentlab update [agent]                    # download newer agent images
-agentlab doctor
-agentlab uninstall                         # section 13
+dr-tako                                    # guided mode or full-screen interface
+dr-tako run [agent]                        # opencode (default), claude, codex, copilot, cursor, shell
+dr-tako attach <agent>                     # reopen a running agent
+dr-tako stop [--all] [--remove]            # this folder's session, or all; --remove deletes the sandbox and its work
+dr-tako approve [id] | deny <id>           # section 5
+dr-tako status | halt | resume
+dr-tako grant|revoke folder|host <value>   # section 6
+dr-tako setup                              # choose the model
+dr-tako project                            # this folder's own settings
+dr-tako config ask "…" | chat | apply      # section 8
+dr-tako tools <server>                     # what a gateway server offers
+dr-tako sandboxes ls | prune | rm <name>
+dr-tako update [agent]                     # download newer agent images
+dr-tako doctor
+dr-tako uninstall                          # section 13
 ```
 
 | `run` option | Does |
@@ -107,7 +120,7 @@ agentlab uninstall                         # section 13
 | `--no-terminals`, `--no-browser`, `--no-notify` | no agent window, Grafana tab or desktop notification |
 
 The guided mode and the full-screen interface are described in the [guide](GUIDE.md#start-here-the-guided-mode). They
-run the same `run` and `stop` commands. Which one `agentlab` opens is kept in `ui.json`.
+run the same `run` and `stop` commands. Which one `dr-tako` opens is kept in `ui.json`.
 
 ### The current folder
 
@@ -120,7 +133,7 @@ if refused, `run` stops and suggests `--no-folder`. With `--ro`, the agent start
 
 `run` checks requirements, applies the policy, sets up model routing, starts Grafana, creates or reuses the sandbox,
 applies network blocks, opens the agent's terminal, then asks for approvals where you ran it. If a step fails, it stops
-what it had started. Ctrl+C closes only the approvals view: stop with `agentlab stop`.
+what it had started. Ctrl+C closes only the approvals view: stop with `dr-tako stop`.
 
 The first time, `sbx` asks in the agent's terminal whether a new sandbox may reach `localhost:17434`, its model service.
 
@@ -161,7 +174,7 @@ Before reusing one, `run` compares it with the settings:
 
 `run` and `doctor` warn about global `sbx` allow rules, which open a host to every sandbox. A sandbox whose creation was
 interrupted was never attached: the next `run` makes it again. A session interrupted while starting shows as
-`interrupted`; `agentlab stop` cleans it up.
+`interrupted`; `dr-tako stop` cleans it up.
 
 **Clones are not deleted blindly.** `stop --remove`, `sandboxes rm` and `prune`, and `uninstall` first fetch the
 commits, and keep the sandbox if it has changed or new files, stashes, commits on no branch, or cannot be asked.
@@ -172,24 +185,24 @@ made by an earlier version from a `:clone` setting that changed since cannot be 
 ### Agent images
 
 After an agent's first sandbox, the lab records its `sbx` kit's digest in `run/images.json` and creates new sandboxes
-from it, from `sbx`'s cache when possible. Sandbox names do not depend on it. `agentlab update` records the newest
+from it, from `sbx`'s cache when possible. Sandbox names do not depend on it. `dr-tako update` records the newest
 version through a temporary, empty sandbox; on failure the old one stays. Custom images are not affected. `doctor` and
 the full-screen interface report a version older than 30 days. `sandboxes ls` shows each image as `current`, `older` or
 `custom`.
 
 ## 4. Configuration reference
 
-`lab.json` is strictly validated: a missing or unknown field is an error. [Commented examples](../agentlab/examples/) explain each field.
+`lab.json` is strictly validated: a missing or unknown field is an error. [Commented examples](../dr_tako/examples/) explain each field.
 
 `defaults` holds the sandbox fields shared by all agents, and `sandboxes.<agent>` only what differs. `policy.agents` may likewise list only the agents and modes that differ. When the lab saves the file (`config ask`, `config chat`, `setup`), it rewrites it in this short form. A version 2 file is converted at the first command and kept as `lab.json.v2`.
 
-**Per-project settings** (`agentlab project`) are in `~/.agentlab/projects/<name>-<hash>.json`:
+**Per-project settings** (`dr-tako project`) are in `~/.dr-tako/projects/<name>-<hash>.json`:
 `{"project": "…", "defaults": {…}, "sandboxes": {…}}`. Only sandbox fields. They apply over `lab.json` when you run in
 that folder; `--model` and `--network` come last.
 
 ### When changes take effect
 
-| Change | `config ask`, `config chat` | By hand, then `agentlab config apply` | By hand only |
+| Change | `config ask`, `config chat` | By hand, then `dr-tako config apply` | By hand only |
 |---|---|---|---|
 | `policy` | Immediately | Immediately | Next start |
 | `grafana` (except `enabled`) | Immediately | Immediately | Next start |
@@ -265,8 +278,8 @@ The agent's identity is set when the lab registers its sandbox, not by the agent
 
 ### Approving
 
-Answer in the `agentlab run` terminal, on the full-screen or guided screen, or with `agentlab approve [id]` and
-`agentlab deny <id>`. The request shows the agent, its folder, the tool, the full arguments and the time left.
+Answer in the `dr-tako run` terminal, on the full-screen or guided screen, or with `dr-tako approve [id]` and
+`dr-tako deny <id>`. The request shows the agent, its folder, the tool, the full arguments and the time left.
 
 - Only `y` approves. Keys typed before the question appeared are discarded; on the screens, `y` and `n` are ignored for
   the first 0.8 seconds.
@@ -281,15 +294,15 @@ Answer in the `agentlab run` terminal, on the full-screen or guided screen, or w
 ### Halt
 
 ```sh
-agentlab halt
-agentlab resume
+dr-tako halt
+dr-tako resume
 ```
 
 Halt cancels waiting requests and refuses every tool call. It does not stop a sandbox, and a call already sent to a server cannot be recalled.
 
 A call can wait behind another one for the same sandbox. Permission is therefore checked again at the moment it is sent: it is refused if the lab was halted, its session is stopping, the tool's mode no longer permits it, its request was cancelled, or its server is no longer the one in `lab.json`.
 
-`agentlab stop` halts too, and the next start resumes automatically. A halt **you** made stays until you run `resume`, and `agentlab run` will refuse to start.
+`dr-tako stop` halts too, and the next start resumes automatically. A halt **you** made stays until you run `resume`, and `dr-tako run` will refuse to start.
 
 ## 6. Network and shared folders
 
@@ -333,14 +346,14 @@ A new `egress` entry applies to a **new** sandbox, not to a running one (the set
 
 ### Added while running
 
-`agentlab grant folder|host`, or the buttons on the full-screen interface, change a running sandbox with `sbx mount`
+`dr-tako grant folder|host`, or the buttons on the full-screen interface, change a running sandbox with `sbx mount`
 and `sbx policy allow network`. Open the agent first: a folder can only be added while the sandbox runs.
 
 - Same checks as `folders` and `egress`. Also refused: a clone, a folder overlapping one the sandbox has, a host that a
   deny rule covers.
 - Recorded in the session, not in the settings, so the sandbox keeps its name. `--keep` also writes the project file.
-- `sbx` keeps mounts and rules across a stop, so `agentlab stop` takes each one back and keeps the session open until it
-  has. After `sbx stop`, the sandbox still has them until `agentlab stop`.
+- `sbx` keeps mounts and rules across a stop, so `dr-tako stop` takes each one back and keeps the session open until it
+  has. After `sbx stop`, the sandbox still has them until `dr-tako stop`.
 - They appear in Grafana, the audit log and the session log.
 
 ## 7. Gateway servers
@@ -360,7 +373,7 @@ interface cancels its waiting requests. Changes inside the server's code or secr
 
 ### Secrets
 
-`~/.agentlab/secrets/<server>.env` holds `KEY=value` lines and must be readable only by you (`chmod 600`). The server gets these plus a minimal environment (`PATH`, `HOME` and the like). Your shell's other variables are not passed on.
+`~/.dr-tako/secrets/<server>.env` holds `KEY=value` lines and must be readable only by you (`chmod 600`). The server gets these plus a minimal environment (`PATH`, `HOME` and the like). Your shell's other variables are not passed on.
 
 ### What the gateway does and does not do
 
@@ -378,8 +391,8 @@ interface cancels its waiting requests. Changes inside the server's code or secr
 ### One request
 
 ```sh
-agentlab config ask "Deny Codex the OpenAlex search"
-agentlab config ask "Raise the denied-calls alert to 5" --claude
+dr-tako config ask "Deny Codex the OpenAlex search"
+dr-tako config ask "Raise the denied-calls alert to 5" --claude
 ```
 
 It prints each change, marking those that alter access with `ACCESS`, and **saves only if you answer `y`**.
@@ -391,15 +404,15 @@ It prints each change, marking those that alter access with `ACCESS`, and **save
 
 A change of engine or model that would send prompts and project data outside this computer (a hosted engine, the gateway, a `:cloud` model) counts as an access change, and is said to be one. `ask`, `config chat` and `setup` save only if `lab.json` has not changed since they read it, and put it back if the permissions cannot be applied.
 
-`agentlab config ask` cannot see or set server commands, folder paths, images or ports. Proposals are recorded in the audit log, whether or not you accept them.
+`dr-tako config ask` cannot see or set server commands, folder paths, images or ports. Proposals are recorded in the audit log, whether or not you accept them.
 
 ### Conversation
 
 ```sh
-agentlab config chat [--project] [--claude]
+dr-tako config chat [--project] [--claude]
 ```
 
-An assistant primed with `agentlab/briefing.md` (a test fails if it misses a setting) asks what you want, then proposes
+An assistant primed with `dr_tako/briefing.md` (a test fails if it misses a setting) asks what you want, then proposes
 changes.
 
 - Each model reply must be JSON `{"say", "changes", "done"}`, else it is refused and retried once. At most 20 turns and
@@ -410,15 +423,15 @@ changes.
 - It saves to `lab.json` (not if the file changed meanwhile) or, with `--project`, to this folder's project file.
 - The audit log records the proposal and accepted changes, not the conversation. `--claude` asks before sending.
 
-`agentlab config apply` pushes a hand-edited `lab.json` to the running lab: permissions and Grafana.
+`dr-tako config apply` pushes a hand-edited `lab.json` to the running lab: permissions and Grafana.
 
 ## 9. Monitoring
 
-Grafana: `http://127.0.0.1:3001`, user `admin`, password in `~/.agentlab/grafana-password`. `agentlab run` opens the Agent Lab dashboard in your browser; sign in once and let the browser remember. With several sessions, choose sandboxes with the **Sandbox** selector at the top; approval and tool-call panels cover all sessions. Grafana only reads: it shows how many requests wait, and you answer in the approvals view. It shows no arguments or request IDs.
+Grafana: `http://127.0.0.1:3001`, user `admin`, password in `~/.dr-tako/grafana-password`. `dr-tako run` opens the Dr.Tako dashboard in your browser; sign in once and let the browser remember. With several sessions, choose sandboxes with the **Sandbox** selector at the top; approval and tool-call panels cover all sessions. Grafana only reads: it shows how many requests wait, and you answer in the approvals view. It shows no arguments or request IDs.
 
 **Panels:** Sandbox, Published ports, Blocked destinations, Pending decisions, Data in and out, Requests per destination, Allowed destinations, Blocked attempts, Allowed outbound rules, Published ports (into the sandbox), Listening inside the sandbox, Shared folders, Tool calls by tool, Firing alerts.
 
-**Where the network data comes from.** While a session runs, its `agentlab/netwatch.py` writes `state/network/<sandbox>.json` in the data folder every 5 seconds, and the exporter reads them all:
+**Where the network data comes from.** While a session runs, its `dr_tako/netwatch.py` writes `state/network/<sandbox>.json` in the data folder every 5 seconds, and the exporter reads them all:
 
 | Data | Source |
 |---|---|
@@ -428,20 +441,20 @@ Grafana: `http://127.0.0.1:3001`, user `admin`, password in `~/.agentlab/grafana
 | Shared folders | the session record |
 | Bytes, listening ports | `/proc/net` read with `sbx exec` |
 
-`sbx exec` would start a stopped sandbox, so it is used only while the sandbox runs, and `stop` ends the collector before stopping it. If the agent exits between that check and the command, the sandbox runs again until `agentlab stop`. Bytes and listening ports come from inside the VM and can be falsified by an agent with root there. Request contents, URLs and per-destination volume are not recorded. Counts run from when the sandbox was created. At most 50 hosts per verdict are listed; the rest are summed as `other`.
+`sbx exec` would start a stopped sandbox, so it is used only while the sandbox runs, and `stop` ends the collector before stopping it. If the agent exits between that check and the command, the sandbox runs again until `dr-tako stop`. Bytes and listening ports come from inside the VM and can be falsified by an agent with root there. Request contents, URLs and per-destination volume are not recorded. Counts run from when the sandbox was created. At most 50 hosts per verdict are listed; the rest are summed as `other`.
 
 | Alert | Fires when |
 |---|---|
-| `AgentLabExporterUnavailable` | Metrics cannot be scraped for 30 s |
-| `AgentLabDatabaseUnavailable` | The audit database cannot be read for 30 s |
-| `AgentLabApprovalWaiting` | A request is near expiry |
-| `AgentLabPolicyErrors` | More than `denied_calls` refused or failed calls in the window |
-| `AgentLabPortPublished` | A port is published into the sandbox that `ports` does not list |
-| `AgentLabNetworkCollectorStale` | No observation for more than a minute |
+| `DrTakoExporterUnavailable` | Metrics cannot be scraped for 30 s |
+| `DrTakoDatabaseUnavailable` | The audit database cannot be read for 30 s |
+| `DrTakoApprovalWaiting` | A request is near expiry |
+| `DrTakoPolicyErrors` | More than `denied_calls` refused or failed calls in the window |
+| `DrTakoPortPublished` | A port is published into the sandbox that `ports` does not list |
+| `DrTakoNetworkCollectorStale` | No observation for more than a minute |
 
 Alerts appear in Grafana; nothing is sent anywhere.
 
-Network metrics also carry `sandbox`, `agent` and `where` (the selector's name for the sandbox). **Metrics** (prefix `agentlab_`): `database_available`, `halted`, `policy_revision`, `pending_approvals`, `oldest_pending_seconds`, `approval_ttl_seconds`, `mcp_calls_total{tool,result}`, `session_events_total{outcome}`, `unclosed_sessions`, `approval_outcomes{decision}`, `last_event_timestamp_seconds`, `sandbox_running`, `sandbox_bytes_total{direction}`, `network_requests{host,verdict}`, `network_last_seen_seconds{host,verdict}`, `allow_rule{resource}`, `published_port`, `sandbox_listening_port{address,port}`, `shared_folder{path,access}`, `network_sample_timestamp_seconds`, `network_source_failed{source}`.
+Network metrics also carry `sandbox`, `agent` and `where` (the selector's name for the sandbox). **Metrics** (prefix `dr_tako_`): `database_available`, `halted`, `policy_revision`, `pending_approvals`, `oldest_pending_seconds`, `approval_ttl_seconds`, `mcp_calls_total{tool,result}`, `session_events_total{outcome}`, `unclosed_sessions`, `approval_outcomes{decision}`, `last_event_timestamp_seconds`, `sandbox_running`, `sandbox_bytes_total{direction}`, `network_requests{host,verdict}`, `network_last_seen_seconds{host,verdict}`, `allow_rule{resource}`, `published_port`, `sandbox_listening_port{address,port}`, `shared_folder{path,access}`, `network_sample_timestamp_seconds`, `network_source_failed{source}`.
 
 The exporter and Prometheus are on a private Compose network. Grafana is also on a second network so its port can be published, which gives it outbound access.
 
@@ -449,7 +462,7 @@ The exporter and Prometheus are on a private Compose network. Grafana is also on
 
 ### Session log
 
-`agentlab stop` writes `logs/<session-id>/`:
+`dr-tako stop` writes `logs/<session-id>/`:
 
 - `summary.md`: access granted, event counts, approvals, configuration changes, alerts, network hosts, errors, and any source that could not be read.
 - `session.jsonl`: one record per line with `time`, `source` (`audit`, `network`, `alert`, `container`) and details.
@@ -458,26 +471,26 @@ Network records come from `sbx` and are cumulative for a reused sandbox. Logs co
 
 ### Where data lives
 
-All but the last three are in `~/.agentlab/`.
+All but the last three are in `~/.dr-tako/`.
 
 | Location | Contents |
 |---|---|
 | `lab.json` | Configuration |
-| `projects/` | Per-folder settings made by `agentlab project` |
+| `projects/` | Per-folder settings made by `dr-tako project` |
 | `state/lab.sqlite` | Policy, halt state, requests, audit events |
 | `state/network/` | What each running session's collector last saw |
 | `run/` | Running sessions, rendered Grafana files, known sandboxes, cached image versions (`images.json`), scratch folders |
-| `ui.json` | Whether `agentlab` opens the guided or the full-screen interface |
+| `ui.json` | Whether `dr-tako` opens the guided or the full-screen interface |
 | `logs/` | Session logs |
 | `secrets/` | Gateway server secrets |
 | `grafana-password` | Grafana password |
-| Docker volumes `agentlab-observability_*` | Grafana and Prometheus data. Another data folder has its own, named `agentlab-observability-<8 characters>_*` |
+| Docker volumes `dr-tako-observability_*` | Grafana and Prometheus data. Another data folder has its own, named `dr-tako-observability-<8 characters>_*` |
 | `sbx` | Sandboxes, their rules, MCP registrations, model settings |
-| `~/AgentLab/` | The guided mode's `demo` and `research` folders |
+| `~/Dr-Tako/` | The guided mode's `demo` and `research` folders |
 
 Two data folders can run Grafana at the same time if their `grafana.port` differ. Files here are replaced in one step, so an interrupted write leaves the old one. The audit history is never deleted by the lab.
 
-To reset the audit history, stop the lab and delete `~/.agentlab/state/`. Session logs are kept.
+To reset the audit history, stop the lab and delete `~/.dr-tako/state/`. Session logs are kept.
 
 ## 11. Security model and limits
 
@@ -523,44 +536,44 @@ To reset the audit history, stop the lab and delete `~/.agentlab/state/`. Sessio
 
 | Message or symptom | Cause and fix |
 |---|---|
-| Anything at start | `agentlab doctor` |
+| Anything at start | `dr-tako doctor` |
 | `Cannot share the current folder` | Run from a project folder, or add `--no-folder` |
 | `opencode mcp list` shows no server just after start | Ask again after a few seconds |
 | Agent says OpenAlex (or another tool's service) is not reachable | It probably fetched the URL, which is blocked. Name the tool in your prompt, e.g. `openalex__search_works`; do not add the host to `egress`. To open other hosts on purpose: [Give an agent internet access](GUIDE.md#give-an-agent-internet-access) |
 | `… has more access than your settings give` | Something was opened outside the lab. Run the removal command it shows, or delete the sandbox |
-| `Settings changed: … is not reused` | A new sandbox is made. Fetch what you need from the old one, then `agentlab sandboxes rm <name>` |
-| `kept …: its clone has …` | Run the agent there again and commit, or `agentlab sandboxes rm --discard <name>` |
-| `Starting this session was interrupted` | `agentlab stop`, then `agentlab run` |
-| `Stop is incomplete` | Read the notes above it, fix the cause, run `agentlab stop` again |
+| `Settings changed: … is not reused` | A new sandbox is made. Fetch what you need from the old one, then `dr-tako sandboxes rm <name>` |
+| `kept …: its clone has …` | Run the agent there again and commit, or `dr-tako sandboxes rm --discard <name>` |
+| `Starting this session was interrupted` | `dr-tako stop`, then `dr-tako run` |
+| `Stop is incomplete` | Read the notes above it, fix the cause, run `dr-tako stop` again |
 | `A folder can only be added to a running sandbox` | Open the agent first |
 | `model '…' is not served at …` | Start the model server, or change `model` |
 | `Disable SSH forwarding…` | Run the two commands in section 2 |
-| `The lab was halted by hand` | `agentlab resume` |
-| `… is already running here` | `agentlab attach <agent>`, or `agentlab stop` |
+| `The lab was halted by hand` | `dr-tako resume` |
+| `… is already running here` | `dr-tako attach <agent>`, or `dr-tako stop` |
 | `Several sessions are running and none is for this folder` | Run `stop` from a project's folder, or add `--all` |
-| `A stop did not finish` | `agentlab stop --all` |
-| `This model needs sbx to restart` | Stop the running sandboxes (`agentlab stop --all`, `sbx stop`) and run again |
+| `A stop did not finish` | `dr-tako stop --all` |
+| `This model needs sbx to restart` | Stop the running sandboxes (`dr-tako stop --all`, `sbx stop`) and run again |
 | `Grafana is not published on …` | The port is taken; change `grafana.port`. Do not type the password there |
-| Grafana rejects the password | The data volume keeps the first password. Delete the volume (`docker volume rm agentlab-observability_grafana-data`, with the lab stopped) or put the first password back in `grafana-password` |
+| Grafana rejects the password | The data volume keeps the first password. Delete the volume (`docker volume rm dr-tako-observability_grafana-data`, with the lab stopped) or put the first password back in `grafana-password` |
 | `Shared folder is not an existing absolute directory` | Fix or remove the entry; every command that reads `lab.json` fails until you do |
 | `This folder may not be shared` | See the refused list in the [guide](GUIDE.md#share-a-folder) |
 | Codex or OpenCode warns about missing OpenAI credentials | Shown at creation. Whether it matters with a local model is not verified |
-| A gateway tool is missing | Check it is in `policy.tools` and not denied; look for `server_failed` in `agentlab status` |
-| `IsADirectoryError` naming a path under `run/monitoring/` | Docker leaves an empty folder where a mounted file has disappeared. `run` and `stop` now replace it. If the folder is not empty, or your version is older: `docker compose -p agentlab-observability down`, delete `~/.agentlab/run/monitoring` (under `AGENTLAB_HOME` if set), then `agentlab stop`. The Docker data volumes are kept |
-| Grafana did not open | Open `http://127.0.0.1:3001/d/agentlab-supervision` yourself |
-| An `egress` entry has no effect | It applies to a new sandbox: `agentlab stop`, then `agentlab run` ([guide](GUIDE.md#give-an-agent-internet-access)) |
+| A gateway tool is missing | Check it is in `policy.tools` and not denied; look for `server_failed` in `dr-tako status` |
+| `IsADirectoryError` naming a path under `run/monitoring/` | Docker leaves an empty folder where a mounted file has disappeared. `run` and `stop` now replace it. If the folder is not empty, or your version is older: `docker compose -p dr-tako-observability down`, delete `~/.dr-tako/run/monitoring` (under `DR_TAKO_HOME` if set), then `dr-tako stop`. The Docker data volumes are kept |
+| Grafana did not open | Open `http://127.0.0.1:3001/d/dr-tako-supervision` yourself |
+| An `egress` entry has no effect | It applies to a new sandbox: `dr-tako stop`, then `dr-tako run` ([guide](GUIDE.md#give-an-agent-internet-access)) |
 | `mount policy denied`, or an allowed host still refused | `sbx` can get stuck once: `sbx daemon restart` (it stops all sandboxes), then run again |
-| A clone's commits are missing | Only committed work is fetched, at `agentlab stop` ([guide](GUIDE.md#work-on-a-clone)) |
+| A clone's commits are missing | Only committed work is fetched, at `dr-tako stop` ([guide](GUIDE.md#work-on-a-clone)) |
 | An approved call never ran | You answered after the 45 seconds it waits: the agent has to call `request_status` with its ID |
-| Running an agent with `sbx exec` ignores the lab's model and is blocked from the agent's own | Start the agent with `agentlab attach`, or `sbx run --name <sandbox> --provider … --model …`, which select the model |
+| Running an agent with `sbx exec` ignores the lab's model and is blocked from the agent's own | Start the agent with `dr-tako attach`, or `sbx run --name <sandbox> --provider … --model …`, which select the model |
 
 ## 13. Uninstalling
 
 ```sh
-agentlab uninstall
+dr-tako uninstall
 ```
 
-It lists what it will do and asks once (`--yes` skips the question). Then it stops every session, deletes the lab's sandboxes and the work inside them (after fetching the commits of clones; a clone that cannot be fetched is kept), deletes the Grafana and Prometheus Docker volumes (**shared by every data folder**) and removes from `sbx`'s `model.providers` only the entries whose name starts with `agentlab-`. Other providers stay. Anything that fails is listed and the command exits with an error.
+It lists what it will do and asks once (`--yes` skips the question). Then it stops every session, deletes the lab's sandboxes and the work inside them (after fetching the commits of clones; a clone that cannot be fetched is kept), deletes the Grafana and Prometheus Docker volumes (**shared by every data folder**) and removes from `sbx`'s `model.providers` only the entries whose name starts with `dr-tako-`. Other providers stay. Anything that fails is listed and the command exits with an error.
 
 It does not touch settings that other tools may use, nor your data folder. It prints what is left for you to run:
 
@@ -568,41 +581,41 @@ It does not touch settings that other tools may use, nor your data folder. It pr
 sbx settings unset feature.model
 sbx settings unset model.server.enabled
 sbx daemon restart
-pip uninstall agentlab
-rm -r ~/.agentlab        # settings, logs, secrets, audit database
+pip uninstall dr-tako
+rm -r ~/.dr-tako         # settings, logs, secrets, audit database
 ```
 
 ## 14. Developer guide
 
 | File | Role |
 |---|---|
-| `agentlab/cli.py` | The `agentlab` command: its arguments and subcommands |
-| `agentlab/tui.py` | The full-screen interface (needs Textual); slow actions run the command as a child process |
-| `agentlab/guided.py`, `agentlab/tui_guided.py` | The guided mode: what its choices come to, and its screens |
-| `agentlab/logo.py` | The octopus as pixels, drawn with text characters |
-| `agentlab/tui_access.py`, `agentlab/tui_widgets.py` | The interface's screens for access, servers and project settings, and shared pieces |
-| `agentlab/grants.py` | Folders and websites added to a running sandbox |
-| `agentlab/session.py` | Start, stop, attach, grant and revoke |
-| `agentlab/configure.py` | `config apply`, `config ask` and the `config chat` conversation |
-| `agentlab/sessionlog.py` | Collects and writes the session log |
-| `agentlab/netwatch.py` | Ports and traffic of each sandbox, for Grafana |
-| `agentlab/settings.py` | `lab.json` schema, validation, diff |
-| `agentlab/sandboxes.py` | All `sbx` commands: routing, creation, network, folders |
-| `agentlab/lab.py` | Policy, approvals, audit database, MCP server |
-| `agentlab/gateway.py` | MCP client for upstream servers |
-| `agentlab/assistant.py` | LLM proposals and the chat turn; reads `briefing.md` |
-| `agentlab/briefing.md` | What the configuration assistant is told: concepts, rules, interview, recipes. Keep it in step with the settings (a test checks) |
-| `agentlab/paths.py` | Code and data locations, first-run setup |
-| `agentlab/desktop.py` | Opening a terminal window and the browser, and desktop notifications, on macOS and Linux |
-| `agentlab/wizard.py` | `agentlab setup`: choosing the model |
-| `agentlab/reconcile.py` | Compares an existing sandbox with its settings before it is used again |
-| `agentlab/images.py` | Which version of each agent's kit new sandboxes use |
-| `agentlab/doctor.py` | `agentlab doctor` (also warns about an untested `sbx` version) |
-| `agentlab/default-lab.json` | Settings of a new data folder |
-| `agentlab/examples/` | Examples of `lab.json` and project files, each described by the `// key: value` lines at its top; tests check that they stay valid |
-| `agentlab/tui_examples.py` | Their catalogue in the full-screen interface |
-| `agentlab/servers/openalex.py` | Example gateway server (OpenAlex) |
-| `agentlab/monitoring/` | Compose stack, exporter, Grafana and alert templates |
+| `dr_tako/cli.py` | The `dr-tako` command: its arguments and subcommands |
+| `dr_tako/tui.py` | The full-screen interface (needs Textual); slow actions run the command as a child process |
+| `dr_tako/guided.py`, `dr_tako/tui_guided.py` | The guided mode: what its choices come to, and its screens |
+| `dr_tako/logo.py` | The octopus as pixels, drawn with text characters |
+| `dr_tako/tui_access.py`, `dr_tako/tui_widgets.py` | The interface's screens for access, servers and project settings, and shared pieces |
+| `dr_tako/grants.py` | Folders and websites added to a running sandbox |
+| `dr_tako/session.py` | Start, stop, attach, grant and revoke |
+| `dr_tako/configure.py` | `config apply`, `config ask` and the `config chat` conversation |
+| `dr_tako/sessionlog.py` | Collects and writes the session log |
+| `dr_tako/netwatch.py` | Ports and traffic of each sandbox, for Grafana |
+| `dr_tako/settings.py` | `lab.json` schema, validation, diff |
+| `dr_tako/sandboxes.py` | All `sbx` commands: routing, creation, network, folders |
+| `dr_tako/lab.py` | Policy, approvals, audit database, MCP server |
+| `dr_tako/gateway.py` | MCP client for upstream servers |
+| `dr_tako/assistant.py` | LLM proposals and the chat turn; reads `briefing.md` |
+| `dr_tako/briefing.md` | What the configuration assistant is told: concepts, rules, interview, recipes. Keep it in step with the settings (a test checks) |
+| `dr_tako/paths.py` | Code and data locations, first-run setup |
+| `dr_tako/desktop.py` | Opening a terminal window and the browser, and desktop notifications, on macOS and Linux |
+| `dr_tako/wizard.py` | `dr-tako setup`: choosing the model |
+| `dr_tako/reconcile.py` | Compares an existing sandbox with its settings before it is used again |
+| `dr_tako/images.py` | Which version of each agent's kit new sandboxes use |
+| `dr_tako/doctor.py` | `dr-tako doctor` (also warns about an untested `sbx` version) |
+| `dr_tako/default-lab.json` | Settings of a new data folder |
+| `dr_tako/examples/` | Examples of `lab.json` and project files, each described by the `// key: value` lines at its top; tests check that they stay valid |
+| `dr_tako/tui_examples.py` | Their catalogue in the full-screen interface |
+| `dr_tako/servers/openalex.py` | Example gateway server (OpenAlex) |
+| `dr_tako/monitoring/` | Compose stack, exporter, Grafana and alert templates |
 | `tests/` | Offline tests and their read/write gateway server; no sandboxes, containers or models touched |
 
 ```sh
@@ -613,11 +626,11 @@ The tests of the full-screen interface (`tests/test_tui.py`) are mostly skipped 
 
 `python3 tests/live_smoke.py` runs a live check in a temporary `shell` sandbox: network refusal, tool reload and approvals. It uses a copy of the lab and removes the sandbox afterwards.
 
-`.github/workflows/tests.yml` runs `ruff check .` (real errors only: syntax, unused and undefined names; the rules are in `pyproject.toml`) and the unit tests on Ubuntu and macOS once the repository is on GitHub. See also [CONTRIBUTING](../CONTRIBUTING.md) and [SECURITY](../SECURITY.md). The version number is in `agentlab/__init__.py` only.
+`.github/workflows/tests.yml` runs `ruff check .` (real errors only: syntax, unused and undefined names; the rules are in `pyproject.toml`) and the unit tests on Ubuntu and macOS once the repository is on GitHub. See also [CONTRIBUTING](../CONTRIBUTING.md) and [SECURITY](../SECURITY.md). The version number is in `dr_tako/__init__.py` only.
 
 **Changing things**
 
-- **A setting:** add it to `agentlab/settings.py` validation and `agentlab/default-lab.json`; add dropdown values to `CHOICES`. If it widens access, include it in `settings.sensitive()`.
+- **A setting:** add it to `dr_tako/settings.py` validation and `dr_tako/default-lab.json`; add dropdown values to `CHOICES`. If it widens access, include it in `settings.sensitive()`.
 - **A tool:** add it as a gateway server.
-- **A panel or alert:** edit the files in `agentlab/monitoring/`. `render.py` expects the template values `[5m]`, `* 0.6)` and `[5m])) > 2`.
-- **The MCP server's arguments:** raise `REGISTRATION` in `agentlab/sandboxes.py` so sandboxes are recreated.
+- **A panel or alert:** edit the files in `dr_tako/monitoring/`. `render.py` expects the template values `[5m]`, `* 0.6)` and `[5m])) > 2`.
+- **The MCP server's arguments:** raise `REGISTRATION` in `dr_tako/sandboxes.py` so sandboxes are recreated.

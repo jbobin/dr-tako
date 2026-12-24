@@ -1,0 +1,806 @@
+{
+  "uid": "dr-tako-supervision",
+  "title": "Dr.Tako | Supervision",
+  "tags": [
+    "dr-tako",
+    "security",
+    "agents"
+  ],
+  "editable": false,
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 2,
+  "refresh": "5s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Sandbox",
+      "description": "The session's sandbox.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dr-tako-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Stopped",
+                  "color": "text"
+                },
+                "1": {
+                  "text": "Running",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "colorMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dr-tako-prometheus"
+          },
+          "expr": "max((dr_tako_sandbox_running{where=~\"$sandbox\"} and (timestamp(dr_tako_sandbox_running{where=~\"$sandbox\"}) > time() - 15))) or vector(0)"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Published ports",
+      "description": "Ports on your computer that lead into the sandbox.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dr-tako-prometheus"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "colorMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dr-tako-prometheus"
+          },
+          "expr": "count((dr_tako_published_port{where=~\"$sandbox\"} and (timestamp(dr_tako_published_port{where=~\"$sandbox\"}) > time() - 15))) or vector(0)"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Blocked destinations",
+      "description": "Hosts the sandbox tried to reach and was refused.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dr-tako-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "colorMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dr-tako-prometheus"
+          },
+          "expr": "count((dr_tako_network_requests{verdict=\"blocked\",where=~\"$sandbox\"} and (timestamp(dr_tako_network_requests{verdict=\"blocked\",where=~\"$sandbox\"}) > time() - 15))) or vector(0)"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Pending decisions",
+      "description": "Answer in the approvals window: dr-tako approve",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dr-tako-prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "dr_tako_pending_approvals",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dr-tako-prometheus"
+          },
+          "editorMode": "code",
+          "range": false,
+          "instant": true
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Data in and out of the sandbox",
+      "description": "Measured inside the VM while it runs; an agent with root there could falsify it.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dr-tako-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dr-tako-prometheus"
+          },
+          "expr": "rate(dr_tako_sandbox_bytes_total{where=~\"$sandbox\"}[1m])",
+          "legendFormat": "{{where}} {{direction}}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Requests per destination",
+      "description": "Recorded by the sandbox's proxy, on your computer's side.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dr-tako-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dr-tako-prometheus"
+          },
+          "expr": "increase(dr_tako_network_requests{where=~\"$sandbox\"}[1m])",
+          "legendFormat": "{{where}} {{verdict}} {{host}}"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "table",
+      "title": "Allowed destinations",
+      "description": "Since the sandbox was created, including earlier sessions.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dr-tako-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dr-tako-prometheus"
+          },
+          "expr": "(dr_tako_network_requests{verdict=\"allowed\",where=~\"$sandbox\"} and (timestamp(dr_tako_network_requests{verdict=\"allowed\",where=~\"$sandbox\"}) > time() - 15))",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "sandbox": true,
+              "agent": true,
+              "verdict": true
+            },
+            "renameByName": {
+              "host": "Destination",
+              "Value": "Requests",
+              "where": "Sandbox"
+            },
+            "indexByName": {
+              "host": 0,
+              "where": 9
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "Blocked attempts",
+      "description": "Since the sandbox was created, including earlier sessions.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dr-tako-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dr-tako-prometheus"
+          },
+          "expr": "(dr_tako_network_requests{verdict=\"blocked\",where=~\"$sandbox\"} and (timestamp(dr_tako_network_requests{verdict=\"blocked\",where=~\"$sandbox\"}) > time() - 15))",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "sandbox": true,
+              "agent": true,
+              "verdict": true
+            },
+            "renameByName": {
+              "host": "Destination",
+              "Value": "Attempts",
+              "where": "Sandbox"
+            },
+            "indexByName": {
+              "host": 0,
+              "where": 9
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "table",
+      "title": "Allowed outbound rules",
+      "description": "Everything else is refused. Explicit blocks override these.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dr-tako-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 9,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dr-tako-prometheus"
+          },
+          "expr": "(dr_tako_allow_rule{where=~\"$sandbox\"} and (timestamp(dr_tako_allow_rule{where=~\"$sandbox\"}) > time() - 15))",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "sandbox": true,
+              "agent": true,
+              "Value": true
+            },
+            "renameByName": {
+              "resource": "May contact",
+              "where": "Sandbox"
+            },
+            "indexByName": {
+              "resource": 0,
+              "where": 9
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "table",
+      "title": "Published ports (into the sandbox)",
+      "description": "Empty means nothing on your computer or network can connect in.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dr-tako-prometheus"
+      },
+      "gridPos": {
+        "x": 9,
+        "y": 21,
+        "w": 8,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dr-tako-prometheus"
+          },
+          "expr": "(dr_tako_published_port{where=~\"$sandbox\"} and (timestamp(dr_tako_published_port{where=~\"$sandbox\"}) > time() - 15))",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "sandbox": true,
+              "agent": true,
+              "Value": true
+            },
+            "renameByName": {
+              "host_ip": "Host address",
+              "host_port": "Host port",
+              "sandbox_port": "Sandbox port",
+              "protocol": "Protocol",
+              "where": "Sandbox",
+              "declared": "In lab.json"
+            },
+            "indexByName": {
+              "host_ip": 0,
+              "host_port": 1,
+              "sandbox_port": 2,
+              "protocol": 3,
+              "where": 9,
+              "declared": 4
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "table",
+      "title": "Listening inside the sandbox",
+      "description": "TCP ports open inside the VM. Not reachable from outside unless published.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dr-tako-prometheus"
+      },
+      "gridPos": {
+        "x": 17,
+        "y": 21,
+        "w": 7,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dr-tako-prometheus"
+          },
+          "expr": "(dr_tako_sandbox_listening_port{where=~\"$sandbox\"} and (timestamp(dr_tako_sandbox_listening_port{where=~\"$sandbox\"}) > time() - 15))",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "sandbox": true,
+              "agent": true,
+              "Value": true
+            },
+            "renameByName": {
+              "address": "Address",
+              "port": "Port",
+              "where": "Sandbox"
+            },
+            "indexByName": {
+              "address": 0,
+              "port": 1,
+              "where": 9
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "table",
+      "title": "Shared folders",
+      "description": "Files the sandbox can read, or change if rw.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dr-tako-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 24,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dr-tako-prometheus"
+          },
+          "expr": "(dr_tako_shared_folder{where=~\"$sandbox\"} and (timestamp(dr_tako_shared_folder{where=~\"$sandbox\"}) > time() - 15))",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true,
+              "instance": true,
+              "sandbox": true,
+              "agent": true,
+              "Value": true
+            },
+            "renameByName": {
+              "path": "Folder on your computer",
+              "access": "Access",
+              "where": "Sandbox"
+            },
+            "indexByName": {
+              "path": 0,
+              "access": 1,
+              "where": 9
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Tool calls by tool",
+      "description": "Calls through the lab's MCP server, including OpenAlex.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dr-tako-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 35,
+        "w": 24,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dr-tako-prometheus"
+          },
+          "expr": "sum by (tool) (increase(dr_tako_mcp_calls_total[1m])) > 0",
+          "legendFormat": "{{tool}}"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "type": "table",
+      "title": "Firing alerts",
+      "description": "Prometheus rule states. No external notification destination is configured.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dr-tako-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 42,
+        "w": 24,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "ALERTS{alertstate=\"firing\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dr-tako-prometheus"
+          },
+          "editorMode": "code",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ]
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "sandbox",
+        "label": "Sandbox",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "dr-tako-prometheus"
+        },
+        "query": "label_values(dr_tako_sandbox_running, where)",
+        "includeAll": true,
+        "allValue": ".*",
+        "refresh": 2,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      }
+    ]
+  }
+}

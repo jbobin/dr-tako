@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Live check against real Docker Sandboxes, run by hand: python3 tests/live_smoke.py
 
-It uses a throwaway data folder (AGENTLAB_HOME), so your settings, database and sandboxes are not touched. It creates one
+It uses a throwaway data folder (DR_TAKO_HOME), so your settings, database and sandboxes are not touched. It creates one
 `shell` sandbox (no agent, no model) and removes it at the end. The first run downloads Docker's shell kit."""
 import json
 import os
@@ -13,14 +13,14 @@ import threading
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
-NAME = f"agent-lab-smoke-{int(time.time())}"
+NAME = f"dr-tako-smoke-{int(time.time())}"
 CLIENT = (ROOT / "tests" / "mcp_client.py").read_text(encoding="utf-8")
 
 def main():
     with tempfile.TemporaryDirectory() as temporary:
         home = Path(temporary).resolve() / "home"
-        os.environ["AGENTLAB_HOME"] = str(home)  # before the lab is imported
-        from agentlab import lab, paths, sandboxes, settings
+        os.environ["DR_TAKO_HOME"] = str(home)  # before the lab is imported
+        from dr_tako import lab, paths, sandboxes, settings
         if paths.HOME != home:
             raise SystemExit("The throwaway data folder is not in use; refusing to run.")
         home.mkdir(mode=0o700)  # not paths.prepare: it would copy an earlier version's data in

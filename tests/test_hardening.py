@@ -4,7 +4,7 @@ import io
 import unittest
 
 from test_lab import LabCase, Session, newest  # first: it puts the source folder on sys.path
-from agentlab import configure, lab, session, settings
+from dr_tako import configure, lab, session, settings
 
 def quiet(action):
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):

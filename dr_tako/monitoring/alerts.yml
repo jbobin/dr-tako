@@ -1,0 +1,45 @@
+groups:
+  - name: dr-tako-supervision
+    rules:
+      - alert: DrTakoExporterUnavailable
+        expr: up{job="dr-tako"} == 0
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Dr.Tako metrics are unavailable"
+      - alert: DrTakoDatabaseUnavailable
+        expr: dr_tako_database_available == 0
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Dr.Tako audit database cannot be read"
+      - alert: DrTakoApprovalWaiting
+        expr: dr_tako_pending_approvals > 0 and dr_tako_oldest_pending_seconds > (dr_tako_approval_ttl_seconds * 0.6)
+        for: 10s
+        labels:
+          severity: warning
+        annotations:
+          summary: "A pending approval is approaching expiry"
+          description: "Answer in the approvals window: dr-tako approve"
+      - alert: DrTakoPolicyErrors
+        expr: sum(increase(dr_tako_mcp_calls_total{result="denied_or_error"}[5m])) > 2
+        for: 10s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Repeated denied or erroneous MCP calls"
+      - alert: DrTakoPortPublished
+        expr: dr_tako_published_port{declared="false"} and (timestamp(dr_tako_published_port{declared="false"}) > time() - 15)
+        labels:
+          severity: warning
+        annotations:
+          summary: "A port on the host is published into the sandbox, and lab.json did not ask for it"
+      - alert: DrTakoNetworkCollectorStale
+        expr: time() - dr_tako_network_sample_timestamp_seconds > 60
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "The sandbox's ports and traffic are no longer being observed"
