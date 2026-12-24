@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from test_lab import LabCase, newest  # first: it puts the source folder on sys.path
-from agentlab import guided, lab, sandboxes, session, settings
+from agentlab import guided, lab, logo, sandboxes, session, settings
 
 HAS_TEXTUAL = bool(importlib.util.find_spec("textual"))
 if HAS_TEXTUAL:
@@ -73,6 +73,15 @@ class Guided(LabCase):
             session.start("claude", terminals=False, browser=False, monitoring=False)
         self.assertFalse(newest()["monitoring"])
         self.assertTrue(settings.load()["grafana"]["enabled"])
+
+    @unittest.skipUnless(HAS_TEXTUAL, "Textual is not installed")
+    def test_the_logo_is_the_two_pictures_and_fades_into_the_screen(self):
+        for rows, size in ((logo.LARGE, 36), (logo.SMALL, 16)):
+            self.assertEqual([len(row.split()) for row in rows], [size] * size)
+            self.assertEqual(len(tui_widgets.draw(rows).plain.split("\n")), size // 2)
+        self.assertEqual(tui_widgets.colour("ff000080", (0, 0, 0)), "#800000")
+        self.assertEqual(tui_widgets.colour("ff0000ff", (9, 9, 9)), "#ff0000")
+        self.assertIsNone(tui_widgets.colour(".", (0, 0, 0)))
 
     def test_requests_in_plain_words(self):
         said = guided.describe_request({"tool": "openalex__search_works", "args": {"query": "sparse coding"}})
