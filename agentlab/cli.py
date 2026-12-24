@@ -81,7 +81,10 @@ def parser():
     boxes = command(commands, "sandboxes", "List or delete the lab's sandboxes")
     verbs = boxes.add_subparsers(dest="action", metavar="action", required=True)
     command(verbs, "ls", "List them and say which settings use each")
-    command(verbs, "rm", "Delete some, with the work inside them").add_argument("names", nargs="+", metavar="name")
+    delete = command(verbs, "rm", "Delete some, with the work inside them")
+    delete.add_argument("names", nargs="+", metavar="name")
+    delete.add_argument("--discard", action="store_true",
+                        help="also delete a clone that has changes not committed; its commits are still fetched")
     command(verbs, "prune", "Delete the ones no session and no settings use any more").add_argument(
         "--yes", action="store_true", help="do not ask")
     command(commands, "uninstall", "Remove the lab's sandboxes, volumes and sbx providers").add_argument(
@@ -142,7 +145,7 @@ def dispatch(args):
         elif args.action == "prune":
             session.prune(args.yes)
         else:
-            session.remove_named(args.names)
+            session.remove_named(args.names, args.discard)
     elif name == "uninstall":
         session.uninstall(args.yes)
     elif name == "setup":

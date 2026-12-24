@@ -45,6 +45,7 @@ class Fake:
         self.calls, self.states, self.settings, self.fail_create = [], {}, {}, None
         self.rules, self.refs, self.fail_fetch = [], [], False
         self.mounts, self.added, self.ports = {}, {}, {}  # per sandbox, shaped as sbx reports them
+        self.work = {}  # what git says inside a sandbox, by subcommand
 
     def cli(self, *args, **kwargs):
         self.calls.append(args)
@@ -52,6 +53,10 @@ class Fake:
             return result(self.settings.get(args[3], ""))
         if args[1:3] == ("settings", "set"):
             self.settings[args[3]] = args[4]
+        if args[:2] == ("sbx", "exec"):
+            self.states[args[2]] = "running"
+            if args[3:4] == ("git",):
+                return result(self.work.get(args[6], {"rev-parse": "abc", "for-each-ref": "x"}.get(args[6], "")))
         if args[:2] == ("sbx", "create"):
             if args[2] == self.fail_create:
                 raise ValueError("boom")

@@ -18,11 +18,17 @@ def apply_live(document):
     with session.lab_lock():  # it rewrites session records, which a start or a stop also writes
         return _apply_live(document)
 
-def _apply_live(document):
-    """Apply what can change while running: permissions now, Grafana if it is up."""
+def _apply_policy(document):
     with lab.database() as c:
         policy_revision, _ = lab.current_policy(c)
     lab.update_policy(document["policy"], policy_revision)
+
+def _apply_live(document):
+    """Apply what can change while running: permissions now, Grafana if it is up."""
+    _apply_policy(document)
+    return _apply_grafana(document)
+
+def _apply_grafana(document):
     watched, grafana = [m for m in session.sessions() if m["monitoring"]], document["grafana"]
     if watched and grafana["enabled"] and any(grafana != m["grafana"] for m in watched):
         session.monitoring_up(grafana)
@@ -30,6 +36,26 @@ def _apply_live(document):
             session.save_manifest({**manifest, "grafana": grafana})
         return ["Permissions and Grafana applied."]
     return ["Permissions applied."]
+
+def commit(document, expected):
+    """Save lab.json and apply it, if it is still the one of revision `expected`. Returns what was done."""
+    with session.lab_lock():
+        return _commit(document, expected)
+
+def _commit(document, expected):
+    if settings.revision(settings.load()) != expected:
+        raise ValueError("lab.json changed meanwhile. Nothing saved: try again.")
+    previous = settings.PATH.read_text(encoding="utf-8")
+    settings.save(document)
+    try:
+        _apply_policy(document)
+    except Exception as error:
+        paths.write_atomic(settings.PATH, previous)
+        raise ValueError(f"The permissions could not be applied: {error}. Nothing saved.") from None
+    try:
+        return _apply_grafana(document)
+    except Exception as error:  # the permissions already apply, so the file stays
+        return [f"Permissions applied. Grafana could not be updated: {error}"]
 
 def record(actor, action, detail):
     with lab.database() as c:
@@ -43,6 +69,11 @@ def apply():
         print(line)
     print("Sandbox and server changes take effect at the next start.")
 
+def show(change, mark):
+    print(f"  {mark}{change['path']}: {json.dumps(change['old'])} -> {json.dumps(change['new'])}")
+    if change["leaves"]:
+        print("         Your prompts and project data would be sent outside this computer.")
+
 def ask(request, backend, confirm=input):
     """Show the assistant's proposal and save it only on an explicit yes."""
     current = settings.load()
@@ -52,16 +83,13 @@ def ask(request, backend, confirm=input):
         print("The assistant proposed no change.")
         return False
     for change in result["changes"]:
-        mark = "ACCESS " if change["sensitive"] else "       "
-        print(f"  {mark}{change['path']}: {json.dumps(change['old'])} -> {json.dumps(change['new'])}")
+        show(change, "ACCESS " if change["sensitive"] else "       ")
     if confirm("Apply these changes? [y/N] ").strip().lower() != "y":
         print("Nothing saved.")
         return False
-    if settings.revision(settings.load()) != settings.revision(current):
-        raise ValueError("lab.json changed while you were deciding. Ask again.")
-    settings.save(result["config"])
+    lines = commit(result["config"], settings.revision(current))
     record("supervisor", "config_applied", {"changes": result["changes"]})
-    for line in apply_live(result["config"]):
+    for line in lines:
         print("Saved. " + line)
     if any(change["path"].startswith("sandboxes.") for change in result["changes"]):
         print("Sandbox changes take effect at the next start.")
@@ -102,11 +130,11 @@ def accept(old, new, confirm):
     chosen = []
     if ordinary:
         for c in ordinary:
-            print(f"         {c['path']}: {json.dumps(c['old'])} -> {json.dumps(c['new'])}")
+            show(c, "       ")
         if confirm("Apply these changes? [y/N] ").strip().lower() == "y":
             chosen += ordinary
     for c in (c for c in changes if c["sensitive"]):
-        print(f"  ACCESS {c['path']}: {json.dumps(c['old'])} -> {json.dumps(c['new'])}")
+        show(c, "ACCESS ")
         if confirm("Allow this one? [y/N] ").strip().lower() == "y":
             chosen.append(c)
     result = copy.deepcopy(old)
@@ -191,15 +219,13 @@ def chat(backend="local", project=None, ask=input, confirm=input):
         return False
     if project:
         result = propose_project(result, [], lab_document)  # re-validated as it will be used
-        if settings.load_project(project) != current:
-            raise ValueError("The project settings changed while you were deciding. Run it again.")
-        print(f"Saved {settings.save_project(project, result)}. It applies to a new sandbox at the next `agentlab run` here.")
+        with session.lab_lock():
+            if settings.load_project(project) != current:
+                raise ValueError("The project settings changed while you were deciding. Run it again.")
+            saved = settings.save_project(project, result)
+        print(f"Saved {saved}. It applies to a new sandbox at the next `agentlab run` here.")
     else:
-        settings.validate(result)
-        if settings.revision(settings.load()) != settings.revision(current):
-            raise ValueError("lab.json changed while you were deciding. Run it again.")
-        settings.save(result)
-        for line in apply_live(result):
+        for line in commit(result, settings.revision(current)):
             print("Saved. " + line)
         if any(c["path"].startswith("sandboxes.") for c in chosen):
             print("Sandbox changes take effect at the next start, in a new sandbox.")
@@ -314,9 +340,10 @@ def check_project(folder, text):
 
 def save_project_edit(folder, original, document):
     """Save what `check_project` accepted, unless the file changed since `original` was read."""
-    if settings.load_project(folder) != original:
-        raise ValueError("The project settings changed while you were editing. Close and open the editor again.")
-    path = settings.save_project(folder, document)
+    with session.lab_lock():
+        if settings.load_project(folder) != original:
+            raise ValueError("The project settings changed while you were editing. Close and open the editor again.")
+        path = settings.save_project(folder, document)
     record("supervisor", "config_applied", {"changes": settings.diff(original, document), "scope": "project"})
     return path
 
@@ -353,6 +380,7 @@ def write_secret(name, line):
 
 def server_tool_names(name, server):
     """Ask a server what it offers. A command server is run on your computer to do so: confirm that first."""
+    check_server_code(name, server, [*configured_folders(settings.load()), *shared_with_running()])
     pool = gateway.Pool({name: server})
     try:
         offered = pool.use(name, lambda upstream: upstream.tools())
@@ -369,6 +397,24 @@ def shared_with_running():
             found += [entry.rsplit(":", 1)[0] for entry in [*record_["box"]["folders"], *added]]
     return found
 
+def configured_folders(document):
+    """Every folder lab.json or a project's settings file shares."""
+    boxes = list(document["sandboxes"].values())
+    for path in sorted((paths.HOME / "projects").glob("*.json")):
+        try:
+            project = json.loads(path.read_text(encoding="utf-8"))
+            boxes += [project.get("defaults", {}), *project.get("sandboxes", {}).values()]
+        except (OSError, ValueError, AttributeError):
+            continue  # not a file `run` would accept either
+    return [entry.rsplit(":", 1)[0] for box in boxes for entry in box.get("folders", [])]
+
+def check_server_code(name, server, folders):
+    """A server runs on your computer: its code must not be where an agent can reach it."""
+    for code in settings.server_paths({name: server}):
+        for folder in folders:
+            if settings.inside(code, Path(folder)) or settings.inside(Path(folder), code):
+                raise ValueError(f"The server's code overlaps {folder}, which an agent can see.")
+
 def change_server(name, server, modes, expected):
     """Add, replace (with `modes`, {tool: mode}) or remove (server None) one server, and apply it to what runs.
     Returns notes on what could not be reloaded."""
@@ -381,21 +427,17 @@ def change_server(name, server, modes, expected):
         if server is None:
             document["servers"].pop(name, None)
         else:
-            for code in settings.server_paths({name: server}):
-                for folder in shared_with_running():
-                    if settings.inside(code, Path(folder)) or settings.inside(Path(folder), code):
-                        raise ValueError(f"The server's code overlaps {folder}, which a running agent can see.")
+            check_server_code(name, server, shared_with_running())
             document["servers"][name] = server
             policy["tools"].update({f"{name}__{tool}": mode for tool, mode in modes.items()})
         for overrides in policy["agents"].values():
             for mode, names in overrides.items():
                 overrides[mode] = [tool for tool in names if tool in policy["tools"]]
-        settings.save(document)
+        applied = _commit(document, expected)  # the lock is already held
         lab.cancel_server(name)
         record("supervisor", "config_applied", {"server": name, "removed": server is None,
                                                 "tools": modes or {}, "definition": server})
-        _apply_live(document)  # the lock is already held
-        notes, states = [], sandboxes.states()
+        notes, states = [line for line in applied if "could not" in line], sandboxes.states()
         for sandbox in sorted(session.sandbox_names(session.sessions())):
             if states.get(sandbox) == "running":
                 try:

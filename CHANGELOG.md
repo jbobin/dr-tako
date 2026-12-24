@@ -27,6 +27,11 @@
 - CeCILL 2.1 license, test workflow.
 
 ### Fixed
+- A clone with changes not committed, stashes or loose commits is no longer deleted; `sandboxes rm --discard` does.
+- `attach` is refused for a session that is stopping or half started, and `grant folder` says to open the agent first.
+- Settings are saved only if unchanged since they were read, and put back if the permissions cannot be applied.
+- A tool server in a folder an agent can see is refused before it is run.
+- Moving an agent to a hosted or cloud model is shown as an access change.
 - A sandbox with more access than its settings (folders, ports, hosts) is no longer reused; `run` says what is extra.
 - A sandbox whose creation was interrupted is made again, and an interrupted start shows as such.
 - `sandboxes ls` shows each sandbox's image; `run` and `doctor` warn about global `sbx` allow rules.

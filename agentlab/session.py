@@ -407,6 +407,9 @@ def grant(kind, value, session_id=None, folder=None, keep=False):
     with lab_lock():
         manifest = session_for(session_id, folder)
         record, project = manifest["resources"][0], manifest.get("project")
+        if kind == "folder" and sandboxes.states().get(record["name"]) != "running":
+            raise ValueError(f"A folder can only be added to a running sandbox. Open the agent first "
+                             f"(`agentlab attach {record['agent']}`), then add it.")
         if keep and not project:
             raise ValueError("This session has no project folder to keep it for.")
         granted = manifest.setdefault("grants", [])
@@ -460,15 +463,20 @@ def approvals_here(manifest, notify=True):
 
 def attach(agent, session_id=None, folder=None):
     """Open the running agent: of the given session, else of the only one, else of the one in this folder."""
-    found = [(manifest, r) for manifest in sessions() for r in manifest["resources"]
-             if r["agent"] == agent and session_id in (None, manifest["id"])]
-    if len(found) > 1:
-        found = [(manifest, r) for manifest, r in found if manifest.get("project") == folder]
-        if len(found) != 1:
-            raise ValueError(f"Several {agent} sessions are running. Run this from the project's folder.")
-    if not found:
-        raise ValueError(f"No running session includes {agent}.")
-    record = found[0][1]
+    with lab_lock():  # not while a start or a stop is changing things
+        found = [(manifest, r) for manifest in sessions() for r in manifest["resources"]
+                 if r["agent"] == agent and session_id in (None, manifest["id"])]
+        if len(found) > 1:
+            found = [(manifest, r) for manifest, r in found if manifest.get("project") == folder]
+            if len(found) != 1:
+                raise ValueError(f"Several {agent} sessions are running. Run this from the project's folder.")
+        if not found:
+            raise ValueError(f"No running session includes {agent}.")
+        manifest, record = found[0]
+        if manifest.get("stopping") or manifest.get("state") == "stopping":
+            raise ValueError("This session is stopping. Run `agentlab stop` to finish, then `agentlab run`.")
+        if manifest.get("state") == "creating":  # the lock is free, so nothing is creating it any more
+            raise ValueError("Starting this session was interrupted. Run `agentlab stop`, then `agentlab run`.")
     if lab.halted():
         raise ValueError("Lab halted.")
     lab.runtime_event("native_attached", {"session": record["name"], "profile": agent, **record["box"]})
@@ -536,16 +544,51 @@ def clone_of(name, origin):
     same = sandboxes.resource_name(origin["agent"], box) == name
     return first.rsplit(":", 1)[0] if same and first.endswith(":clone") else None
 
-def keep_unfetched_clones(names):
-    """Fetch the commits of clones about to be deleted. Returns (names safe to delete, names kept)."""
+def unsaved_work(name, repository):
+    """What deleting this clone's sandbox would lose besides what a fetch brings, or None. Files that Git ignores
+    and other worktrees are not looked at."""
+    def git(*args, check=True):
+        return sandboxes.cli("sbx", "exec", name, "git", "-C", repository, *args, capture=True, check=check,
+                             timeout=120)
+    try:
+        if name not in sandboxes.states():
+            return None
+        sandboxes.cli("sbx", "exec", name, "true", capture=True, timeout=120)  # starting it prints: not git's answer
+        found = []
+        changed = git("status", "--porcelain=v1", "--untracked-files=normal").stdout.splitlines()
+        if changed:
+            found.append(f"{len(changed)} changed or new file(s)")
+        if git("stash", "list").stdout.strip():
+            found.append("stashed changes")
+        if (git("rev-parse", "-q", "--verify", "HEAD", check=False).returncode == 0
+                and not git("for-each-ref", "--count=1", "--contains", "HEAD",
+                            "refs/heads", "refs/remotes").stdout.strip()):
+            found.append("commits on no branch")
+    except Exception as error:
+        print(f"Could not look for unsaved work in {name}: {error}", file=sys.stderr)
+        return "work that could not be checked"
+    return ", ".join(found) or None
+
+def kept_message(name, reason):
+    if reason is None:
+        return (f"kept {name}: its clone's commits could not be fetched. To discard them: "
+                f"sbx rm --force {name}, then `agentlab sandboxes rm {name}`")
+    return (f"kept {name}: its clone has {reason}. To keep it, run the agent there again and commit; "
+            f"to delete it anyway: agentlab sandboxes rm --discard {name}")
+
+def keep_unfetched_clones(names, discard=False):
+    """Fetch the commits of clones about to be deleted, and look for work a fetch would not bring unless `discard`.
+    Returns (names safe to delete, the message for each one kept)."""
     made, safe, kept = origins(), [], []
     for name in names:
         repository = clone_of(name, made.get(name))
         if repository:
             record = {"name": name, "box": {"folders": [f"{repository}:clone"]}}
-            if fetch_clones({"resources": [record]}):
-                sandboxes.cli("sbx", "stop", name, check=False, capture=True, timeout=180)  # fetching started it
-                kept.append(name)
+            failed = fetch_clones({"resources": [record]})
+            reason = None if failed or discard else unsaved_work(name, repository)
+            if failed or reason:
+                sandboxes.cli("sbx", "stop", name, check=False, capture=True, timeout=180)  # looking started it
+                kept.append(kept_message(name, reason))
                 continue
         safe.append(name)
     return safe, kept
@@ -573,8 +616,7 @@ def prune(yes=False):
         safe, kept = keep_unfetched_clones(list(old))
         errors = []
         remove_sandboxes(errors, safe)
-        for name in kept:
-            errors.append(f"kept {name}: its clone's commits could not be fetched")
+        errors.extend(kept)
         print("\n".join(errors) or f"Removed {len(safe)} sandbox(es).")
         if errors:
             sys.exit(1)
@@ -602,7 +644,7 @@ def uninstall(yes=False):
     with lab_lock():
         safe, kept = keep_unfetched_clones(known_sandboxes())
         remove_sandboxes(errors, safe)
-        errors.extend(f"kept {name}: its clone's commits could not be fetched" for name in kept)
+        errors.extend(kept)
         try:
             compose_runner(settings.load()["grafana"])("down", "--volumes", timeout=300)
         except (ValueError, OSError, subprocess.SubprocessError) as error:
@@ -620,7 +662,7 @@ def uninstall(yes=False):
     if errors:
         sys.exit(1)
 
-def remove_named(names):
+def remove_named(names, discard=False):
     """Delete some of the lab's sandboxes, never any other, after fetching the commits of clones."""
     with lab_lock():
         known = known_sandboxes()
@@ -630,11 +672,10 @@ def remove_named(names):
         busy = sandbox_names(sessions()) & set(names)
         if busy:
             raise ValueError(f"In use by a running session: {', '.join(busy)}. Run `agentlab stop` first.")
-        safe, kept = keep_unfetched_clones(names)
+        safe, kept = keep_unfetched_clones(names, discard)
         errors = []
         remove_sandboxes(errors, safe)
-        errors.extend(f"kept {name}: its clone's commits could not be fetched. To discard them: "
-                      f"sbx rm --force {name}, then `agentlab sandboxes rm {name}` again." for name in kept)
+        errors.extend(kept)
         print("\n".join(errors) or f"Removed {len(safe)} sandbox(es).")
         if errors:
             sys.exit(1)
@@ -669,7 +710,7 @@ def stop(remove=False, everything=False, folder=None, session_id=None):
                 safe, kept = keep_unfetched_clones(known_sandboxes())
                 errors = []
                 remove_sandboxes(errors, safe)
-                errors.extend(f"kept {name}: its clone's commits could not be fetched" for name in kept)
+                errors.extend(kept)
                 print("\n".join(errors) or "Removed the lab's sandboxes.")
                 if errors:
                     raise ValueError("Some sandboxes were not removed.")
@@ -690,7 +731,7 @@ def stop(remove=False, everything=False, folder=None, session_id=None):
             safe, kept = keep_unfetched_clones([n for n in known_sandboxes() if n not in sandbox_names(sessions())])
             errors = []
             remove_sandboxes(errors, safe)
-            errors.extend(f"kept {name}: its clone's commits could not be fetched" for name in kept)
+            errors.extend(kept)
             print("\n".join(errors), end="" if not errors else "\n")
             incomplete += errors
         if incomplete:
@@ -766,6 +807,14 @@ def _stop(manifest, remove=False, incomplete=None):
                 (lab.STATE / "network" / f"{name}.json").unlink(missing_ok=True)
     step("stop network collector", end_netwatch)
     unfetched = step("fetch clones", lambda: fetch_clones(manifest)) or []
+    unsaved = {}
+    for record in manifest["resources"] if remove else []:  # before the sandbox is stopped
+        first = (record["box"]["folders"] or [""])[0]
+        if first.endswith(":clone") and record["name"] not in unfetched:
+            reason = step(f"look for unsaved work in {record['name']}",
+                          lambda: unsaved_work(record["name"], first.rsplit(":", 1)[0]))
+            if reason:
+                unsaved[record["name"]] = reason
     # sbx would keep added folders and websites on the sandbox, so they are taken back with the session.
     for entry in list(manifest.get("grants", [])):
         step(f"remove {entry['value']}", lambda entry=entry: take_back(manifest, entry))
@@ -788,8 +837,9 @@ def _stop(manifest, remove=False, incomplete=None):
         grafana_down = step("stop Grafana", lambda: compose("down")) is not None
     for name in unfetched:
         errors.append(f"kept {name}: its clone's commits could not be fetched; fetch them, then `agentlab sandboxes rm {name}`")
+    errors.extend(kept_message(name, reason) for name, reason in unsaved.items())
     if remove and not still_running:
-        step("remove sandboxes", lambda: remove_sandboxes(errors, [n for n in names if n not in unfetched]))
+        step("remove sandboxes", lambda: remove_sandboxes(errors, [n for n in names if n not in unfetched and n not in unsaved]))
     for name in names:
         (RUN / f"attach-{name}.command").unlink(missing_ok=True)
     if remove and not set(names) & set(known_sandboxes()):

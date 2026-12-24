@@ -127,6 +127,10 @@ agentlab attach opencode   # the agent you started
 
 **What stop does:** fetches the commits of a `--clone` session into your repository (the host's remote exists only while the sandbox runs), halts tool calls (or, with other sessions running, cancels this one's requests), stops the sandbox, collects the log, and stops Grafana after the last session. Sandboxes and Grafana data are kept. If Grafana's files cannot be prepared, `stop` still reads and shuts down its containers, by their Compose project name. If something cannot be stopped, it says so and exits with an error; run `agentlab stop` again. It also exits with an error if an added access could not be removed, or if `--remove` had to keep a sandbox.
 
+**Before a clone is deleted** (`stop --remove`, `sandboxes rm` and `prune`, `uninstall`), its commits are fetched, and the sandbox is kept if it still has changed or new files, stashes or commits on no branch, or cannot be asked. `agentlab sandboxes rm --discard <name>` deletes it anyway. Files that Git ignores, other worktrees and files outside the clone are not looked at.
+
+`attach` opens a running session only, not one that is stopping or whose start was interrupted.
+
 ### When a sandbox is reused
 
 A sandbox's name is derived from the data folder and that agent's settings, including the shared folders, so each project has its own. The same settings reuse the same sandbox and its contents. Changing any setting, or using another `AGENTLAB_HOME`, creates a **new** sandbox, which asks the model question again. Old ones remain until you delete them: `agentlab sandboxes ls` lists them, `agentlab sandboxes rm <name>` deletes one, `agentlab sandboxes prune` deletes every one that no session and no settings use any more (it asks first; `--yes` skips the question), and `agentlab stop --all --remove` deletes all. Before deleting a sandbox that has a clone, each of these fetches its commits, and keeps it if that fails; to discard them on purpose, run `sbx rm --force <name>`, then `agentlab sandboxes rm <name>`. For a sandbox made by an earlier version from a `:clone` setting that has changed since, the clone cannot be traced: fetch from it yourself before deleting it.
@@ -302,13 +306,14 @@ Two entries may not overlap in a way that defeats one of them: a read-only folde
 the running sandbox. The addition is recorded in the session, not in the sandbox's settings, so the sandbox keeps its
 name. It goes through the same checks as `folders` and `egress`; in addition, a clone, a folder that overlaps one the
 sandbox has, and a host that a deny rule covers are refused. `sbx` itself keeps mounts and rules across a stop, so
-`agentlab stop` takes each one back and keeps the session open until it has. They appear in Grafana, the audit log and
+`agentlab stop` takes each one back and keeps the session open until it has.
+A folder can be added only while the sandbox runs, so open the agent first. They appear in Grafana, the audit log and
 the session log. `--keep` also writes the entry to the project file. If you stop a sandbox with `sbx stop` instead,
 it still has them until `agentlab stop`.
 
 ## 7. Gateway servers
 
-The gateway puts any stdio MCP server under the lab's policy, approval and audit.
+The gateway puts any stdio MCP server under the lab's policy, approval and audit. A server whose code is in a folder an agent can see is refused, before it is run to list its tools.
 
 > **Gateway servers run on your computer with your permissions, outside the sandbox.** An allowed or approved tool can do whatever that server can. Add only servers you trust.
 
@@ -348,6 +353,8 @@ It prints each change, marking those that alter access with `ACCESS`, and **save
 |---|---|
 | Local model (default) | llama.cpp on your computer (not Ollama) |
 | `--claude` | Anthropic, through your `claude` login, with all tools disabled |
+
+A change of engine or model that would send prompts and project data outside this computer (a hosted engine, the gateway, a `:cloud` model) counts as an access change, and is said to be one. `ask`, `config chat` and `setup` save only if `lab.json` has not changed since they read it, and put it back if the permissions cannot be applied.
 
 `agentlab config ask` cannot see or set server commands, folder paths, images or ports. Proposals are recorded in the audit log, whether or not you accept them.
 

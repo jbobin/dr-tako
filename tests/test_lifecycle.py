@@ -1,11 +1,13 @@
 """A sandbox is used again only as the settings describe it, and an interrupted operation can be finished."""
 import contextlib
 import io
+import json
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
 from test_lab import Session, newest, result  # first: it puts the source folder on sys.path
-from agentlab import images, reconcile, sandboxes, session, settings
+from agentlab import configure, images, lab, reconcile, sandboxes, session, settings
 
 def quiet(action):
     with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
@@ -135,6 +137,118 @@ class Lifecycle(Session):
                 row, = session.sandbox_rows()
                 self.assertEqual((row["name"], row["image"]), (name, expected))
 
+class Gaps(Lifecycle):
+    """Nothing unsaved is deleted, nothing runs or changes that should not."""
+    def clone(self):
+        repository = self.tmp / "repo"
+        (repository / ".git").mkdir(parents=True)
+        self.document["sandboxes"]["claude"]["folders"] = [f"{repository.resolve()}:clone"]
+        settings.save(self.document)
+
+    def test_unsaved_work_in_a_clone_keeps_its_sandbox(self):
+        for work, reason in (({"status": " M a\n?? b\n"}, "2 changed or new file(s)"),
+                             ({"stash": "stash@{0}: WIP"}, "stashed changes"),
+                             ({"for-each-ref": ""}, "commits on no branch")):
+            with self.subTest(reason):
+                self.setUp()
+                self.clone()
+                name = self.run_stop()
+                self.fake.work = work
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+                    session.remove_named([name])
+                self.assertIn(reason, out.getvalue())
+                self.assertIn(f"sandboxes rm --discard {name}", out.getvalue())
+                self.assertIn(name, self.fake.states)
+                quiet(lambda: session.remove_named([name], discard=True))
+                self.assertNotIn(name, self.fake.states)
+
+    def test_a_clean_clone_is_deleted(self):
+        self.clone()
+        name = self.run_stop()
+        quiet(lambda: session.remove_named([name]))
+        self.assertNotIn(name, self.fake.states)
+
+    def test_stop_and_remove_keeps_unsaved_work(self):
+        self.clone()
+        self.again()
+        name = newest()["resources"][0]["name"]
+        self.fake.work = {"status": "?? b\n"}
+        for everything in (False, True):
+            if everything:
+                self.again()
+            with self.assertRaises(ValueError), contextlib.redirect_stderr(io.StringIO()):
+                quiet(lambda: session.stop(remove=True, everything=everything))
+            self.assertIn(name, self.fake.states)
+            self.assertEqual(self.fake.states[name], "stopped")
+
+    def test_a_clone_that_cannot_be_asked_is_kept(self):
+        self.clone()
+        name = self.run_stop()
+        plain = self.fake.cli
+        def silent(*args, **kwargs):
+            if args[3:4] == ("git",):
+                raise ValueError("no answer")
+            return plain(*args, **kwargs)
+        with patch.object(sandboxes, "cli", silent), self.assertRaises(SystemExit):
+            quiet(lambda: session.remove_named([name]))
+        self.assertIn(name, self.fake.states)
+
+    def test_attach_only_to_a_running_session(self):
+        self.again()
+        for change in ({"stopping": True, "state": "stopping"}, {"state": "creating"}):
+            session.save_manifest({**newest(), "stopping": False, **change})
+            with patch.object(sandboxes, "attach") as attach, self.assertRaisesRegex(ValueError, "agentlab stop"):
+                session.attach("claude")
+            attach.assert_not_called()
+
+    def test_a_folder_is_added_to_a_running_sandbox_only(self):
+        self.again()
+        self.fake.states[newest()["resources"][0]["name"]] = "stopped"
+        (self.tmp / "more").mkdir()
+        with self.assertRaisesRegex(ValueError, "agentlab attach claude"):
+            session.grant("folder", f"{self.tmp / 'more'}:ro")
+        self.assertEqual(newest().get("grants", []), [])
+
+    def test_settings_are_not_half_applied(self):
+        before, expected = settings.PATH.read_text(), settings.revision(settings.load())
+        changed = settings.load()
+        changed["policy"]["approval_ttl_seconds"] += 1
+        with patch.object(lab, "update_policy", side_effect=OSError("disk")), \
+                self.assertRaisesRegex(ValueError, "Nothing saved"):
+            configure.commit(changed, expected)
+        self.assertEqual(settings.PATH.read_text(), before)
+        with self.assertRaisesRegex(ValueError, "changed meanwhile"):
+            configure.commit(changed, "another")
+        self.assertEqual(settings.PATH.read_text(), before)
+        self.assertEqual(configure.commit(changed, expected), ["Permissions applied."])
+        self.assertEqual(settings.load()["policy"]["approval_ttl_seconds"], changed["policy"]["approval_ttl_seconds"])
+
+    def test_a_server_is_not_run_from_a_folder_an_agent_can_see(self):
+        script = Path(self.shared) / "server.py"
+        script.write_text("")
+        server = {"command": ["python3", str(script)]}
+        elsewhere = settings.load_project(str(self.tmp / "other"))
+        for where in ("lab.json", "a project file"):
+            with self.subTest(where), patch.object(configure.gateway, "Pool") as pool:
+                with self.assertRaisesRegex(ValueError, "overlaps"):
+                    configure.server_tool_names("mine", server)
+                pool.assert_not_called()
+            document = settings.load()
+            document["sandboxes"]["claude"]["folders"] = []
+            settings.save(document)
+            settings.save_project(str(self.tmp / "other"), {**elsewhere, "defaults": {"folders": [f"{self.shared}:ro"]}})
+
+    def test_leaving_this_computer_is_an_access_change(self):
+        old = {"sandboxes": {"claude": {"engine": "llamacpp", "model": "small"}}}
+        for field, value, expected in (("engine", "anthropic", True), ("engine", "gateway", True),
+                                       ("engine", "ollama", False), ("model", "big:cloud", True),
+                                       ("model", "gpt-oss:120b-cloud", True), ("model", "other", False)):
+            new = json.loads(json.dumps(old))
+            new["sandboxes"]["claude"][field] = value
+            change, = settings.diff(old, new)
+            self.assertEqual((change["sensitive"], change["leaves"]), (expected, expected), value)
+
 def load_tests(loader, tests, pattern):
     # Session's own tests already run in test_lab.
-    return unittest.TestSuite(Lifecycle(n) for n in vars(Lifecycle) if n.startswith("test_"))
+    return unittest.TestSuite(case(n) for case in (Lifecycle, Gaps) for n in vars(case) if n.startswith("test_"))

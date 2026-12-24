@@ -298,7 +298,7 @@ git log --oneline HEAD..refs/sandboxes/<sandbox>/main     # printed by stop; rev
 ```
 
 - The commits arrive as `refs/sandboxes/<sandbox>/<branch>`. Nothing is merged or checked out for you. What the agent committed is untrusted: read it before you run it, including scripts, hooks and build files.
-- Uncommitted work inside the sandbox is not fetched. Tell the agent to commit.
+- Uncommitted work inside the sandbox is not fetched. Tell the agent to commit. Deleting the sandbox is refused while there is any; `agentlab sandboxes rm --discard <name>` deletes it anyway. Files that Git ignores are not protected.
 - `sbx` gives the host a remote `sandbox-<name>` **only while the sandbox runs**. So `stop` fetches first, starting the sandbox if it had stopped, and `stop --remove` never deletes a clone whose commits could not be fetched.
 - To make it the default for a project, put `"folders": ["/path/to/project:clone"]` in that project's file (`agentlab project`). A plain `agentlab run` there then clones; `--rw` or `--ro` share the folder itself instead. The clone must be the first folder, and only one is allowed.
 
@@ -575,6 +575,6 @@ Limits: no request contents or URLs, and no byte count per destination. Bytes an
 
 ## Sandboxes and data
 
-`agentlab sandboxes ls` lists the lab's sandboxes, which settings use each and whether its image is the current one; `agentlab sandboxes rm <name>` deletes one, with the work inside it (commits of a clone are fetched first); `agentlab sandboxes prune` deletes all the ones nothing uses any more, after asking. `agentlab uninstall` removes everything the lab put on your computer except your data folder; see the [reference](DOCUMENTATION.md#13-uninstalling).
+`agentlab sandboxes ls` lists the lab's sandboxes, which settings use each and whether its image is the current one; `agentlab sandboxes rm <name>` deletes one, with the work inside it (commits of a clone are fetched first, and one with changes not committed is kept unless you add `--discard`); `agentlab sandboxes prune` deletes all the ones nothing uses any more, after asking. `agentlab uninstall` removes everything the lab put on your computer except your data folder; see the [reference](DOCUMENTATION.md#13-uninstalling).
 
 An earlier copy of the lab kept its data in the source folder. The first command copies it to `~/.agentlab/` and leaves the originals. Its sandboxes are not reused.

@@ -470,7 +470,15 @@ def sensitive(path):
     """Settings that change what an agent can reach or do."""
     return path.startswith(("policy.", "servers.", "gateway")) or path.endswith((".egress", ".folders", ".block", ".kit_hosts", ".host_services", ".image", ".ports"))
 
+def leaves_computer(path, value):
+    """Would this value of an engine or a model send what the agent reads to someone else?"""
+    if path.endswith(".engine"):
+        return value not in (None, *LOCAL_ENGINES)
+    return path.endswith(".model") and isinstance(value, str) and value.endswith((":cloud", "-cloud"))
+
 def diff(old, new):
     before, after = leaves(old), leaves(new)
-    return [{"path": path, "old": before.get(path), "new": after.get(path), "sensitive": sensitive(path)}
+    return [{"path": path, "old": before.get(path), "new": after.get(path),
+             "sensitive": sensitive(path) or leaves_computer(path, after.get(path)),
+             "leaves": leaves_computer(path, after.get(path))}
             for path in {**before, **after} if json.dumps(before.get(path)) != json.dumps(after.get(path))]
