@@ -20,6 +20,9 @@ def choices():
 def apply(document, picked):
     for agent, (engine, model) in picked.items():
         local = engine in settings.LOCAL_ENGINES
+        box = document["sandboxes"][agent]
+        if agent in settings.OWN_MODEL_AGENTS and box.get("engine") == "builtin" and engine != "builtin":
+            box["kit_hosts"] = "block"  # what its own models needed open is not needed by another
         document["sandboxes"][agent].update(engine=engine, model=model,
                                             host_services=[settings.MODEL_SERVICE] if local else [])
 
