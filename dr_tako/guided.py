@@ -22,8 +22,8 @@ TASKS = {
     "research": ("Research", "Search and analyse with approved tools. No folder of yours.", "none"),
     "look": ("Look at my project", "The assistant can read one folder you choose, and cannot change it.", "ro"),
 }
-ACCOUNTS = (("My Claude account (not yet tested with Dr.Tako)", "claude", "anthropic"),
-            ("My ChatGPT account (not yet tested with Dr.Tako)", "codex", "openai"),
+ACCOUNTS = (("My Claude account", "claude", "anthropic"),
+            ("My ChatGPT account", "codex", "openai"),
             ("My organisation's AI gateway", "opencode", "gateway"))
 ASSISTANTS = {"claude": "Claude Code", "codex": "Codex", "opencode": "OpenCode"}
 SAMPLE = {
