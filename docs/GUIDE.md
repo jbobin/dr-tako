@@ -1,4 +1,4 @@
-# Agent Lab guide
+# Dr.Tako guide
 
 How to do each task. Installing is in the [README](../README.md); every command and setting is in the
 [reference](DOCUMENTATION.md).
@@ -17,13 +17,13 @@ How to do each task. Installing is in the [README](../README.md); every command 
 
 ## Start here: the guided mode
 
-Run `agentlab` and choose **Guided** (it needs `pip install '.[tui]'`). Four steps:
+Run `dr-tako` and choose **Guided** (it needs `pip install '.[tui]'`). Four steps:
 
 1. **Is everything ready?** Each missing requirement says what to do. **Check again** afterwards.
 2. **Which AI?** A model on your computer, or your Claude or ChatGPT account.
 3. **What do you want to do?**
-   - *Try it safely:* a sample project in `~/AgentLab/demo`.
-   - *Research:* no folder of yours, only `~/AgentLab/research` for its notes.
+   - *Try it safely:* a sample project in `~/Dr-Tako/demo`.
+   - *Research:* no folder of yours, only `~/Dr-Tako/research` for its notes.
    - *Look at my project:* one folder you pick, read only.
 4. **What it will be able to do:** which files it sees, where your text goes, which websites and tools. Then **Start**.
 
@@ -59,7 +59,7 @@ waiting question takes the list's place until you answer it.
 
 ## The full-screen interface
 
-Run `agentlab` and choose **Expert**, or press `v` on a guided screen. Without Textual or a terminal you get the help
+Run `dr-tako` and choose **Expert**, or press `v` on a guided screen. Without Textual or a terminal you get the help
 text. Every command still works while it is open.
 
 | Key | Does |
@@ -88,7 +88,7 @@ rings the bell and sends a notification.
 
 - **Folders and websites** apply at once and are removed when the session stops. Tick *Keep for this project* to also
   save one in the settings: the next start then makes a new sandbox with it. From a terminal:
-  `agentlab grant folder /path:ro`, `agentlab grant host pypi.org:443 --keep`, `agentlab revoke host pypi.org:443`.
+  `dr-tako grant folder /path:ro`, `dr-tako grant host pypi.org:443 --keep`, `dr-tako revoke host pypi.org:443`.
   A host that your settings deny stays blocked.
 - **MCP servers** apply to every agent and are saved in `lab.json`. A server given as a command **runs on your computer
   with your permissions**, also while its tools are listed: the screen shows it and asks first.
@@ -102,7 +102,7 @@ lists only what differs for one agent. A changed `sandboxes` field takes effect 
 
 ### 1. Search papers with a local model, with no internet in the sandbox
 
-This is `lab.json` as shipped. Run `agentlab run` and ask: *"Use openalex__search_works to find papers on sparse blind
+This is `lab.json` as shipped. Run `dr-tako run` and ask: *"Use openalex__search_works to find papers on sparse blind
 source separation."* The terminal shows:
 
 ```
@@ -120,9 +120,9 @@ that id."*
 ### 2. Use Claude Code or Codex with your account
 
 ```sh
-agentlab run claude --model anthropic       # then /login inside Claude Code
+dr-tako run claude --model anthropic        # then /login inside Claude Code
 sbx secret set openai --oauth               # once, for a ChatGPT account
-agentlab run codex --model openai
+dr-tako run codex --model openai
 ```
 
 See [Models and accounts](#models-and-accounts) for API keys and gateways.
@@ -138,7 +138,7 @@ Share the project read only, with a second folder for what it writes. Under `san
 ```sh
 mkdir -p /Users/you/results
 cd /Users/you/project
-agentlab run --ro
+dr-tako run --ro
 ```
 
 The agent starts in an empty folder with links to both.
@@ -147,7 +147,7 @@ Ask: *"Read /Users/you/project and write a summary to /Users/you/results/summary
 
 ### 4. Let the agent install Python packages
 
-Open the two hosts `pip` needs and nothing else, in `lab.json` or in the file `agentlab project` shows:
+Open the two hosts `pip` needs and nothing else, in `lab.json` or in the file `dr-tako project` shows:
 
 ```json
 "sandboxes": {"opencode": {"egress": ["pypi.org:443", "files.pythonhosted.org:443"]}}
@@ -166,12 +166,12 @@ Let OpenCode read a paper's record without asking, and forbid Codex to search. U
 }
 ```
 
-`agentlab config apply` pushes it to the running lab.
+`dr-tako config apply` pushes it to the running lab.
 
 ### 6. Change a setting by asking
 
 ```sh
-agentlab config ask "Give OpenCode 8 GB of memory and make approvals wait 10 minutes"
+dr-tako config ask "Give OpenCode 8 GB of memory and make approvals wait 10 minutes"
 ```
 
 It prints each change and saves only if you answer `y`.
@@ -179,17 +179,17 @@ It prints each change and saves only if you answer `y`.
 ### 7. Stop an agent's tool calls, then look at what happened
 
 ```sh
-agentlab halt     # no tool call runs, and waiting requests are cancelled
-agentlab status   # recent calls and decisions
-agentlab resume
-agentlab stop     # prints the path of the session's summary.md
+dr-tako halt      # no tool call runs, and waiting requests are cancelled
+dr-tako status    # recent calls and decisions
+dr-tako resume
+dr-tako stop      # prints the path of the session's summary.md
 ```
 
 `halt` does not stop the sandbox; `stop` does.
 
 ## Your files
 
-An agent sees the folder you run `agentlab` in and the folders you list for it, nothing else of yours.
+An agent sees the folder you run `dr-tako` in and the folders you list for it, nothing else of yours.
 
 | Choose | The agent | Flag |
 |---|---|---|
@@ -209,7 +209,7 @@ your permissions if you run it.
    "opencode": {"folders": ["/Users/you/project:ro", "/Users/you/results:rw"]}
    ```
    The folders must exist, and `~` is not expanded.
-2. `agentlab stop`, then `agentlab run`. Changed folders mean a **new** sandbox: `sbx` asks the model question again,
+2. `dr-tako stop`, then `dr-tako run`. Changed folders mean a **new** sandbox: `sbx` asks the model question again,
    and work inside the old one is not carried over.
 3. The folder appears in the sandbox at the same path.
 
@@ -226,7 +226,7 @@ The agent reads your project but cannot change it, and writes its tests and resu
 1. Create the scratch folder and its settings, once:
    ```sh
    mkdir -p ~/work/my-app-checks && cd ~/work/my-app-checks
-   agentlab project
+   dr-tako project
    ```
    In the file it names, add the project under `defaults` and keep the `project` line:
    ```json
@@ -234,7 +234,7 @@ The agent reads your project but cannot change it, and writes its tests and resu
     "defaults": {"folders": ["/Users/you/code/my-app:ro"]},
     "sandboxes": {}}
    ```
-2. Start any agent from the scratch folder: `agentlab run claude` (or `codex`, `opencode`). The first start of an
+2. Start any agent from the scratch folder: `dr-tako run claude` (or `codex`, `opencode`). The first start of an
    agent downloads its image, which can take several minutes.
 3. Ask, for example: *"Read the project in /Users/you/code/my-app. Write tests for `parser.py` in the current folder,
    run them against the project and tell me what fails."*
@@ -253,16 +253,16 @@ mounted read only.
 
 ```sh
 cd ~/code/my-project
-agentlab run --clone
-agentlab stop                  # fetches the agent's commits into your repository first
+dr-tako run --clone
+dr-tako stop                   # fetches the agent's commits into your repository first
 git log --oneline HEAD..refs/sandboxes/<sandbox>/main     # printed by stop; review, then merge or cherry-pick
 ```
 
 - Commits arrive as `refs/sandboxes/<sandbox>/<branch>`. Nothing is merged for you. Read them before you run them.
 - **Tell the agent to commit:** uncommitted work is not fetched. A sandbox that still has changed files, stashes or
-  commits on no branch is not deleted; `agentlab sandboxes rm --discard <name>` deletes it anyway. Files that Git
+  commits on no branch is not deleted; `dr-tako sandboxes rm --discard <name>` deletes it anyway. Files that Git
   ignores are not protected.
-- Commits are fetched by `agentlab stop`, not by `sbx stop`.
+- Commits are fetched by `dr-tako stop`, not by `sbx stop`.
 - To clone by default, put `"folders": ["/path/to/project:clone"]` in the project file. The clone must be the first
   folder, and only one is allowed.
 
@@ -288,8 +288,8 @@ open, the agent can send anything it has read to it, so open as little as the jo
 - Common sets: **pip** `pypi.org:443`, `files.pythonhosted.org:443`; **npm** `registry.npmjs.org:443`; **Git**
   `github.com:443`.
 - To find what an agent needs, let it fail once: Grafana's "Blocked destinations" lists each refused host.
-- **It applies to a new sandbox:** `agentlab stop`, then `agentlab run`. To open a host on a running one, use
-  [+ Website](#change-access-from-the-screen) or `agentlab grant host`.
+- **It applies to a new sandbox:** `dr-tako stop`, then `dr-tako run`. To open a host on a running one, use
+  [+ Website](#change-access-from-the-screen) or `dr-tako grant host`.
 - Do not use `sbx policy allow`: `run` refuses a sandbox that has more access than your settings give, and warns about
   global allow rules.
 - Check it: `sbx exec <sandbox> curl -sS -m 8 -o /dev/null -w '%{http_code}\n' https://pypi.org` prints `200` when open
@@ -318,10 +318,10 @@ it, so do not publish a server that serves your files.
 `lab.json` uses your local model. These change it for one session:
 
 ```sh
-agentlab run claude --model anthropic              # only Anthropic's API and sign-in hosts are opened
-agentlab run codex  --model openai                 # OpenAI, likewise
-agentlab run claude --model gateway                # your company's LLM gateway
-agentlab run codex  --model openai --network all   # also the agent kit's other hosts
+dr-tako run claude --model anthropic               # only Anthropic's API and sign-in hosts are opened
+dr-tako run codex  --model openai                  # OpenAI, likewise
+dr-tako run claude --model gateway                 # your company's LLM gateway
+dr-tako run codex  --model openai --network all    # also the agent kit's other hosts
 ```
 
 Claude Code can use `anthropic`, Codex `openai`, OpenCode either. Set up the credential once; the lab never reads it.
@@ -332,7 +332,7 @@ Claude Code can use `anthropic`, Codex `openai`, OpenCode either. Set up the cre
 | Claude Pro or Max account | type `/login` inside Claude Code |
 | OpenAI API key | `sbx secret set openai` |
 | ChatGPT account | `sbx secret set openai --oauth` |
-| Gateway key | fill `gateway` in `lab.json`, then `sbx secret set agentlab-gateway` |
+| Gateway key | fill `gateway` in `lab.json`, then `sbx secret set dr-tako-gateway` |
 
 ```json
 "gateway": {"url": "https://llm.example.com/v1", "wire": "openai", "model": "your-model"}
@@ -355,14 +355,14 @@ Agents get tools from the MCP servers in `lab.json`. Each tool is `allow`, `appr
 
 ### MCP servers
 
-`lab.json` ships with one example, `openalex`, which searches research papers (`agentlab/servers/openalex.py`, written
+`lab.json` ships with one example, `openalex`, which searches research papers (`dr_tako/servers/openalex.py`, written
 for this lab). Its two tools are on `approval`; the agent's search text goes to OpenAlex once you approve. It works
 without a key; for a bigger allowance, get a [free key](https://openalex.org/settings/api-key):
 
 ```sh
-mkdir -p ~/.agentlab/secrets
+mkdir -p ~/.dr-tako/secrets
 read -rs KEY      # paste the key
-(umask 077; printf 'OPENALEX_API_KEY=%s\n' "$KEY" > ~/.agentlab/secrets/openalex.env); unset KEY
+(umask 077; printf 'OPENALEX_API_KEY=%s\n' "$KEY" > ~/.dr-tako/secrets/openalex.env); unset KEY
 ```
 
 **Add a server** from the screen (`m`), or by hand:
@@ -373,12 +373,12 @@ read -rs KEY      # paste the key
    ```
    A program, which **runs on your computer with your permissions**:
    `{"command": ["program", "argument"]}`. The program is a name on `PATH`, an absolute path, or `./…` relative to
-   `~/.agentlab/`.
-2. Put its key in `~/.agentlab/secrets/<name>.env` (`KEY=value`, `chmod 600`). For a remote server's bearer token the
+   `~/.dr-tako/`.
+2. Put its key in `~/.dr-tako/secrets/<name>.env` (`KEY=value`, `chmod 600`). For a remote server's bearer token the
    key is `MCP_TOKEN`; OAuth sign-in is not supported.
-3. List its tools: `agentlab tools <name>`.
+3. List its tools: `dr-tako tools <name>`.
 4. Add those you want to `policy.tools` as `<name>__<tool>`. Unlisted tools are denied.
-5. `agentlab stop`, then `agentlab run`.
+5. `dr-tako stop`, then `dr-tako run`.
 
 What servers return (abstracts, issues, files) is written by other people and may contain instructions aimed at the
 agent. Keep tools that change things on `approval`.
@@ -395,9 +395,9 @@ agent ([manual test](MANUAL_TESTS.md#m-an-agent-that-finds-code-on-github-p2)).
 2. Create a [fine-grained token](https://github.com/settings/personal-access-tokens), read only, limited to the
    repositories you need:
    ```sh
-   mkdir -p ~/.agentlab/secrets
+   mkdir -p ~/.dr-tako/secrets
    read -rs TOKEN      # paste the token
-   (umask 077; printf 'GITHUB_PERSONAL_ACCESS_TOKEN=%s\n' "$TOKEN" > ~/.agentlab/secrets/github.env); unset TOKEN
+   (umask 077; printf 'GITHUB_PERSONAL_ACCESS_TOKEN=%s\n' "$TOKEN" > ~/.dr-tako/secrets/github.env); unset TOKEN
    ```
 3. In `lab.json`:
    ```json
@@ -407,7 +407,7 @@ agent ([manual test](MANUAL_TESTS.md#m-an-agent-that-finds-code-on-github-p2)).
        "ghcr.io/github/github-mcp-server", "stdio", "--read-only"]}
    }
    ```
-4. `agentlab tools github`, then add some to `policy.tools`, for example `"github__get_file_contents": "approval"`.
+4. `dr-tako tools github`, then add some to `policy.tools`, for example `"github__get_file_contents": "approval"`.
 
 `--read-only` removes the server's writing tools. If you drop it, keep those on `approval`.
 
@@ -415,18 +415,18 @@ agent ([manual test](MANUAL_TESTS.md#m-an-agent-that-finds-code-on-github-p2)).
 
 `policy.tools` sets each tool for all agents; `policy.agents.<agent>` overrides it for one
 ([example 5](#5-give-agents-different-permissions)). Start a new tool on `approval` and move it to `allow` once you
-trust it. Changes apply at once with `agentlab config apply` and cancel waiting requests.
+trust it. Changes apply at once with `dr-tako config apply` and cancel waiting requests.
 
 ### Supervising and notifications
 
-Requests appear in the `agentlab run` terminal and on the full-screen interface. From any terminal:
+Requests appear in the `dr-tako run` terminal and on the full-screen interface. From any terminal:
 
 ```sh
-agentlab approve          # reopen the approvals view
-agentlab approve <id>     # or: agentlab deny <id>
-agentlab status
-agentlab halt             # no tool call runs until `resume`
-agentlab resume
+dr-tako approve           # reopen the approvals view
+dr-tako approve <id>      # or: dr-tako deny <id>
+dr-tako status
+dr-tako halt              # no tool call runs until `resume`
+dr-tako resume
 ```
 
 A waiting request rings the bell and sends a desktop notification naming the agent and tool, never the arguments
@@ -435,7 +435,7 @@ ask once to allow notifications; Linux needs `notify-send`.
 
 ## Configuration
 
-Edit `lab.json` by hand and run `agentlab config apply`, or have an assistant propose the change.
+Edit `lab.json` by hand and run `dr-tako config apply`, or have an assistant propose the change.
 
 | Section | Contents | Takes effect |
 |---|---|---|
@@ -446,26 +446,26 @@ Edit `lab.json` by hand and run `agentlab config apply`, or have an assistant pr
 
 Every field is in the [reference](DOCUMENTATION.md#4-configuration-reference).
 
-**Per project:** `agentlab project`, run in a folder, creates a file in `~/.agentlab/projects/` whose `defaults` and
+**Per project:** `dr-tako project`, run in a folder, creates a file in `~/.dr-tako/projects/` whose `defaults` and
 `sandboxes` override `lab.json` there. It is kept outside the project so the agent cannot edit it.
 
-**Examples** to copy are in [`agentlab/examples/`](../agentlab/examples/): internet access, folders, models, sandbox
+**Examples** to copy are in [`dr_tako/examples/`](../dr_tako/examples/): internet access, folders, models, sandbox
 size and images, and lab-wide settings. In the full-screen interface, **Settings** (`e`), then **Examples** (`ctrl+o`),
 shows what each gives and risks, and **Add to my settings** merges it into the editor. Nothing is saved until **Save**.
 
 ### Configure with an LLM
 
-- **One request:** `agentlab config ask "Give Codex 6 GB"`. It cannot set folders, images or ports.
+- **One request:** `dr-tako config ask "Give Codex 6 GB"`. It cannot set folders, images or ports.
 - **A conversation:** it asks what you want, one question at a time, then proposes changes. Each change that widens
   access is confirmed on its own.
   ```sh
-  agentlab config chat             # lab.json, with your local model
-  agentlab config chat --project   # this folder's settings
-  agentlab config chat --claude    # Claude does the talking
+  dr-tako config chat              # lab.json, with your local model
+  dr-tako config chat --project    # this folder's settings
+  dr-tako config chat --claude     # Claude does the talking
   ```
   `/quit` stops without saving.
-- **Another tool:** give [`agentlab/briefing.md`](../agentlab/briefing.md) to any chat assistant, paste its JSON into
-  `lab.json`, then run `agentlab doctor`.
+- **Another tool:** give [`dr_tako/briefing.md`](../dr_tako/briefing.md) to any chat assistant, paste its JSON into
+  `lab.json`, then run `dr-tako doctor`.
 
 The assistant is untrusted: the lab validates what it proposes, and you confirm it. With the local model nothing leaves
 your computer; with `--claude` the lab says what is sent and asks first. Do not type secrets. A small local model can
@@ -476,20 +476,20 @@ ask clumsy questions; if it drifts, use `--claude` or edit the file.
 A sandbox is kept and reused while its settings stay the same. Changing them makes a new one and leaves the old one.
 
 ```sh
-agentlab sandboxes ls          # what each is for, and whether its image is current
-agentlab sandboxes rm <name>   # delete one, with the work inside it
-agentlab sandboxes prune       # delete those nothing uses, after asking
+dr-tako sandboxes ls           # what each is for, and whether its image is current
+dr-tako sandboxes rm <name>    # delete one, with the work inside it
+dr-tako sandboxes prune        # delete those nothing uses, after asking
 ```
 
 ### Several projects at once
 
-Run `agentlab run` in each project folder. Grafana is shared, with a **Sandbox** selector; each `run` terminal asks
-about its own sandbox, and `agentlab approve` about all. `agentlab stop` stops the session of the folder you are in,
-`agentlab stop --all` everything.
+Run `dr-tako run` in each project folder. Grafana is shared, with a **Sandbox** selector; each `run` terminal asks
+about its own sandbox, and `dr-tako approve` about all. `dr-tako stop` stops the session of the folder you are in,
+`dr-tako stop --all` everything.
 
 ### Agent images and updates
 
-The first sandbox of an agent downloads its image; later ones reuse that exact version. **Run `agentlab update` from
+The first sandbox of an agent downloads its image; later ones reuse that exact version. **Run `dr-tako update` from
 time to time** (`b` then `u` on the screen), or agents miss fixes, security ones included. `doctor` warns after 30 days.
 An existing sandbox keeps its image until you delete it.
 

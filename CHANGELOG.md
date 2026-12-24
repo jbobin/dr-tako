@@ -2,6 +2,9 @@
 
 ## 0.6.0 (unreleased)
 
+### Renamed
+- Agent Lab is now **Dr.Tako**: the `dr-tako` command, the `dr_tako` package, `DR_TAKO_HOME` and `~/.dr-tako`. Settings and history are copied from `~/.agentlab` on the first run; sandboxes and Grafana volumes are made again. See [Coming from Agent Lab](docs/DOCUMENTATION.md#coming-from-agent-lab). The entries below use the earlier name.
+
 ### Added
 - A guided mode for newcomers, beside the full-screen interface (`v` switches): requirements, AI, task, a plain preview, then one screen to follow the assistant. `run --no-grafana`.
 - New sandboxes are made from the agent image already cached: `agentlab update` (or `b` then `u` on the full-screen interface) downloads a newer one. `doctor` warns when it is over 30 days old.

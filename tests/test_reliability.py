@@ -13,8 +13,8 @@ import unittest
 from unittest.mock import patch
 
 from test_lab import LabCase, Session  # first: it puts the source folder on sys.path
-from agentlab import gateway, lab, paths, session, sessionlog, settings
-from agentlab.monitoring import exporter
+from dr_tako import gateway, lab, paths, session, sessionlog, settings
+from dr_tako.monitoring import exporter
 
 def quiet(action):
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -165,12 +165,12 @@ class Stopping(Session):
 
     def test_two_data_folders_have_two_grafana_stacks(self):
         with patch.object(Path, "home", return_value=self.tmp):
-            with patch.object(paths, "HOME", self.tmp / ".agentlab"):
-                self.assertEqual(session.project_name(), "agentlab-observability")
+            with patch.object(paths, "HOME", self.tmp / ".dr-tako"):
+                self.assertEqual(session.project_name(), "dr-tako-observability")
             first = session.project_name()
             with patch.object(paths, "HOME", self.tmp / "other"):
                 second = session.project_name()
-        self.assertRegex(first, r"^agentlab-observability-[0-9a-f]{8}$")
+        self.assertRegex(first, r"^dr-tako-observability-[0-9a-f]{8}$")
         self.assertNotEqual(first, second)
 
 class Metrics(LabCase):
@@ -190,7 +190,7 @@ class Metrics(LabCase):
         kept = exporter.collect(lab.DB, now=1000, totals=totals)
         self.assertEqual(kept, exporter.collect(lab.DB, now=1000))
         self.assertEqual(exporter.collect(lab.DB, now=1000, totals=totals), kept)  # nothing counted twice
-        self.assertIn('agentlab_mcp_calls_total{tool="notes__read_note",result="applied"} 1', kept)
+        self.assertIn('dr_tako_mcp_calls_total{tool="notes__read_note",result="applied"} 1', kept)
 
     def test_a_new_database_starts_the_totals_again(self):
         totals = exporter.Totals()

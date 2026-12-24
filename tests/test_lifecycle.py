@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from test_lab import Session, newest, result  # first: it puts the source folder on sys.path
-from agentlab import configure, images, lab, reconcile, sandboxes, session, settings
+from dr_tako import configure, images, lab, reconcile, sandboxes, session, settings
 
 def quiet(action):
     with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
@@ -41,7 +41,7 @@ class Lifecycle(Session):
         with self.assertRaisesRegex(ValueError, "more access") as caught:
             self.again()
         self.assertIn(expected, str(caught.exception))
-        self.assertIn("agentlab sandboxes rm", str(caught.exception))
+        self.assertIn("dr-tako sandboxes rm", str(caught.exception))
         self.assertEqual(session.sessions(), [])
 
     def test_an_unchanged_sandbox_is_reused(self):
@@ -198,7 +198,7 @@ class Gaps(Lifecycle):
         self.again()
         for change in ({"stopping": True, "state": "stopping"}, {"state": "creating"}):
             session.save_manifest({**newest(), "stopping": False, **change})
-            with patch.object(sandboxes, "attach") as attach, self.assertRaisesRegex(ValueError, "agentlab stop"):
+            with patch.object(sandboxes, "attach") as attach, self.assertRaisesRegex(ValueError, "dr-tako stop"):
                 session.attach("claude")
             attach.assert_not_called()
 
@@ -206,7 +206,7 @@ class Gaps(Lifecycle):
         self.again()
         self.fake.states[newest()["resources"][0]["name"]] = "stopped"
         (self.tmp / "more").mkdir()
-        with self.assertRaisesRegex(ValueError, "agentlab attach claude"):
+        with self.assertRaisesRegex(ValueError, "dr-tako attach claude"):
             session.grant("folder", f"{self.tmp / 'more'}:ro")
         self.assertEqual(newest().get("grants", []), [])
 

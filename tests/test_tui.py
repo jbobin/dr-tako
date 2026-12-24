@@ -11,12 +11,12 @@ import unittest
 from unittest.mock import patch
 
 import test_lab  # puts the source folder on sys.path
-from agentlab import cli, configure, desktop, lab, paths, session, settings
+from dr_tako import cli, configure, desktop, lab, paths, session, settings
 
 HAS_TEXTUAL = bool(importlib.util.find_spec("textual"))
 if HAS_TEXTUAL:
     from textual.widgets import DataTable, Input, Markdown, OptionList, Select, Static, TextArea
-    from agentlab import tui
+    from dr_tako import tui
 
 @unittest.skipUnless(HAS_TEXTUAL, "Textual is not installed")
 class Screen(test_lab.LabCase):
@@ -410,13 +410,13 @@ class Screen(test_lab.LabCase):
 @unittest.skipUnless(HAS_TEXTUAL, "Textual is not installed")
 class ChildCommand(test_lab.LabCase):
     def test_it_does_not_import_from_the_folder_it_runs_in(self):
-        (self.project / "agentlab").mkdir()
-        (self.project / "agentlab" / "__init__.py").write_text("raise SystemExit('planted')")
+        (self.project / "dr_tako").mkdir()
+        (self.project / "dr_tako" / "__init__.py").write_text("raise SystemExit('planted')")
         log = self.tmp / "out"
         with open(log, "w") as output:
             code = tui.spawn(["--version"], str(self.project), output).wait(timeout=60)
         self.assertEqual(code, 0, log.read_text())
-        self.assertIn("agentlab ", log.read_text())
+        self.assertIn("dr-tako ", log.read_text())
 
 class Entry(test_lab.LabCase):
     def terminal(self, textual):

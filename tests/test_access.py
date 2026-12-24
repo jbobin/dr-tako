@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import test_lab  # puts the source folder on sys.path
-from agentlab import cli, configure, gateway, netwatch, paths, sandboxes, session, settings
+from dr_tako import cli, configure, gateway, netwatch, paths, sandboxes, session, settings
 
 class Running(test_lab.LabCase):
     def setUp(self):

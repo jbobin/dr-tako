@@ -8,12 +8,12 @@ import unittest
 from unittest.mock import patch
 
 from test_lab import LabCase, newest  # first: it puts the source folder on sys.path
-from agentlab import configure, guided, lab, logo, sandboxes, session, settings
+from dr_tako import configure, guided, lab, logo, sandboxes, session, settings
 
 HAS_TEXTUAL = bool(importlib.util.find_spec("textual"))
 if HAS_TEXTUAL:
     from textual.widgets import Button, RadioButton
-    from agentlab import tui, tui_guided, tui_widgets
+    from dr_tako import tui, tui_guided, tui_widgets
 
 LOCAL = ("A model on this computer: devstral (llama.cpp)", "opencode", "llamacpp", "devstral")
 CLAUDE = ("My Claude account", "claude", "anthropic", None)
@@ -22,7 +22,7 @@ class Guided(LabCase):
     def setUp(self):
         super().setUp()
         (self.tmp / "data").mkdir()
-        for target, name, value in ((guided, "ROOT", self.tmp / "AgentLab"),
+        for target, name, value in ((guided, "ROOT", self.tmp / "Dr-Tako"),
                                     (session, "preflight", lambda *a: None),
                                     (session, "compose_runner", lambda grafana: self.fake.compose),
                                     (session, "start_netwatch", lambda session_id: None),
@@ -52,7 +52,7 @@ class Guided(LabCase):
                 self.assertEqual(planned["args"], ["run", "opencode", flag, "--no-grafana"])
                 self.assertIn(words, planned["preview"])
                 self.assertIn("runs on this computer", planned["preview"])
-        self.assertIn("test_average.py", [p.name for p in (self.tmp / "AgentLab" / "demo").iterdir()])
+        self.assertIn("test_average.py", [p.name for p in (self.tmp / "Dr-Tako" / "demo").iterdir()])
         self.assertIn("Anthropic, over the internet", guided.plan("research", CLAUDE)["preview"])
         with self.assertRaisesRegex(ValueError, "existing folder"):
             guided.plan("look", LOCAL, "nowhere")
@@ -175,7 +175,7 @@ class Screens(Guided):
             self.assertEqual(self.jobs, [])
             await self.next(pilot)
             self.assertEqual(self.jobs, [(["run", "opencode", "--rw", "--no-grafana"],
-                                          str((self.tmp / "AgentLab" / "demo").resolve()))])
+                                          str((self.tmp / "Dr-Tako" / "demo").resolve()))])
             self.assertIsInstance(app.screen, tui_guided.Home)
         self.drive(steps)
 

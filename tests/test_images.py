@@ -4,12 +4,12 @@ import io
 import json
 import unittest
 
-from agentlab import cli
-from agentlab import doctor
-from agentlab import images
-from agentlab import sandboxes
-from agentlab import session
-from agentlab import settings
+from dr_tako import cli
+from dr_tako import doctor
+from dr_tako import images
+from dr_tako import sandboxes
+from dr_tako import session
+from dr_tako import settings
 from test_lab import Session, newest, result
 
 def reference(agent, version):
@@ -85,7 +85,7 @@ class Cached(Session):
         images.save("claude", reference("claude", "a"), datetime.date.today() - datetime.timedelta(days=40))
         (state, text), = doctor.image_checks()
         self.assertEqual(state, "warn")
-        self.assertIn("agentlab update", text)
+        self.assertIn("dr-tako update", text)
 
     def test_a_damaged_record_is_ignored(self):
         images.path().parent.mkdir(parents=True, exist_ok=True)

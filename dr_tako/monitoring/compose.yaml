@@ -1,0 +1,57 @@
+name: dr-tako-observability
+services:
+  exporter:
+    image: python:3.12-slim
+    user: "${LAB_UID:?Set LAB_UID}:${LAB_GID:?Set LAB_GID}"
+    command: ["python3", "-I", "-B", "/app/exporter.py", "--database", "/lab/lab.sqlite", "--listen", "0.0.0.0", "--port", "9108"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - type: bind
+        source: ./exporter.py
+        target: /app/exporter.py
+        read_only: true
+      - type: bind
+        source: ${LAB_STATE_DIR:?Select Dr.Tako state directory}
+        target: /lab
+        read_only: true
+    networks: [monitoring]
+    restart: unless-stopped
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=${RETENTION_DAYS:-7}d"]
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ${ALERTS_FILE:-./alerts.yml}:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    networks: [monitoring]
+    depends_on: [exporter]
+    restart: unless-stopped
+  grafana:
+    image: grafana/grafana:13.4.0-ubuntu
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3001}:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set a local Grafana password}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+    volumes:
+      - ./provisioning:/etc/grafana/provisioning:ro
+      - ${DASHBOARD_DIR:-./dashboards}:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    # frontend is needed to publish the port: internal networks cannot.
+    networks: [monitoring, frontend]
+    depends_on: [prometheus]
+    restart: unless-stopped
+networks:
+  monitoring:
+    internal: true
+  frontend: {}
+volumes:
+  prometheus-data: {}
+  grafana-data: {}

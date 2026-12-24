@@ -3,6 +3,7 @@
 import copy
 import http.server
 import json
+import contextlib
 import os
 from pathlib import Path
 import shutil
@@ -18,13 +19,13 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from agentlab import desktop
-from agentlab import assistant, cli, configure, doctor, gateway, lab, netwatch, paths, sandboxes, session, settings, wizard
-from agentlab.monitoring import exporter, render
-from agentlab.servers import openalex
+from dr_tako import desktop
+from dr_tako import assistant, cli, configure, doctor, gateway, lab, netwatch, paths, sandboxes, session, settings, wizard
+from dr_tako.monitoring import exporter, render
+from dr_tako.servers import openalex
 
 def baseline():
-    document = settings.load(ROOT / "agentlab" / "default-lab.json")
+    document = settings.load(ROOT / "dr_tako" / "default-lab.json")
     for box in (document["sandboxes"][agent] for agent in settings.MODEL_AGENTS):
         box.update(engine="llamacpp", model="devstral", cpus=2, memory_mb=4096,
                    context_tokens=65536, egress=[], host_services=["localhost:17434"],
@@ -135,7 +136,7 @@ class LabCase(unittest.TestCase):
             self.addCleanup(patcher.stop)
         self.document["servers"]["notes"]["command"][2] = str(self.tmp / "notes")
         settings.save(self.document)
-        self.project = (self.tmp / "work").resolve()  # where `agentlab` is run from
+        self.project = (self.tmp / "work").resolve()  # where `dr-tako` is run from
         self.project.mkdir()
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.project)
@@ -283,10 +284,10 @@ class Models(LabCase):
         self.document["gateway"]["url"] = "https://other.example/v1"
         settings.save(self.document)
         sandboxes.configure_host(box)
-        self.assertEqual(json.loads(self.fake.settings["model.providers"])["agentlab-gateway"],
+        self.assertEqual(json.loads(self.fake.settings["model.providers"])["dr-tako-gateway"],
                          {"url": "https://other.example/v1", "wire": "anthropic"})
         sandboxes.attach("claude", box)
-        self.assertEqual(self.fake.calls[-1][-4:], ("--provider", "agentlab-gateway", "--model", "m1"))
+        self.assertEqual(self.fake.calls[-1][-4:], ("--provider", "dr-tako-gateway", "--model", "m1"))
 
     def test_gateway_url_and_assistant_limits(self):
         good = {"url": "https://llm.example/v1", "wire": "openai", "model": "m"}
@@ -314,7 +315,7 @@ class Assistant(LabCase):
         self.assertEqual(assistant.parse('noise {"changes": []} noise'), {"changes": []})
 
 class Interview(LabCase):
-    """`agentlab config chat`: a scripted model, the real validation and the real confirmations."""
+    """`dr-tako config chat`: a scripted model, the real validation and the real confirmations."""
     def setUp(self):
         super().setUp()
         self.sent, self.queue = [], iter(())
@@ -479,7 +480,7 @@ class Monitoring(LabCase):
         grafana.update(hidden_panels=["Sandbox"], refresh="30s", port=3005,
                        alerts={"approval_age_fraction": 0.5, "denied_calls": 7, "window_minutes": 9})
         env = render.render(grafana, self.tmp / "render")
-        board = (self.tmp / "render" / "dashboards" / "agentlab.json").read_text()
+        board = (self.tmp / "render" / "dashboards" / "dr-tako.json").read_text()
         rules = (self.tmp / "render" / "alerts.yml").read_text()
         self.assertNotIn("Sandbox", [p["title"] for p in json.loads(board)["panels"]])
         self.assertIn("* 0.5)", rules)
@@ -490,11 +491,11 @@ class Monitoring(LabCase):
     def test_folders_left_where_files_belong_are_replaced(self):
         """Docker creates an empty folder for a mounted file that has disappeared."""
         output = self.tmp / "render"
-        for name in ("exporter.py", "compose.yaml", "alerts.yml", "dashboards/agentlab.json"):
+        for name in ("exporter.py", "compose.yaml", "alerts.yml", "dashboards/dr-tako.json"):
             (output / name).mkdir(parents=True)
         render.stage(output)
         render.render(self.document["grafana"], output)
-        for name in ("exporter.py", "compose.yaml", "alerts.yml", "dashboards/agentlab.json"):
+        for name in ("exporter.py", "compose.yaml", "alerts.yml", "dashboards/dr-tako.json"):
             self.assertTrue((output / name).is_file(), name)
 
     def test_exporter(self):
@@ -503,8 +504,8 @@ class Monitoring(LabCase):
         self.call(claude, "notes__write_note", name="a", text="x")
         lab.runtime_event("native_attached", {"session": "s1"})
         metrics = exporter.collect(lab.DB)
-        for line in ("agentlab_database_available 1", "agentlab_pending_approvals 1",
-                     'agentlab_mcp_calls_total{tool="notes__write_note",result="pending"} 1', "agentlab_unclosed_sessions 1"):
+        for line in ("dr_tako_database_available 1", "dr_tako_pending_approvals 1",
+                     'dr_tako_mcp_calls_total{tool="notes__write_note",result="pending"} 1', "dr_tako_unclosed_sessions 1"):
             self.assertIn(line, metrics)
 
 class Network(LabCase):
@@ -561,8 +562,8 @@ docker0:  50 1 0 0 0 0 0 0   50 1 0 0 0 0 0 0
                         "bytes": {"in": 1, "out": 2}, "listening": [{"address": "::", "port": 80}]})
         self.assertEqual(netwatch.output("box1").stat().st_mode & 0o777, 0o600)
         metrics = exporter.collect(lab.DB)
-        self.assertIn('agentlab_network_requests{sandbox="box1",agent="opencode",where="opencode: p (box1)",host="other",verdict="blocked"} 30', metrics)
-        self.assertEqual(metrics.count("agentlab_network_requests{"), 52)
+        self.assertIn('dr_tako_network_requests{sandbox="box1",agent="opencode",where="opencode: p (box1)",host="other",verdict="blocked"} 30', metrics)
+        self.assertEqual(metrics.count("dr_tako_network_requests{"), 52)
         self.assertNotIn("c" * 200, metrics)
         for line in ('where="opencode: p (box1)",direction="out"} 2', 'host_port="8"', 'access="rw"'):
             self.assertIn(line, metrics)
@@ -584,11 +585,11 @@ class Server(LabCase):
         """As sbx starts it: isolated, without your environment, told where the data is."""
         home = self.tmp / "elsewhere"
         home.mkdir()
-        shutil.copyfile(ROOT / "agentlab" / "default-lab.json", home / "lab.json")
+        shutil.copyfile(ROOT / "dr_tako" / "default-lab.json", home / "lab.json")
         messages = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
                     {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                      "params": {"name": "request_status", "arguments": {"id": "none"}}}]
-        start = f"import runpy,sys; sys.path.insert(0, {str(ROOT)!r}); runpy.run_module('agentlab.lab', run_name='__main__')"
+        start = f"import runpy,sys; sys.path.insert(0, {str(ROOT)!r}); runpy.run_module('dr_tako.lab', run_name='__main__')"
         process = subprocess.run([sys.executable, "-I", "-c", start, "mcp", "--home", str(home)], capture_output=True,
                                  input="".join(json.dumps(m) + "\n" for m in messages), text=True, timeout=30,
                                  env={"HOME": str(self.tmp)})
@@ -735,7 +736,7 @@ class Session(LabCase):
         with patch.object(desktop.sys, "platform", "darwin"), patch.object(desktop.subprocess, "run") as run:
             session.start(terminals=True, browser=True)
         opened = [c.args[0] for c in run.call_args_list]
-        self.assertEqual(opened[0], ["open", "http://127.0.0.1:3001/d/agentlab-supervision"])
+        self.assertEqual(opened[0], ["open", "http://127.0.0.1:3001/d/dr-tako-supervision"])
         self.assertEqual([Path(c[-1]).name for c in opened[1:]],
                          [f"attach-{next(iter(self.fake.states))}.command"])
         session.stop()
@@ -771,7 +772,7 @@ class Session(LabCase):
             cli.main(["deny", pending])
             cli.main(["stop"])
         text = "".join(output)
-        for expected in ("usage: agentlab", "Start an agent", pending, "denied", "Stopped claude in"):
+        for expected in ("usage: dr-tako", "Start an agent", pending, "denied", "Stopped claude in"):
             self.assertIn(expected, text)
         self.assertIsNone(newest())
         with self.assertRaises(SystemExit) as failed:
@@ -874,7 +875,7 @@ class SeveralSessions(Session):
         for name, project in zip(names, ("one", "two")):
             self.assertIn(f'sandbox="{name}"', metrics)
             self.assertIn(f": {project} ({name[-4:]})", metrics)
-        self.assertEqual(metrics.count("# TYPE agentlab_sandbox_running gauge"), 1)
+        self.assertEqual(metrics.count("# TYPE dr_tako_sandbox_running gauge"), 1)
         session.stop(folder=first["project"])
         self.assertFalse(netwatch.step(first["id"]))
         self.assertNotIn(names[0], exporter.collect(lab.DB))
@@ -999,8 +1000,8 @@ class Generic(LabCase):
         metrics = exporter.collect(lab.DB)
         self.assertEqual(metrics.count('declared="true"'), 1)
         self.assertEqual(metrics.count('declared="false"'), 3)
-        alerts = (ROOT / "agentlab" / "monitoring" / "alerts.yml").read_text()
-        self.assertIn('agentlab_published_port{declared="false"}', alerts)
+        alerts = (ROOT / "dr_tako" / "monitoring" / "alerts.yml").read_text()
+        self.assertIn('dr_tako_published_port{declared="false"}', alerts)
 
     def test_clone_flag(self):
         for other in ("--ro", "--no-folder"):
@@ -1065,7 +1066,7 @@ for name in [n for n in vars(Session) if n.startswith("test_")]:
 
 class Housekeeping(Session):
     """Notifications, prune, uninstall and the sbx version warning. Inherits Session's fakes."""
-    def stale(self, name="agent-lab-stale", share="rw", project=None):
+    def stale(self, name="dr-tako-stale", share="rw", project=None):
         """A sandbox of the lab that no settings use any more."""
         self.fake.states[name] = "stopped"
         session.save_known(session.known_sandboxes() + [name])
@@ -1133,7 +1134,7 @@ class Housekeeping(Session):
         self.fake.settings["model.providers"] = json.dumps(entries)
 
     def test_uninstall_removes_only_the_labs_providers(self):
-        self.providers(**{"agentlab-llamacpp-x": {"u": 1}, "mine": {"u": 2}})
+        self.providers(**{"dr-tako-llamacpp-x": {"u": 1}, "mine": {"u": 2}})
         stale = self.stale()
         session.uninstall(yes=True)
         self.assertEqual(json.loads(self.fake.settings["model.providers"]), {"mine": {"u": 2}})
@@ -1143,13 +1144,13 @@ class Housekeeping(Session):
         self.assertEqual([c[3] for c in settings_changed], ["model.providers"])  # feature.model is left alone
 
     def test_uninstall_asks_first(self):
-        self.providers(**{"agentlab-llamacpp-x": {"u": 1}})
+        self.providers(**{"dr-tako-llamacpp-x": {"u": 1}})
         stale = self.stale()
         tty, answer = self.terminal("")
         with tty, answer:
             session.uninstall()
         self.assertIn(stale, self.fake.states)
-        self.assertIn("agentlab-llamacpp-x", self.fake.settings["model.providers"])
+        self.assertIn("dr-tako-llamacpp-x", self.fake.settings["model.providers"])
         self.assertFalse([c for c in self.fake.calls if c[0] == "compose"])
 
     def test_uninstall_reports_a_failing_step_and_exits_non_zero(self):
@@ -1485,71 +1486,74 @@ class Gateway(LabCase):
         self.assertFalse(note.exists())
 
 class DataFolder(LabCase):
-    def old_checkout(self):
-        source = self.tmp / "checkout"
-        for folder in (".state", "logs/one", "secrets", "run", "monitoring"):
-            (source / folder).mkdir(parents=True)
-        document = json.loads((ROOT / "agentlab" / "default-lab.json").read_text())
-        document["servers"] = {"openalex": {"command": ["python3", "./servers/openalex.py"]},
-                               "mine": {"command": ["python3", "./tools/mine.py"]}}
-        (source / "lab.json").write_text(json.dumps(document))
-        (source / "pyproject.toml").write_text("")
-        (source / ".state" / "lab.sqlite").write_text("db")
-        (source / "logs" / "one" / "summary.md").write_text("log")
-        (source / "run" / "resources.json").write_text('["agent-lab-old"]')
-        (source / "run" / "halted-by-stop").write_text("7\n")
-        (source / "monitoring" / ".grafana-password").write_text("pw")
-        return source
+    def old_home(self):
+        """A data folder as kept under the earlier name."""
+        old = self.tmp / "old-home"
+        for folder in ("state", "logs/one", "secrets", "projects", "run/sessions"):
+            (old / folder).mkdir(parents=True)
+        document = json.loads((ROOT / "dr_tako" / "default-lab.json").read_text())
+        document["servers"] = {"openalex": {"command": ["python3", "-I", "-m", "agentlab.servers.openalex"]},
+                               "web": {"url": "https://example.com/mcp"}}
+        (old / "lab.json").write_text(json.dumps(document))
+        with contextlib.closing(sqlite3.connect(old / "state" / "lab.sqlite")) as c, c:
+            c.execute("CREATE TABLE kept (value)")
+            c.execute("INSERT INTO kept VALUES (1)")
+        for name in ("logs/one/summary.md", "projects/demo.json", "secrets/web.env", "ui.json", "grafana-password",
+                     "run/halted-by-stop", "run/resources.json"):
+            (old / name).write_text(name)
+        return old
 
-    def prepare(self, source):
+    def prepare(self, old):
         config = paths.HOME / "lab.json"
-        with patch.object(paths, "SOURCE", source), patch.object(paths, "DEFAULT_HOME", paths.HOME), \
+        with patch.object(paths, "OLD_HOME", old), patch.object(paths, "DEFAULT_HOME", paths.HOME), \
                 patch.object(sys, "stdout", None):
             paths.prepare(config)
         return json.loads(config.read_text())
 
-    def test_first_run_copies_the_old_layout_and_keeps_it(self):
-        source = self.old_checkout()
-        document = self.prepare(source)
-        self.assertEqual(document["servers"]["openalex"]["command"][-1], "agentlab.servers.openalex")
-        self.assertEqual(document["servers"]["mine"]["command"], ["python3", str(source / "tools" / "mine.py")])
-        for name in ("state/lab.sqlite", "logs/one/summary.md", "run/resources.json", "run/halted-by-stop",
-                     "grafana-password"):
-            self.assertTrue((paths.HOME / name).is_file(), name)
-        self.assertTrue((source / "lab.json").is_file())
-        self.assertEqual(self.prepare(source), document)  # only once
+    def test_first_run_copies_the_folder_of_the_earlier_name(self):
+        old = self.old_home()
+        before = {p: p.read_bytes() for p in old.rglob("*") if p.is_file()}
+        document = self.prepare(old)
+        self.assertEqual(document["servers"]["openalex"]["command"][-1], "dr_tako.servers.openalex")
+        for name in ("logs/one/summary.md", "projects/demo.json", "secrets/web.env", "ui.json", "grafana-password",
+                     "run/halted-by-stop"):
+            self.assertEqual((paths.HOME / name).read_text(), name)
+        with contextlib.closing(sqlite3.connect(paths.HOME / "state" / "lab.sqlite")) as c:
+            self.assertEqual(c.execute("SELECT value FROM kept").fetchone(), (1,))
+        self.assertFalse((paths.HOME / "run" / "resources.json").exists())  # old sandboxes are left alone
+        self.assertEqual({p: p.read_bytes() for p in old.rglob("*") if p.is_file()}, before)
+        self.assertEqual(self.prepare(old), document)  # only once
 
-    def test_a_named_folder_never_takes_the_old_layout(self):
-        source = self.old_checkout()
-        config = paths.HOME / "lab.json"
-        with patch.object(paths, "SOURCE", source), patch.object(paths, "DEFAULT_HOME", self.tmp / "elsewhere"), \
+    def test_a_named_folder_never_takes_the_old_one(self):
+        old = self.old_home()
+        with patch.object(paths, "OLD_HOME", old), patch.object(paths, "DEFAULT_HOME", self.tmp / "elsewhere"), \
                 patch.object(sys, "stdout", None):
-            paths.prepare(config)
+            paths.prepare(paths.HOME / "lab.json")
         self.assertEqual(sorted(p.name for p in paths.HOME.iterdir()), ["choose-model", "lab.json"])
 
-    def test_first_run_without_an_old_layout_uses_the_defaults(self):
+    def test_first_run_without_an_old_folder_uses_the_defaults(self):
         document = self.prepare(self.tmp / "site-packages")
         settings.validate(settings.expand(document))
         self.assertTrue((paths.HOME / "choose-model").exists())
         self.assertEqual(paths.HOME.stat().st_mode & 0o777, 0o700)
 
     def test_sandboxes_are_listed_and_removed_by_name(self):
-        session.save_known(["agent-lab-old"])
+        session.save_known(["dr-tako-old"])
         current = sandboxes.resource_name("claude", self.document["sandboxes"]["claude"])
-        session.save_known(["agent-lab-old", current])
+        session.save_known(["dr-tako-old", current])
         session.write_json(session.RUN / "origins.json", {current: {
             "agent": "claude", "project": None, "share": None, "model": None, "network": None}})
-        self.fake.states.update({"agent-lab-old": "stopped", current: "stopped", "someone-elses": "running"})
+        self.fake.states.update({"dr-tako-old": "stopped", current: "stopped", "someone-elses": "running"})
         output = []
         with patch.object(sys, "stdout", SimpleNamespace(write=output.append, flush=lambda: None)), \
                 patch.object(sys, "stderr", None):
             cli.main(["sandboxes", "ls"])
             with self.assertRaises(SystemExit):
                 cli.main(["sandboxes", "rm", "someone-elses"])
-            cli.main(["sandboxes", "rm", "agent-lab-old"])
+            cli.main(["sandboxes", "rm", "dr-tako-old"])
         text = "".join(output)
         self.assertIn("older settings", text)
-        self.assertIn("used by `agentlab run claude --no-folder`", text)
+        self.assertIn("used by `dr-tako run claude --no-folder`", text)
         self.assertEqual(session.known_sandboxes(), [current])
         self.assertEqual(set(self.fake.states), {current, "someone-elses"})
 
@@ -1564,7 +1568,7 @@ class Projects(LabCase):
             self.addCleanup(patcher.stop)
 
     def run_lab(self, *flags):
-        """`agentlab run claude ...` then stop; returns (folders of the sandbox, everything printed)."""
+        """`dr-tako run claude ...` then stop; returns (folders of the sandbox, everything printed)."""
         output = []
         stream = SimpleNamespace(write=output.append, flush=lambda: None)
         with patch.object(sys, "stdout", stream), patch.object(sys, "stderr", stream), \
@@ -1619,7 +1623,7 @@ class Projects(LabCase):
         self.document["sandboxes"]["claude"]["memory_mb"] = 6144
         settings.save(self.document)
         text = self.run_lab()[1]
-        self.assertIn(f"agentlab sandboxes rm {old}", text)
+        self.assertIn(f"dr-tako sandboxes rm {old}", text)
 
 class Format(LabCase):
     def test_the_file_is_short_and_reads_back_the_same(self):
@@ -1707,7 +1711,7 @@ class Setup(LabCase):
                 patch.object(sys, "stdout", SimpleNamespace(write=output.append, flush=lambda: None)):
             self.assertFalse(doctor.run(self.project))
         text = "".join(output)
-        for expected in ("run sbx login", "devstral is not served", "agentlab setup", "server notes: program found",
+        for expected in ("run sbx login", "devstral is not served", "dr-tako setup", "server notes: program found",
                          "this folder can be shared"):
             self.assertIn(expected, text)
 
