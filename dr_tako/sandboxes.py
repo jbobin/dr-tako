@@ -126,6 +126,10 @@ def setting_value(key, raw, desired):
         return json.dumps({**value, "enabled": desired == "true"}, separators=(",", ":"))
     return desired
 
+def has_secret(name):
+    """Whether sbx holds a key under this name. The key itself is never read."""
+    return any(name in line.split() for line in cli("sbx", "secret", "ls", capture=True).stdout.splitlines())
+
 def providers():
     existing = json.loads(get_setting("model.providers") or "{}") or {}
     if not isinstance(existing, dict):

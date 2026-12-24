@@ -3,6 +3,7 @@ same `dr-tako run` as by hand, and says in plain words what they give."""
 import copy
 import json
 from pathlib import Path
+import urllib.parse
 
 from dr_tako import configure
 from dr_tako import doctor
@@ -22,7 +23,8 @@ TASKS = {
     "look": ("Look at my project", "The assistant can read one folder you choose, and cannot change it.", "ro"),
 }
 ACCOUNTS = (("My Claude account (not yet tested with Dr.Tako)", "claude", "anthropic"),
-            ("My ChatGPT account (not yet tested with Dr.Tako)", "codex", "openai"))
+            ("My ChatGPT account (not yet tested with Dr.Tako)", "codex", "openai"),
+            ("My organisation's AI gateway", "opencode", "gateway"))
 ASSISTANTS = {"claude": "Claude Code", "codex": "Codex", "opencode": "OpenCode"}
 SAMPLE = {
     "README.md": "# Sample project\n\nThings to ask your assistant:\n\n- Explain what this project does.\n"
@@ -84,10 +86,15 @@ def plan(task, choice, chosen=None):
     """Everything a start needs, checked, with nothing saved yet."""
     _, agent, engine, model = choice
     share, folder = TASKS[task][2], task_folder(task, chosen)
-    picked = {"sandboxes": {agent: {}}}
-    wizard.apply(picked, {agent: (engine, model)})
-    values = picked["sandboxes"][agent]
     document = settings.load()
+    if engine == "gateway":  # reached through the model service on this computer, unlike an account
+        if not document["gateway"]:
+            raise ValueError("No gateway is set. Go back and choose it again.")
+        values = {"engine": engine, "model": document["gateway"]["model"], "host_services": [settings.MODEL_SERVICE]}
+    else:
+        picked = {"sandboxes": {agent: {}}}
+        wizard.apply(picked, {agent: (engine, model)})
+        values = picked["sandboxes"][agent]
     box = session.chosen_box(document, agent, project=folder, share=None if share == "none" else share, extra=values)
     return {"task": task, "agent": agent, "folder": folder, "values": values,
             "preview": preview(document, box, agent),
@@ -106,7 +113,8 @@ def preview(document, box, agent):
     if box["engine"] in settings.REMOTE_ENGINES:
         lines.append(f"  {'Anthropic' if box['engine'] == 'anthropic' else 'OpenAI'}, over the internet.")
     elif box["engine"] == "gateway":
-        lines.append("  your organisation's AI gateway.")
+        host = urllib.parse.urlsplit(document["gateway"]["url"]).hostname
+        lines.append(f"  your organisation's AI gateway ({host}).")
     elif settings.leaves_computer("x.model", box["model"]):
         lines.append("  Ollama's servers, over the internet.")
     else:

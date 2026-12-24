@@ -91,8 +91,8 @@ class Wizard(ModalScreen):
         yield Static(clean_lines(self.planned["preview"]), id="preview", markup=False)
         note = "\n\nThe first start downloads the assistant and can take several minutes."
         if self.planned["values"]["host_services"]:
-            note += ("\nIn the assistant's window you will be asked to allow it to reach the model on this "
-                     "computer: answer yes.")
+            note += ("\nIn the assistant's window you will be asked to allow it to reach the model service on "
+                     "this computer: answer yes.")
         yield Static(note, markup=False)
 
     def can_go_on(self):
@@ -148,6 +148,12 @@ class Wizard(ModalScreen):
             await self.redraw()
             return
         self.keep_answers()
+        if ident == "next" and self.step == "ai" and self.choice[2] == "gateway":
+            async def configured():
+                self.step = "task"
+                await self.redraw()
+            tui_access.ask_gateway(self.app, configured)
+            return
         index = STEPS.index(self.step)
         if ident == "back":
             self.step = STEPS[index - 1]

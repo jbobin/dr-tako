@@ -13,7 +13,7 @@ from dr_tako import configure, guided, lab, logo, sandboxes, session, settings
 HAS_TEXTUAL = bool(importlib.util.find_spec("textual"))
 if HAS_TEXTUAL:
     from textual.widgets import Button, RadioButton
-    from dr_tako import tui, tui_guided, tui_widgets
+    from dr_tako import tui, tui_access, tui_guided, tui_widgets
 
 LOCAL = ("A model on this computer: devstral (llama.cpp)", "opencode", "llamacpp", "devstral")
 CLAUDE = ("My Claude account", "claude", "anthropic", None)
@@ -40,7 +40,7 @@ class Guided(LabCase):
         self.assertEqual(guided.start_mode(), "guided")
 
     def test_choices_are_what_can_answer_here(self):
-        self.assertEqual([c[1] for c in guided.choices()], ["opencode", "claude", "codex"])
+        self.assertEqual([c[1] for c in guided.choices()], ["opencode", "claude", "codex", "opencode"])
 
     def test_each_task_shares_what_it_says(self):
         (self.tmp / "mine").mkdir()
@@ -262,6 +262,76 @@ class Screens(Guided):
 
         with patch.object(tui, "spawn", spawn):
             self.drive(steps, size=(80, 24))
+
+    def gateway_key(self, stored):
+        """Stands in for `sbx secret`: what was asked for in the terminal, and whether a key is there."""
+        keys, asked = list(stored), []
+        for target, name, value in ((tui_access.sandboxes, "has_secret", lambda name: name in keys),
+                                    (tui.Lab, "in_terminal", lambda app, argv: asked.append(argv[1:]) or True)):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return asked
+
+    async def fill_gateway(self, app, pilot, url, model="our-model"):
+        form = app.screen
+        self.assertIsInstance(form, tui_access.Gateway)
+        form.query_one("#url").value, form.query_one("#model").value = url, model
+        for button in form.query(Button):
+            self.assertTrue(0 <= button.region.x and button.region.right <= 80, button.id)
+            self.assertLessEqual(button.region.bottom, 24, button.id)
+        await pilot.click("#use")
+        await pilot.pause(0.6)
+
+    def test_the_wizard_asks_where_the_gateway_is(self):
+        asked = self.gateway_key([])
+
+        async def steps(app, pilot):
+            await self.next(pilot)
+            options = app.screen.options
+            list(app.screen.query(RadioButton))[[o[2] for o in options].index("gateway")].value = True
+            await pilot.pause()
+            await self.next(pilot)
+            await self.fill_gateway(app, pilot, "http://not-https.example/v1")
+            self.assertIsInstance(app.screen, tui_access.Gateway)  # said on the form, which stays
+            self.assertIsNone(settings.load()["gateway"])
+            box = app.screen.query_one(".box").content_region
+            self.assertLessEqual(app.screen.query_one("#use").region.bottom, box.bottom)  # still in sight
+            await pilot.click("#cancel")
+            await pilot.pause()
+            self.assertEqual((app.screen.step, asked), ("ai", []))
+            await self.next(pilot)
+            await self.fill_gateway(app, pilot, "https://llm.example.com/v1")
+            self.assertEqual(app.screen.step, "task")
+            self.assertEqual(settings.load()["gateway"],
+                             {"url": "https://llm.example.com/v1", "wire": "openai", "model": "our-model"})
+            self.assertEqual(asked, [["secret", "set", "dr-tako-gateway"]])
+            await self.next(pilot)
+            self.assertIn("gateway (llm.example.com)", app.screen.planned["preview"])
+            await self.next(pilot)
+            folder = self.jobs[-1][1]
+            self.assertEqual(settings.project_overrides(folder, "opencode")["engine"], "gateway")
+        self.drive(steps, size=(80, 24))
+
+    def test_the_expert_screen_asks_where_the_gateway_is(self):
+        asked = self.gateway_key(["dr-tako-gateway"])
+        configure.set_gateway({"url": "https://old.example.com/v1", "wire": "anthropic", "model": "old"},
+                              settings.revision(settings.load()))
+
+        async def steps(app, pilot):
+            await pilot.press("n")
+            await pilot.pause()
+            app.screen.query_one("#model").value = "gateway"
+            await pilot.click("#start")
+            await pilot.pause()
+            self.assertEqual(app.screen.query_one("#url").value, "https://old.example.com/v1")  # to keep or edit
+            self.assertEqual(app.screen.query_one("#wire").value, "anthropic")
+            self.assertEqual(self.jobs, [])
+            await self.fill_gateway(app, pilot, "https://new.example.com/v1")
+            self.assertIn("--model", self.jobs[-1][0])
+            self.assertEqual(settings.load()["gateway"]["url"], "https://new.example.com/v1")
+            self.assertEqual(asked, [])  # a key is already stored
+        self.drive(steps, mode="expert", size=(80, 24))
 
     def test_quitting_from_the_guided_screens(self):
         def fits(app):

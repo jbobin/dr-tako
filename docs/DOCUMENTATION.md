@@ -247,7 +247,7 @@ Hosted engines and the LLM gateway, their credentials and the `--model` and `--n
 
 ### `gateway`
 
-`null`, or `{"url": "https://…", "wire": "openai" | "anthropic", "model": "…"}`: a company LLM gateway, used by `--model gateway`. Edited by hand only.
+`null`, or `{"url": "https://…", "wire": "openai" | "anthropic", "model": "…"}`: a company LLM gateway, used by `--model gateway`. Written by hand, or by the form that both full-screen interfaces show when you choose the gateway. Its key is stored by `sbx` under `dr-tako-gateway`.
 
 ### `grafana`
 
