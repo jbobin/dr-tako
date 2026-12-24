@@ -1,4 +1,5 @@
 """Ask which model the agents use: at the first run, or with `agentlab setup`."""
+from agentlab import configure
 from agentlab import paths
 from agentlab import sandboxes
 from agentlab import settings
@@ -36,8 +37,9 @@ def choose_model(ask=input):
             break
         if answer.isdigit() and 1 <= int(answer) <= len(options):
             document = settings.load()
+            expected = settings.revision(document)
             apply(document, options[int(answer) - 1][1])
-            settings.save(document)
+            configure.commit(document, expected)
             print(f"Saved in {settings.PATH}. Change it later with `agentlab setup`.")
             break
     (paths.HOME / "choose-model").unlink(missing_ok=True)

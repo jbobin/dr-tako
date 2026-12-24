@@ -3,6 +3,7 @@
 ## 0.6.0 (unreleased)
 
 ### Added
+- A guided mode for newcomers, beside the full-screen interface (`v` switches): requirements, AI, task, a plain preview, then one screen to follow the assistant. `run --no-grafana`.
 - New sandboxes are made from the agent image already cached: `agentlab update` (or `b` then `u` on the full-screen interface) downloads a newer one. `doctor` warns when it is over 30 days old.
 - A catalogue of configuration examples in `agentlab/examples/`. In the settings editor of the full-screen interface they are listed by group, with what each opens and risks, and can be combined; the guide is there too.
 - Folders and websites can be added to a running sandbox until its session stops: `agentlab grant` / `revoke`, and buttons on the full-screen interface.
@@ -27,6 +28,23 @@
 - CeCILL 2.1 license, test workflow.
 
 ### Fixed
+- A clone with changes not committed, stashes or loose commits is no longer deleted; `sandboxes rm --discard` does.
+- `attach` is refused for a session that is stopping or half started, and `grant folder` says to open the agent first.
+- Settings are saved only if unchanged since they were read, and put back if the permissions cannot be applied.
+- A tool server in a folder an agent can see is refused before it is run.
+- Moving an agent to a hosted or cloud model is shown as an access change.
+- A sandbox with more access than its settings (folders, ports, hosts) is no longer reused; `run` says what is extra.
+- A sandbox whose creation was interrupted is made again, and an interrupted start shows as such.
+- `sandboxes ls` shows each sandbox's image; `run` and `doctor` warn about global `sbx` allow rules.
+- Settings and session records are written in one step, so none is ever read half-written.
+- Hosts and ports are compared in one spelling (`PyPI.org.:0443` is `pypi.org:443`); a malformed `ports` gives a message.
+- A sandbox can have 16 requests in progress; an upstream server has 60 seconds in all.
+- `stop` exits with an error when something did not stop or could not be removed.
+- Each data folder has its own Grafana stack; `~/.agentlab` keeps its name and history. Stop sessions of other folders before upgrading.
+- Monitoring reads only new audit events at each scrape.
+- `sandboxes rm` (and the delete button) fetches a clone's commits first and keeps the sandbox if that fails; `prune` also does so for clones asked for in the settings.
+- A tool call that waited behind another one is checked again when it is sent: halt, stop, a changed permission or a replaced server now refuse it.
+- A read-only folder inside a writable one, which the agent could get around, and folders overlapping a clone are refused.
 - A plain `run` no longer replaces a `:clone` or `:ro` of the current folder, set in `lab.json` or the project file, with a read and write share. `--rw` asks for that explicitly.
 - Empty folders left by Docker where Grafana's files belong no longer block `run` and `stop`, and `stop` shuts the containers down even when those files cannot be prepared.
 

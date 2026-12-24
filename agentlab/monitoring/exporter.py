@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import sqlite3
+import threading
 import time
 
 TOOLS = ("request_status", "unknown_tool")
@@ -77,40 +78,67 @@ def sandbox_metrics(data, add):
 def escape(value):
     return str(value).replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
 
-def read(database):
-    """One consistent, read-only snapshot."""
-    uri = Path(database).resolve().as_uri() + "?mode=ro"
-    with closing(sqlite3.connect(uri, uri=True, timeout=2)) as c:
-        c.execute("PRAGMA query_only=ON")
-        c.execute("BEGIN")
-        halted = c.execute("SELECT halted FROM state WHERE id=1").fetchone()[0]
-        revision, document = c.execute("SELECT revision,document FROM policy WHERE id=1").fetchone()
-        requests = c.execute("SELECT created,status FROM requests").fetchall()
-        events = c.execute("SELECT time,actor,action,detail FROM events ORDER BY id").fetchall()
-    return halted, revision, json.loads(document)["approval_ttl_seconds"], requests, events
+class Totals:
+    """What the events so far add up to, so that each scrape reads only the new ones. Nothing is deleted."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.reset(None)
 
-def collect(database, now=None):
-    now = time.time() if now is None else now
-    halted, revision, ttl, requests, events = read(database)
-    tools, sessions, decisions, open_sessions = Counter(), Counter(), Counter(), set()
-    for _, actor, action, raw in events:
+    def reset(self, source):
+        self.source, self.last_id, self.last_time = source, 0, 0
+        self.tools, self.sessions, self.decisions, self.open_sessions = Counter(), Counter(), Counter(), set()
+
+    def add(self, number, when, actor, action, raw):
         detail = json.loads(raw)
         if actor == "agent" and (action in TOOLS or "__" in action):  # older history may hold other names
             tool = action  # lab.py records only listed tools, else "unknown_tool"
             result = "denied_or_error" if "error" in detail else detail.get("status") if "__" in tool else "read"
-            tools[tool, result if result in RESULTS else "read"] += 1
+            self.tools[tool, result if result in RESULTS else "read"] += 1
         elif actor == "runtime" and action in SESSION_EVENTS:
             outcome, session = SESSION_EVENTS[action], detail.get("session")
-            sessions[outcome] += 1
+            self.sessions[outcome] += 1
             if session:
-                (open_sessions.add if outcome == "started" else open_sessions.discard)(session)
+                (self.open_sessions.add if outcome == "started" else self.open_sessions.discard)(session)
         elif actor == "supervisor" and action in ("applied", "approved", "denied"):
-            decisions["denied" if action == "denied" else "applied"] += 1
-    pending = [created for created, status in requests if status == "pending" and created + ttl >= now]
+            self.decisions["denied" if action == "denied" else "applied"] += 1
+        self.last_id, self.last_time = number, max(self.last_time, when)
+
+def read(database, totals):
+    """One consistent, read-only snapshot; the new events go into `totals`."""
+    uri = Path(database).resolve().as_uri() + "?mode=ro"
+    source = (str(database), Path(database).stat().st_ino)
+    with closing(sqlite3.connect(uri, uri=True, timeout=2)) as c:
+        c.execute("PRAGMA query_only=ON")
+        c.execute("BEGIN")
+        newest = c.execute("SELECT COALESCE(MAX(id),0) FROM events").fetchone()[0]
+        if totals.source != source or newest < totals.last_id:  # another database: start again
+            totals.reset(source)
+        for row in c.execute("SELECT id,time,actor,action,detail FROM events WHERE id>? ORDER BY id",
+                             (totals.last_id,)):
+            totals.add(*row)
+        halted = c.execute("SELECT halted FROM state WHERE id=1").fetchone()[0]
+        revision, document = c.execute("SELECT revision,document FROM policy WHERE id=1").fetchone()
+        statuses = dict(c.execute("SELECT status,COUNT(*) FROM requests GROUP BY status").fetchall())
+        waiting = [row[0] for row in c.execute("SELECT created FROM requests WHERE status='pending'")]
+    return halted, revision, json.loads(document)["approval_ttl_seconds"], statuses, waiting
+
+def collect(database, now=None, totals=None):
+    totals = totals or Totals()
+    with totals.lock:
+        try:
+            return _collect(database, time.time() if now is None else now, totals)
+        except Exception:
+            totals.reset(None)  # never keep half of a reading
+            raise
+
+def _collect(database, now, totals):
+    halted, revision, ttl, statuses, waiting = read(database, totals)
+    tools, sessions, open_sessions = totals.tools, totals.sessions, totals.open_sessions
+    decisions = Counter(totals.decisions)
+    pending = [created for created in waiting if created + ttl >= now]
     # Request rows reflect cancellations and expirations once they are persisted.
-    decisions["cancelled"] = sum(status == "cancelled" for _, status in requests)
-    decisions["expired"] = sum(status == "expired" or (status == "pending" and created + ttl < now)
-                               for created, status in requests)
+    decisions["cancelled"] = statuses.get("cancelled", 0)
+    decisions["expired"] = statuses.get("expired", 0) + len(waiting) - len(pending)
 
     out = []
     def metric(name, kind, help_text, values):
@@ -136,19 +164,20 @@ def collect(database, now=None):
     gauge("unclosed_sessions", "Recorded sessions without a detach event; not direct VM health.", len(open_sessions))
     metric("approval_outcomes", "gauge", "Recorded and derived approval outcome totals.",
            [({"decision": decision}, decisions[decision]) for decision in DECISIONS])
-    gauge("last_event_timestamp_seconds", "Unix time of most recent stored audit event.",
-          max((row[0] for row in events), default=0))
+    gauge("last_event_timestamp_seconds", "Unix time of most recent stored audit event.", totals.last_time)
     network(database, metric)
     return "\n".join(out) + "\n"
 
 def serve(database, host, port):
+    totals = Totals()
+
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path != "/metrics":
                 self.send_error(404)
                 return
             try:
-                payload = collect(database).encode()
+                payload = collect(database, totals=totals).encode()
             except (OSError, ValueError, TypeError, KeyError, AttributeError, sqlite3.Error):
                 payload = UNAVAILABLE
             # Always 200: Prometheus discards the body of an error response.

@@ -31,6 +31,7 @@ def parser():
     run.add_argument("agent", nargs="?", choices=settings.AGENTS, default=session.DEFAULT_AGENT,
                      help=f"default: {session.DEFAULT_AGENT}")
     run.add_argument("--model", choices=session.MODELS, help="where the model runs (default: lab.json)")
+    run.add_argument("--no-grafana", action="store_true", help="start this session without Grafana")
     run.add_argument("--network", choices=list(session.NETWORKS), help="only what the model needs, or all the kit's hosts")
     folder = run.add_mutually_exclusive_group()
     folder.add_argument("--rw", action="store_true",
@@ -81,7 +82,10 @@ def parser():
     boxes = command(commands, "sandboxes", "List or delete the lab's sandboxes")
     verbs = boxes.add_subparsers(dest="action", metavar="action", required=True)
     command(verbs, "ls", "List them and say which settings use each")
-    command(verbs, "rm", "Delete some, with the work inside them").add_argument("names", nargs="+", metavar="name")
+    delete = command(verbs, "rm", "Delete some, with the work inside them")
+    delete.add_argument("names", nargs="+", metavar="name")
+    delete.add_argument("--discard", action="store_true",
+                        help="also delete a clone that has changes not committed; its commits are still fetched")
     command(verbs, "prune", "Delete the ones no session and no settings use any more").add_argument(
         "--yes", action="store_true", help="do not ask")
     command(commands, "uninstall", "Remove the lab's sandboxes, volumes and sbx providers").add_argument(
@@ -142,7 +146,7 @@ def dispatch(args):
         elif args.action == "prune":
             session.prune(args.yes)
         else:
-            session.remove_named(args.names)
+            session.remove_named(args.names, args.discard)
     elif name == "uninstall":
         session.uninstall(args.yes)
     elif name == "setup":
@@ -159,6 +163,7 @@ def dispatch(args):
             wizard.choose_model()
         manifest = session.start(args.agent, terminals=not args.no_terminals, browser=not args.no_browser,
                       model=args.model, network=args.network, project=os.getcwd(),
+                      monitoring=not args.no_grafana,
                       share=None if args.no_folder else "clone" if args.clone else "ro" if args.ro
                       else "rw" if args.rw else "default")
         session.approvals_here(manifest, notify=not args.no_notify)

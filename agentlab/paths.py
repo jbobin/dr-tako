@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import tempfile
 
 PACKAGE = Path(__file__).resolve().parent
 SOURCE = PACKAGE.parent  # a source checkout when it holds pyproject.toml, else site-packages
@@ -26,6 +27,21 @@ def _adopt(server):
     if command == ["python3", "./servers/openalex.py"]:
         return {"command": ["python3", "-I", "-m", "agentlab.servers.openalex"]}
     return {"command": [str(SOURCE / item[2:]) if item.startswith("./") else item for item in command]}
+
+def write_atomic(path, text):
+    """Replace a file in one step, readable by you only: a reader sees the old text or the new, never a part.
+    A link is followed, so a settings file kept elsewhere stays there."""
+    path = Path(os.path.realpath(path))
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as file:
+            file.write(text)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
 
 def prepare(config):
     """On first use, fill the data folder: copy what an earlier version kept in the source folder, else start

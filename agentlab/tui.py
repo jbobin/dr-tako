@@ -2,6 +2,7 @@
 
 Reading the lab and answering requests call the same functions as the commands. Anything slow (start, stop, delete,
 doctor) runs the `agentlab` command itself as a child process, and its output is shown here."""
+from collections import deque
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Log, Select, Static
 
 from agentlab import desktop
+from agentlab import guided
 from agentlab import images
 from agentlab import lab
 from agentlab import paths
@@ -25,9 +27,10 @@ from agentlab import sandboxes
 from agentlab import session
 from agentlab import settings
 from agentlab import tui_access
-from agentlab.tui_widgets import PROBLEMS, Choice, Dialog, clean, clean_lines, fill, key_of, make_table
+from agentlab import tui_guided
+from agentlab.tui_widgets import (ARM_DELAY, PROBLEMS, Choice, Dialog, Logo, clean, clean_lines, fill, key_of,
+                                  make_table)
 
-ARM_DELAY = 0.8  # seconds before a request dialog listens: keys typed earlier must not decide it
 def command(*args):
     """The `agentlab` command. -I: it is run from folders an agent can write to, and must not import from them."""
     return [sys.executable, "-I", "-u", "-m", "agentlab.cli", *args]
@@ -135,7 +138,7 @@ class Sandboxes(Dialog):
         with Vertical(classes="box wide"):
             yield Static("d: delete the highlighted one   p: delete the unused ones   Esc: close\n"
                          "u: download newer agent images (new sandboxes otherwise use the cached ones)", markup=False)
-            yield make_table("boxes", "Sandboxes", "sandbox", "agent", "state", "used by")
+            yield make_table("boxes", "Sandboxes", "sandbox", "agent", "state", "image", "used by")
 
     def on_mount(self):
         self.table = self.query_one("#boxes", DataTable)
@@ -149,7 +152,7 @@ class Sandboxes(Dialog):
         except PROBLEMS as error:
             self.app.call_from_thread(self.app.say, f"Cannot list sandboxes: {error}", "error")
             return
-        self.app.call_from_thread(fill, self.table, [(r["name"], [r["name"], r["agent"], r["state"], r["use"]])
+        self.app.call_from_thread(fill, self.table, [(r["name"], [r["name"], r["agent"], r["state"], r["image"], r["use"]])
                                                      for r in rows])
 
     def action_update(self):
@@ -163,8 +166,8 @@ class Sandboxes(Dialog):
         def answered(answer):
             if answer:
                 self.dismiss(["sandboxes", "rm", name])
-        self.app.push_screen(Choice(f"Delete {name}?\nThe work inside it is lost, including commits of a clone that "
-                                    "were not fetched.", ("delete", "Delete")), answered)
+        self.app.push_screen(Choice(f"Delete {name}?\nThe work inside it is lost. The commits of a clone are "
+                                    "fetched first; if that fails, or it has changes not committed, it is kept.", ("delete", "Delete")), answered)
 
     def action_prune(self):
         def answered(answer):
@@ -200,27 +203,46 @@ class Lab(App):
     .box .tools { height: 1fr; max-height: 100%; }
     .box TextArea { height: 1fr; margin-top: 1; }
     #catalogue { height: 1fr; }
+    #heading, #top { height: auto; }
+    #heading > Static, #top > Static { width: 1fr; }
+    #mark { margin-right: 2; }
+    .page { background: $background; }
+    .page .banner { width: 1fr; background: $primary; text-style: bold; content-align: center middle; }
+    .page Logo { margin: 0 2; }
+    .page .title { padding: 0 2; text-style: bold; }
+    .page .content { height: 1fr; padding: 0 2; }
+    .page #state { padding: 1 2; }
+    .page #request { border: round $primary; padding: 0 1; }
+    .page .buttons { padding: 0 1; margin-top: 0; }
+    .page .buttons Button { min-width: 8; margin-left: 1; }
+    .page .warn { color: $warning; }
+    .page .fail { color: $error; }
     #examples-list { width: 30; height: 100%; }
     .box #details { height: 100%; max-height: 100%; width: 1fr; padding: 0 1; }
     .box .arguments { max-height: 30vh; margin: 1 0; border: round $secondary; }
     .buttons { height: auto; align-horizontal: right; margin-top: 1; }
     .buttons Button { margin-left: 2; }
+    .tight Button { min-width: 0; margin-left: 1; }
     """
     BINDINGS = [Binding("n", "new", "New"), Binding("a", "attach", "Attach"), Binding("s", "stop", "Stop"),
                 Binding("r", "review", "Review"), Binding("h", "halt", "Halt/Resume"),
                 Binding("b", "sandboxes", "Sandboxes"), Binding("g", "grafana", "Grafana"),
-                Binding("d", "doctor", "Doctor"), Binding("q", "quit", "Quit"),
+                Binding("d", "doctor", "Doctor"), Binding("v", "guided", "Guided view"), Binding("q", "quit", "Quit"),
                 # Shown on the buttons instead: the footer has no room for them.
                 *(Binding(key, action, label, show=False) for key, action, label in BAR)]
 
-    def __init__(self):
+    def __init__(self, mode="expert"):
+        """`mode`: "guided", "expert", or None to ask."""
         super().__init__()
         self.manifests, self.pending, self.folders, self.states = [], {}, {}, {}
         self.seen, self.job, self.problem, self.working = set(), None, None, 0
+        self.mode, self.halted, self.failed, self.tail = mode, False, False, deque(maxlen=50)
 
     def compose(self):
         yield Header()
-        yield Static(id="status", markup=False)
+        with Horizontal(id="heading"):
+            yield Logo(id="mark")
+            yield Static(id="status", markup=False)
         yield make_table("sessions", "Sessions", "agent", "folder", "sandbox", "state", "added")
         with Horizontal(id="bar"):
             for key, action, label in BAR:
@@ -247,6 +269,52 @@ class Lab(App):
         self.set_interval(1.0, self.poll_lab)
         self.set_interval(5.0, self.poll_sandboxes)
         self.set_interval(0.3, self.poll_job)
+        self.on_resize()
+        if self.mode == "guided":
+            self.show_guided()
+        elif self.mode is None:
+            self.push_screen(tui_guided.ModeQuestion(), self.chosen_mode)
+
+    def on_resize(self):
+        # Only where the tables keep their room.
+        for mark in self.screen_stack[0].query("#mark"):
+            mark.fit(self.size, from_height=42)
+
+    # --- the guided mode ----------------------------------------------------
+
+    def chosen_mode(self, mode):
+        try:
+            guided.remember(mode)
+        except OSError as error:
+            self.say(error, "warning")
+        self.mode = mode
+        if mode == "guided":
+            self.show_guided()
+
+    def action_guided(self):
+        self.chosen_mode("guided")
+
+    def show_guided(self):
+        """The home screen if something runs or is starting, else the wizard."""
+        if self.job or session.sessions():
+            self.push_screen(tui_guided.Home(), self.left_home)
+        else:
+            self.push_screen(tui_guided.Wizard(), self.left_wizard)
+
+    def left_wizard(self, answer):
+        if answer == "expert":
+            self.chosen_mode("expert")
+        elif answer:
+            planned = answer[1]
+            self.start_job(planned["args"], planned["folder"])
+            self.push_screen(tui_guided.Home(), self.left_home)
+
+    def left_home(self, answer):
+        if answer == "expert":
+            self.chosen_mode("expert")
+        elif answer == "new":
+            self.failed = False
+            self.push_screen(tui_guided.Wizard(), self.left_wizard)
 
     def say(self, message, severity="information"):
         self.notify(clean(message), severity=severity, markup=False)
@@ -262,7 +330,7 @@ class Lab(App):
             return
         self.manifests = [m for m in manifests if m]
         self.pending = {row["id"]: row for row in data["pending"]}
-        halted = data["state"]["halted"]
+        halted = self.halted = bool(data["state"]["halted"])
         busy = "   working…" if self.job else ""
         self.status.update(f"Tool calls: {'HALTED' if halted else 'ACTIVE'}   "
                            f"Waiting requests: {len(self.pending)}{busy}")
@@ -282,7 +350,9 @@ class Lab(App):
     def session_row(self, manifest):
         resources = manifest["resources"]
         name = resources[0]["name"] if resources else ""
-        state = "stop incomplete" if manifest.get("stopping") else self.states.get(name, "?" if name else "starting")
+        state = ("stop incomplete" if manifest.get("stopping")
+                 else "interrupted: stop it" if session.interrupted(manifest)
+                 else self.states.get(name, "?" if name else "starting"))
         return manifest["id"], [", ".join(r["agent"] for r in resources), manifest.get("project") or "no folder",
                                 name, state, len(manifest.get("grants", [])) or ""]
 
@@ -291,7 +361,8 @@ class Lab(App):
         folder = self.folders.get(row["session"])
         message = (f"{row['agent'] or 'An agent'}{f' in {os.path.basename(folder)}' if folder else ''}"
                    f" asks for {row['tool']}")
-        self.say(f"Approval needed: {message}. Press r.", "warning")
+        if not isinstance(self.screen, tui_guided.Home):  # it shows the question itself
+            self.say(f"Approval needed: {message}. Press r.", "warning")
         self.run_worker(lambda: desktop.notify("Approval needed", message), thread=True)
 
     @work(thread=True, exclusive=True, group="states")
@@ -307,7 +378,8 @@ class Lab(App):
 
     # --- commands run as child processes ------------------------------------
 
-    def start_job(self, args, cwd=None):
+    def start_job(self, args, cwd=None, then=None):
+        """`then`: (args, cwd) of the command to run next, if this one succeeds."""
         if self.job:
             self.say("Wait for the current operation to finish.", "warning")
             return
@@ -320,7 +392,9 @@ class Lab(App):
             self.say(f"Could not run: {error}", "error")
             return
         self.output.write_line(clean(f"$ agentlab {' '.join(args)}"))
-        self.job = {"process": process, "log": Path(log), "read": 0, "name": args[0]}
+        self.tail.clear()
+        self.failed = False
+        self.job = {"process": process, "log": Path(log), "read": 0, "name": args[0], "then": then}
 
     def poll_job(self):
         if not self.job:
@@ -335,16 +409,21 @@ class Lab(App):
         self.job["read"] += len(chunk)
         for line in chunk.decode("utf-8", "replace").splitlines():
             self.output.write_line(clean(line))
+            self.tail.append(clean(line))
         if code is None:
             return
-        name, self.job = self.job["name"], None
+        name, then, self.job = self.job["name"], self.job["then"], None
+        self.failed = bool(code)
         log.unlink(missing_ok=True)
-        if code:
-            self.say(f"`agentlab {name}` failed: see Output.", "error")
+        if code:  # the guided screen shows no output, so say why here
+            reason = next((line for line in reversed(self.tail) if line.startswith("Error:")), None)
+            self.say(reason or f"`agentlab {name}` failed: see Output.", "error")
         else:
             self.say(f"`agentlab {name}` finished.")
         self.poll_lab()
         self.poll_sandboxes()
+        if then and not code:
+            self.start_job(*then)
 
     # --- actions ------------------------------------------------------------
 
@@ -388,8 +467,10 @@ class Lab(App):
 
     def action_attach(self):
         manifest = self.selected_session()
-        if not manifest or not manifest["resources"]:
-            return
+        if manifest and manifest["resources"]:
+            self.attach(manifest)
+
+    def attach(self, manifest):
         record = manifest["resources"][0]
         args = ("attach", record["agent"], "--session", manifest["id"])
         try:
@@ -489,8 +570,8 @@ class Lab(App):
             self.working -= 1
             if error:
                 self.say(error, "error")
-            else:
-                done(result)
+                return None
+            return done(result)  # call_from_thread awaits a coroutine
 
         def work_():
             try:
@@ -526,6 +607,6 @@ class Lab(App):
         tui_access.edit_project(self, project or os.path.realpath(os.getcwd()))
 
 def run():
-    message = Lab().run()
+    message = Lab(guided.start_mode()).run()
     if message:
         print(message)

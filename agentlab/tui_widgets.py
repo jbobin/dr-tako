@@ -8,8 +8,43 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Static
 
+from agentlab import logo
+
+ARM_DELAY = 0.8  # seconds before a request listens: keys typed earlier must not decide it
+
 # Without a lab.json that works, or with sbx unwell, the screen says so and stays open.
 PROBLEMS = (ValueError, KeyError, OSError, sqlite3.Error, subprocess.SubprocessError)
+
+# Quarter blocks, indexed by the dots that are inked: 1 upper left, 2 upper right, 4 lower left, 8 lower right.
+QUARTERS = " ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█"
+
+def draw(rows):
+    """The dots as text: each character shows a square of two by two, in one or two colours."""
+    art = Text(no_wrap=True)
+    for top, bottom in zip(rows[::2], rows[1::2]):
+        for x in range(0, len(top), 2):
+            dots = top[x:x + 2] + bottom[x:x + 2]
+            ink = next((dot for dot in dots if dot != "."), None)
+            if ink is None:
+                art.append(" ")
+                continue
+            paper = next((dot for dot in dots if dot not in (".", ink)), None)
+            character = QUARTERS[sum(1 << number for number, dot in enumerate(dots) if dot == ink)]
+            style = logo.COLOURS[ink] + (f" on {logo.COLOURS[paper]}" if paper else "")
+            art.append(character, style=style)
+        art.append("\n")
+    art.right_crop(1)  # the last line end only
+    return art
+
+class Logo(Static):
+    """The octopus, if the terminal is tall and wide enough to spare it the room."""
+    def fit(self, size, from_height=28):
+        self.display = size.height >= from_height and size.width >= 60
+
+    def on_mount(self):
+        self.styles.width = len(logo.SMALL[0]) // 2
+        self.update(draw(logo.SMALL))
+        self.fit(self.app.size)
 
 def clean(value):
     """Text from agents, folder names and programs: nothing in it may act on the terminal."""

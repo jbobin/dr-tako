@@ -76,6 +76,11 @@ def _choice(value, key, where):
     if value not in CHOICES[key]:
         raise ValueError(f"{where} must be one of {', '.join(CHOICES[key])}.")
 
+def canonical(value):
+    """One spelling per destination, so rules compare: lower case, no trailing dot, the port as a plain number."""
+    host, colon, port = value.lower().partition(":")
+    return host.rstrip(".") + (f":{int(port)}" if colon else "")
+
 def egress_rules(values):
     """Exact public host:port rules only, so no sandbox can be granted host services."""
     if not isinstance(values, list) or len(values) > 20:
@@ -85,8 +90,8 @@ def egress_rules(values):
         match = isinstance(value, str) and re.fullmatch(r"([a-zA-Z0-9][a-zA-Z0-9.-]{0,252}):(\d{1,5})", value)
         if not match or not 1 <= int(match.group(2)) <= 65535 or ".." in match.group(1):
             raise ValueError("Network destinations must be exact host:port strings (no wildcards).")
-        rule = value.lower()
-        host = rule.rsplit(":", 1)[0].rstrip(".")
+        rule = canonical(value)
+        host = rule.rsplit(":", 1)[0]
         last = host.rsplit(".", 1)[-1]
         if last.isdigit() or last.startswith("0x"):
             try:
@@ -107,7 +112,9 @@ def block_rules(values):
     for value in values:
         if not isinstance(value, str) or not re.fullmatch(r"(\*\.)?[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}(:\d{1,5})?", value):
             raise ValueError("Blocked hosts must look like host, host:port or *.domain.")
-    return list(dict.fromkeys(value.lower() for value in values))
+        if ":" in value and not 1 <= int(value.rsplit(":", 1)[1]) <= 65535:
+            raise ValueError("Blocked ports are from 1 to 65535.")
+    return list(dict.fromkeys(canonical(value) for value in values))
 
 def inside(path, parent):
     """samefile, not string comparison: macOS ignores case and has several names for one folder."""
@@ -166,6 +173,18 @@ def shared_folder(entry, servers):
             raise ValueError(refuse + " (it overlaps the lab, its Python or a gateway server).")
     return str(path), access
 
+def check_overlaps(folders, where):
+    """An agent has root in its sandbox: it can rename the writable folder above a read-only one and put its own in
+    its place, so that one protects nothing. A clone's repository may not be shared a second way either. A writable
+    folder inside a read-only one is fine."""
+    for index, (path, access) in enumerate(folders):
+        for other_index, (other, other_access) in enumerate(folders):
+            if index == other_index or not inside(Path(path), Path(other)):
+                continue
+            if "clone" in (access, other_access) or (access, other_access) == ("ro", "rw"):
+                raise ValueError(f"{where}: {path}:{access} and {other}:{other_access} overlap. A read-only folder "
+                                 "inside a writable one is not protected, and a clone may not overlap another folder.")
+
 def validate_sandbox(agent, box, servers):
     where = f"sandboxes.{agent}"
     _exact(box, SANDBOX_FIELDS, where)
@@ -198,8 +217,7 @@ def validate_sandbox(agent, box, servers):
             raise ValueError(f"{where}: {rule} is both allowed and blocked.")
     if not isinstance(box["folders"], list) or len(box["folders"]) > 8:
         raise ValueError(f"{where}.folders must list at most 8 folders.")
-    for entry in box["folders"]:
-        shared_folder(entry, servers)
+    check_overlaps([shared_folder(entry, servers) for entry in box["folders"]], f"{where}.folders")
     clones = [entry for entry in box["folders"] if entry.endswith(":clone")]
     if len(clones) > 1 or (clones and box["folders"][0] != clones[0]):
         raise ValueError(f"{where}.folders: at most one folder may be a :clone, and it must come first.")
@@ -207,8 +225,9 @@ def validate_sandbox(agent, box, servers):
     if image is not None and not (isinstance(image, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}", image)):
         raise ValueError(f"{where}.image must be null or an image reference such as myteam/tools:1.")
     ports = box["ports"]
-    if (not isinstance(ports, list) or len(ports) > 8 or len(set(ports)) != len(ports)
-            or any(type(port) is not int or not 1024 <= port <= 65535 for port in ports)):
+    if (not isinstance(ports, list) or len(ports) > 8
+            or any(type(port) is not int or not 1024 <= port <= 65535 for port in ports)
+            or len(set(ports)) != len(ports)):
         raise ValueError(f"{where}.ports must list at most 8 different ports from 1024 to 65535.")
 
 def validate_url(url, where):
@@ -426,7 +445,7 @@ def load_project(project):
 def save_project(project, document):
     path = project_file(project)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    paths.write_atomic(path, json.dumps(document, indent=2) + "\n")
     return path
 
 def revision(document):
@@ -434,9 +453,7 @@ def revision(document):
 
 def save(document):
     validate(document)
-    temporary = PATH.with_name(PATH.name + ".tmp")
-    temporary.write_text(json.dumps(compact(document), indent=2) + "\n", encoding="utf-8")
-    os.replace(temporary, PATH)
+    paths.write_atomic(PATH, json.dumps(compact(document), indent=2) + "\n")
 
 def leaves(document, prefix=""):
     """Dotted paths of every setting. Lists count as one value."""
@@ -453,7 +470,15 @@ def sensitive(path):
     """Settings that change what an agent can reach or do."""
     return path.startswith(("policy.", "servers.", "gateway")) or path.endswith((".egress", ".folders", ".block", ".kit_hosts", ".host_services", ".image", ".ports"))
 
+def leaves_computer(path, value):
+    """Would this value of an engine or a model send what the agent reads to someone else?"""
+    if path.endswith(".engine"):
+        return value not in (None, *LOCAL_ENGINES)
+    return path.endswith(".model") and isinstance(value, str) and value.endswith((":cloud", "-cloud"))
+
 def diff(old, new):
     before, after = leaves(old), leaves(new)
-    return [{"path": path, "old": before.get(path), "new": after.get(path), "sensitive": sensitive(path)}
+    return [{"path": path, "old": before.get(path), "new": after.get(path),
+             "sensitive": sensitive(path) or leaves_computer(path, after.get(path)),
+             "leaves": leaves_computer(path, after.get(path))}
             for path in {**before, **after} if json.dumps(before.get(path)) != json.dumps(after.get(path))]
