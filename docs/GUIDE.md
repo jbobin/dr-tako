@@ -322,6 +322,7 @@ dr-tako run claude --model anthropic               # only Anthropic's API and si
 dr-tako run codex  --model openai                  # OpenAI, likewise
 dr-tako run claude --model gateway                 # your company's LLM gateway
 dr-tako run codex  --model openai --network all    # also the agent kit's other hosts
+dr-tako run opencode --model own                   # OpenCode's own models and providers
 ```
 
 Claude Code can use `anthropic`, Codex `openai`, OpenCode either. Set up the credential once; the lab never reads it.
@@ -345,6 +346,13 @@ Claude Code can use `anthropic`, Codex `openai`, OpenCode either. Set up the cre
 
 `wire` is the API the gateway speaks, `openai` or `anthropic`; `url` is its base address, without `/chat/completions`
 or `/messages`.
+
+**OpenCode's own models:** choose **OpenCode's own models** (guided, step 2), the model `own` (expert screen) or
+`--model own`. Dr.Tako sets no model: pick one inside with `/models`, or add a provider with `/connect`. For this, **all
+the hosts of OpenCode's kit are opened**, about 30, among them GitHub, npm and several AI providers: what the agent reads
+can leave through any of them, and a key `sbx` holds for one of them (such as `anthropic`) is usable there. For OpenCode
+Zen alone, set `engine` to `builtin`, `model` to `null`, `host_services` to `[]`, `kit_hosts` to `block` and `egress` to
+`["opencode.ai:443"]` under `sandboxes.opencode`.
 
 - With a hosted or gateway model, your prompts and what the agent reads leave your computer, and may be billed.
 - Each choice has its own sandbox. Work is not shared between them.

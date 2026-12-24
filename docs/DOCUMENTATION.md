@@ -114,7 +114,7 @@ dr-tako uninstall                          # section 13
 | `run` option | Does |
 |---|---|
 | `--rw`, `--ro`, `--clone`, `--no-folder` | how the current folder is shared |
-| `--model local\|anthropic\|openai\|gateway` | where the model runs, for this session |
+| `--model local\|anthropic\|openai\|gateway\|own` | where the model runs, for this session |
 | `--network provider\|all` | only what the model needs, or all the agent kit's hosts |
 | `--no-grafana` | start without Grafana |
 | `--no-terminals`, `--no-browser`, `--no-notify` | no agent window, Grafana tab or desktop notification |
@@ -211,7 +211,7 @@ that folder; `--model` and `--network` come last.
 
 ### `sandboxes.<claude|codex|opencode|shell|copilot|cursor>`
 
-`shell`, `copilot` and `cursor` use their own account or no model: `engine` is `builtin`, `model` null and `host_services` empty, whatever `defaults` says, and `--model` does not apply. `kit_hosts` defaults to `keep` for Copilot and Cursor and `block` for the shell. `sbx` connects the lab's tools to every agent except Cursor, for which the lab writes `~/.cursor/mcp.json` inside the sandbox.
+`shell`, `copilot` and `cursor` use their own account or no model: `engine` is `builtin`, `model` null and `host_services` empty, whatever `defaults` says, and `--model` does not apply. `opencode` may also be `builtin`: it then brings its own models and providers (`--model own`, which keeps the kit's hosts open). `kit_hosts` defaults to `keep` for Copilot and Cursor and `block` for the shell. `sbx` connects the lab's tools to every agent except Cursor, for which the lab writes `~/.cursor/mcp.json` inside the sandbox.
 
 | Field | Values | Meaning |
 |---|---|---|

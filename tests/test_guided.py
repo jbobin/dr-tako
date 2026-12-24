@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from test_lab import LabCase, newest  # first: it puts the source folder on sys.path
-from dr_tako import configure, guided, lab, logo, sandboxes, session, settings
+from dr_tako import configure, guided, lab, logo, sandboxes, session, settings, wizard
 
 HAS_TEXTUAL = bool(importlib.util.find_spec("textual"))
 if HAS_TEXTUAL:
@@ -40,7 +40,36 @@ class Guided(LabCase):
         self.assertEqual(guided.start_mode(), "guided")
 
     def test_choices_are_what_can_answer_here(self):
-        self.assertEqual([c[1] for c in guided.choices()], ["opencode", "claude", "codex", "opencode"])
+        self.assertEqual([c[1] for c in guided.choices()], ["opencode", "claude", "codex", "opencode", "opencode"])
+
+    def test_opencodes_own_models_open_its_hosts_and_another_choice_closes_them(self):
+        own = next(c for c in guided.choices() if c[2] == "builtin")
+        planned = guided.plan("try", own)
+        self.assertEqual(planned["values"],
+                         {"engine": "builtin", "model": None, "host_services": [], "kit_hosts": "keep"})
+        self.assertIn("about 30 sites", planned["preview"])
+        guided.prepare(planned)
+        back = guided.plan("try", LOCAL)
+        self.assertEqual(back["values"]["kit_hosts"], "block")
+        guided.prepare(back)
+        self.assertEqual(settings.project_overrides(planned["folder"], "opencode")["kit_hosts"], "block")
+
+    def test_own_models_from_the_command_line(self):
+        document = settings.load()
+        box = session.chosen_box(document, "opencode", model="own")
+        self.assertEqual((box["engine"], box["model"], box["host_services"], box["kit_hosts"]),
+                         ("builtin", None, [], "keep"))
+        for agent, network in (("claude", None), ("shell", None), ("opencode", "provider")):
+            with self.assertRaises(ValueError):
+                session.chosen_box(document, agent, model="own", network=network)
+        document["sandboxes"]["opencode"] = dict(box)  # wizard.apply changes it in place
+        settings.validate(document)
+        self.assertEqual(session.chosen_box(document, "opencode", model="anthropic")["kit_hosts"], "block")
+        wizard.apply(document, {"opencode": ("llamacpp", "devstral")})
+        self.assertEqual(document["sandboxes"]["opencode"]["kit_hosts"], "block")
+        document["sandboxes"]["claude"].update(box)
+        with self.assertRaises(ValueError):
+            settings.validate(document)
 
     def test_each_task_shares_what_it_says(self):
         (self.tmp / "mine").mkdir()

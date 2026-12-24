@@ -24,6 +24,7 @@ MODEL_AGENTS = {"claude": ("anthropic",), "codex": ("openai",), "opencode": ("op
 # Those that only use their own account, if any (engine "builtin") -> their default kit_hosts. Copilot and Cursor
 # cannot work without the hosts their kit opens; a plain shell needs none.
 OWN_ACCOUNT_AGENTS = {"shell": "block", "copilot": "keep", "cursor": "keep"}
+OWN_MODEL_AGENTS = ("opencode",)  # may also be "builtin": the models and providers the agent brings itself
 AGENTS = (*MODEL_AGENTS, *OWN_ACCOUNT_AGENTS)
 LOCAL_ENGINES = ("llamacpp", "ollama")
 REMOTE_ENGINES = ("openai", "anthropic")
@@ -193,11 +194,15 @@ def validate_sandbox(agent, box, servers):
         raise ValueError(f'{where}.host_services must be [] or ["{MODEL_SERVICE}"], the model service.')
     _choice(box["engine"], "engine", f"{where}.engine")
     model = box["model"]
-    if (box["engine"] == "builtin") != (agent in OWN_ACCOUNT_AGENTS):
-        raise ValueError(f"{where}.engine must be builtin for {', '.join(OWN_ACCOUNT_AGENTS)}, and only for them.")
-    if agent in OWN_ACCOUNT_AGENTS:
+    builtin = box["engine"] == "builtin"
+    if (agent in OWN_ACCOUNT_AGENTS and not builtin) or (builtin and agent not in (*OWN_ACCOUNT_AGENTS,
+                                                                                *OWN_MODEL_AGENTS)):
+        raise ValueError(f"{where}.engine must be builtin for {', '.join(OWN_ACCOUNT_AGENTS)}; only they and "
+                         f"{', '.join(OWN_MODEL_AGENTS)} can be.")
+    if builtin:
         if model is not None or services:
-            raise ValueError(f"{where}: {agent} uses its own account, so model is null and host_services is [].")
+            raise ValueError(f"{where}: with engine builtin, {agent} chooses its own model, so model is null and "
+                             "host_services is [].")
     elif model is None:
         if box["engine"] not in MODEL_AGENTS[agent]:
             raise ValueError(f"{where}.model is required for engine {box['engine']}.")

@@ -276,7 +276,7 @@ def open_terminal(title, *command):
     script.chmod(0o700)
     return desktop.open_terminal(script)
 
-MODELS = ("local", *settings.REMOTE_ENGINES, "gateway")
+MODELS = ("local", *settings.REMOTE_ENGINES, "gateway", "own")
 NETWORKS = {"provider": "block", "all": "keep"}  # --network -> kit_hosts
 
 def chosen_box(document, agent, model=None, network=None, project=None, share=None, extra=None):
@@ -289,9 +289,18 @@ def chosen_box(document, agent, model=None, network=None, project=None, share=No
     box.update(extra or {})  # settings not saved yet, for a preview
     if model and agent in settings.OWN_ACCOUNT_AGENTS:
         raise ValueError(f"{agent} uses its own account: --model does not apply.")
+    if model == "own" and agent not in settings.OWN_MODEL_AGENTS:
+        raise ValueError(f"{agent} cannot use --model own: only {', '.join(settings.OWN_MODEL_AGENTS)} brings models.")
     if model == "local" and box["engine"] not in settings.LOCAL_ENGINES:
         raise ValueError(f"--model local: set sandboxes.{agent}.engine to llamacpp or ollama in lab.json.")
-    if model in settings.REMOTE_ENGINES:
+    if model not in (None, "local", "own") and box["engine"] == "builtin" and agent in settings.OWN_MODEL_AGENTS:
+        box["kit_hosts"] = "block"  # what its own models needed open is not needed by another
+    if model == "own":
+        if network == "provider":
+            raise ValueError("--network provider would close everything --model own needs. Leave it out, or list the "
+                             "hosts in egress and set kit_hosts to block.")
+        box.update(engine="builtin", model=None, host_services=[], kit_hosts="keep")
+    elif model in settings.REMOTE_ENGINES:
         if model not in settings.MODEL_AGENTS[agent]:
             raise ValueError(f"{agent} cannot use --model {model}.")
         box.update(engine=model, model=None, host_services=[])

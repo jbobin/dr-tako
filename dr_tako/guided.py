@@ -24,7 +24,8 @@ TASKS = {
 }
 ACCOUNTS = (("My Claude account", "claude", "anthropic"),
             ("My ChatGPT account", "codex", "openai"),
-            ("My organisation's AI gateway", "opencode", "gateway"))
+            ("My organisation's AI gateway", "opencode", "gateway"),
+            ("OpenCode's own models (you pick one inside)", "opencode", "builtin"))
 ASSISTANTS = {"claude": "Claude Code", "codex": "Codex", "opencode": "OpenCode"}
 SAMPLE = {
     "README.md": "# Sample project\n\nThings to ask your assistant:\n\n- Explain what this project does.\n"
@@ -87,7 +88,10 @@ def plan(task, choice, chosen=None):
     _, agent, engine, model = choice
     share, folder = TASKS[task][2], task_folder(task, chosen)
     document = settings.load()
-    if engine == "gateway":  # reached through the model service on this computer, unlike an account
+    before = {**document["sandboxes"][agent], **settings.project_overrides(folder, agent)}["engine"]
+    if engine == "builtin":  # its kit's hosts hold its models and providers
+        values = {"engine": engine, "model": None, "host_services": [], "kit_hosts": "keep"}
+    elif engine == "gateway":  # reached through the model service on this computer, unlike an account
         if not document["gateway"]:
             raise ValueError("No gateway is set. Go back and choose it again.")
         values = {"engine": engine, "model": document["gateway"]["model"], "host_services": [settings.MODEL_SERVICE]}
@@ -95,6 +99,8 @@ def plan(task, choice, chosen=None):
         picked = {"sandboxes": {agent: {}}}
         wizard.apply(picked, {agent: (engine, model)})
         values = picked["sandboxes"][agent]
+    if agent in settings.OWN_MODEL_AGENTS and before == "builtin" and engine != "builtin":
+        values["kit_hosts"] = "block"  # this folder had them open for OpenCode's own models
     box = session.chosen_box(document, agent, project=folder, share=None if share == "none" else share, extra=values)
     return {"task": task, "agent": agent, "folder": folder, "values": values,
             "preview": preview(document, box, agent),
@@ -110,7 +116,10 @@ def preview(document, box, agent):
     if not box["folders"]:
         lines.append("  It cannot see any of your files.")
     lines += ["", "Your text and what it reads are sent to:"]
-    if box["engine"] in settings.REMOTE_ENGINES:
+    if box["engine"] == "builtin":
+        lines.append("  the provider of the model you pick inside, over the internet. It can reach about 30 sites,")
+        lines.append("  among them GitHub, npm and several AI providers, and can use a key sbx holds for them.")
+    elif box["engine"] in settings.REMOTE_ENGINES:
         lines.append(f"  {'Anthropic' if box['engine'] == 'anthropic' else 'OpenAI'}, over the internet.")
     elif box["engine"] == "gateway":
         host = urllib.parse.urlsplit(document["gateway"]["url"]).hostname
