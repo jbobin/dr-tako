@@ -127,6 +127,7 @@ class LabCase(unittest.TestCase):
         self.fake.settings["ssh.agentForwardingEnabled"] = "false"
         for target, name, value in (
                 (paths, "HOME", self.tmp / "data"), (paths, "RUN", self.tmp / "run"),
+                (gateway, "SECRETS", self.tmp / "data" / "secrets"),  # never your own keys
                 (settings, "PATH", self.tmp / "lab.json"), (lab, "STATE", self.tmp / "state"),
                 (lab, "DB", self.tmp / "state" / "lab.sqlite"), (session, "RUN", self.tmp / "run"),
                 (session, "LOGS", self.tmp / "logs"), (sandboxes, "cli", self.fake.cli),

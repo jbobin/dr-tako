@@ -1,0 +1,20 @@
+// title: Python project
+// group: Scenarios
+// gives: Python and pip packages, and public GitHub repositories.
+// opens: deb.debian.org, dhi.io, pypi.org, files.pythonhosted.org, github.com, to every agent. No tool server.
+// risk: What you download is others' code, and an open website can receive anything the agent can read.
+// change: For your own repositories: dr-tako connect github, then "servers": ["github"]. Ask the agent to: sudo apt-get update && sudo apt-get install -y python3-venv
+{
+  "project": "/Users/you/code/project",
+  "defaults": {
+    "egress": [
+      "deb.debian.org:80",
+      "dhi.io:80",
+      "pypi.org:443",
+      "files.pythonhosted.org:443",
+      "github.com:443"
+    ],
+    "servers": []
+  },
+  "sandboxes": {}
+}

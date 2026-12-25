@@ -18,6 +18,8 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Log, Select, Static
 
+from dr_tako import gateway
+from dr_tako import configure
 from dr_tako import desktop
 from dr_tako import guided
 from dr_tako import images
@@ -467,6 +469,22 @@ class Lab(App):
             self.say(f"Could not run in this terminal: {error}", "error")
             return False
         return True
+
+    def connect(self, server):
+        """Add a ready-made tool server, in the terminal if it has something to ask. True once lab.json has it."""
+        def there():
+            return server in settings.load()["servers"] and (server != "github" or github_token_kept())
+
+        def github_token_kept():
+            servers = settings.load()["servers"]
+            return (gateway.SECRETS / "github.env").exists() or servers["github"] != configure.GITHUB_SERVER
+        try:
+            if there():
+                return True
+            return self.in_terminal(command("connect", server)) and there()
+        except PROBLEMS as error:
+            self.say(error, "error")
+            return False
 
     def selected_session(self):
         ident = key_of(self.sessions_table)

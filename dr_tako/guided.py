@@ -2,6 +2,8 @@
 same `dr-tako run` as by hand, and says in plain words what they give."""
 import copy
 import json
+import sqlite3
+import subprocess
 from pathlib import Path
 import urllib.parse
 
@@ -14,14 +16,28 @@ from dr_tako import session
 from dr_tako import settings
 from dr_tako import wizard
 
+PROBLEMS = (ValueError, OSError, KeyError, sqlite3.Error, subprocess.SubprocessError)
 ROOT = Path.home() / "Dr-Tako"  # the folders the lab makes for a beginner
 
 # id -> (title, what it means, how the folder is shared)
 TASKS = {
     "try": ("Try it safely", "On a small sample project the lab makes. Nothing of yours is involved.", "rw"),
-    "research": ("Research", "Search and analyse with approved tools. No folder of yours.", "none"),
+    "research": ("Research and bibliography", "Find papers with tools that ask you first; notes and BibTeX go in "
+                 "~/Dr-Tako/research. No internet in its workspace.", "rw"),
     "look": ("Look at my project", "The assistant can read one folder you choose, and cannot change it.", "ro"),
+    "python": ("Python project", "It changes the folder you choose, and can download Python and its packages.", "rw"),
+    "rust": ("Rust project", "It changes the folder you choose, and can download Rust and its crates.", "rw"),
+    "data": ("Analyse private data", "It reads the folder you choose and writes to ~/Dr-Tako/results. Local model "
+             "only: nothing leaves this computer.", "ro"),
 }
+CHOSEN = ("look", "python", "rust", "data")  # tasks on a folder of yours
+CODING = ("python", "rust")
+# The sandbox has neither Python, Cargo nor a C compiler. They come from Debian, and from Docker's repository of the
+# base image: without it, a compiler does not install.
+DEBIAN = ("deb.debian.org:80", "dhi.io:80")
+SITES = {"python": (*DEBIAN, "pypi.org:443", "files.pythonhosted.org:443"),
+         "rust": (*DEBIAN, "index.crates.io:443", "static.crates.io:443", "crates.io:443")}
+INSTALL = {"python": "python3-venv", "rust": "cargo"}
 ACCOUNTS = (("My Claude account", "claude", "anthropic"),
             ("My ChatGPT account", "codex", "openai"),
             ("My organisation's AI gateway", "opencode", "gateway"),
@@ -70,7 +86,7 @@ def choices():
 
 def task_folder(task, chosen=None):
     """The folder a task runs in, made if it is the lab's own."""
-    if task == "look":
+    if task in CHOSEN:
         folder = Path(chosen or "").expanduser()
         if not (chosen and folder.is_absolute() and folder.is_dir()):
             raise ValueError("Give the full path of an existing folder.")
@@ -83,12 +99,29 @@ def task_folder(task, chosen=None):
                 (folder / name).write_text(text, encoding="utf-8")
     return str(folder.resolve())
 
-def plan(task, choice, chosen=None):
-    """Everything a start needs, checked, with nothing saved yet."""
+def access(task, document, github):
+    """Every access a task uses, so that nothing an earlier one left in the folder's settings stays."""
+    egress, folders = list(SITES.get(task, ())), []
+    if task in CODING:
+        egress += ["github.com:443"] if "public" in github else []
+        servers = ["github"] if "mine" in github else []
+    elif task == "research":
+        servers = list(configure.BUNDLED_SERVERS)
+    elif task == "data":
+        results = ROOT / "results"
+        results.mkdir(parents=True, exist_ok=True)
+        servers, folders = [], [f"{results.resolve()}:rw"]
+    else:
+        servers = [name for name in document["servers"] if name != "github"]
+    return {"egress": egress, "folders": folders, "servers": servers}
+
+def plan(task, choice, chosen=None, github=()):
+    """Everything a start needs, checked, with nothing saved yet. `github`: "public" and "mine", for coding."""
     _, agent, engine, model = choice
+    if task == "data" and (engine not in settings.LOCAL_ENGINES or settings.leaves_computer("x.model", model)):
+        raise ValueError("Private data analysis needs a model on this computer: go back and choose one.")
     share, folder = TASKS[task][2], task_folder(task, chosen)
     document = settings.load()
-    before = {**document["sandboxes"][agent], **settings.project_overrides(folder, agent)}["engine"]
     if engine == "builtin":  # its kit's hosts hold its models and providers
         values = {"engine": engine, "model": None, "host_services": [], "kit_hosts": "keep"}
     elif engine == "gateway":  # reached through the model service on this computer, unlike an account
@@ -99,14 +132,13 @@ def plan(task, choice, chosen=None):
         picked = {"sandboxes": {agent: {}}}
         wizard.apply(picked, {agent: (engine, model)})
         values = picked["sandboxes"][agent]
-    if agent in settings.OWN_MODEL_AGENTS and before == "builtin" and engine != "builtin":
-        values["kit_hosts"] = "block"  # this folder had them open for OpenCode's own models
-    box = session.chosen_box(document, agent, project=folder, share=None if share == "none" else share, extra=values)
+    values = {"kit_hosts": "block", **values, **access(task, document, github)}
+    box = session.chosen_box(document, agent, project=folder, share=share, extra=values)
     return {"task": task, "agent": agent, "folder": folder, "values": values,
-            "preview": preview(document, box, agent),
-            "args": ["run", agent, "--no-folder" if share == "none" else f"--{share}", "--no-grafana"]}
+            "preview": preview(document, box, agent, task),
+            "args": ["run", agent, f"--{share}", "--no-grafana"]}
 
-def preview(document, box, agent):
+def preview(document, box, agent, task=None):
     """What the assistant will be able to do, from the settings as they will be used."""
     lines = [f"Your assistant: {ASSISTANTS[agent]}, in an isolated workspace.", "", "Your files:"]
     for entry in box["folders"]:
@@ -131,24 +163,37 @@ def preview(document, box, agent):
     sites = list(box["egress"]) + (["the sites built into its kit"] if box["kit_hosts"] == "keep" else [])
     lines += ["", "Websites it may open:", f"  {', '.join(sites) or 'none of its own choosing'}"]
     lines += ["", "Extra tools:"]
-    for name in document["servers"]:
-        modes = {mode for tool, mode in document["policy"]["tools"].items() if tool.startswith(name + "__")}
-        for tool, mode in document["policy"]["tools"].items():
-            if tool.startswith(name + "__"):
-                modes.add(lab.effective_mode(document["policy"], tool, agent))
+    for name in document["servers"] if box["servers"] is None else box["servers"]:
+        modes = {lab.effective_mode(document["policy"], tool, agent) for tool in document["policy"]["tools"]
+                 if tool.startswith(name + "__")}
         if "allow" in modes:
             lines.append(f"  {name}: some of its tools run without asking you.")
-        elif "approval" in modes:
+        elif "approval" in modes or name not in document["servers"]:  # added at the start, asking
             lines.append(f"  {name}: asks you before each use.")
     if lines[-1] == "Extra tools:":
         lines.append("  none")
+    if task in CODING:
+        lines += ["", "What it downloads is other people's code. Ask it first to install what it needs:",
+                  f"  sudo apt-get update && sudo apt-get install -y {INSTALL[task]}"]
+        if "github.com:443" in box["egress"] and holds_github_key():
+            lines += ["", "WARNING: sbx holds a GitHub key: the assistant could also push and change things on",
+                      "github.com without asking you. To prevent it: sbx secret rm github"]
     if box["ports"]:
         lines += ["", f"This computer can open what it serves on port {', '.join(map(str, box['ports']))}."]
     return "\n".join(lines)
 
+def holds_github_key():
+    try:
+        return sandboxes.has_secret("github")
+    except PROBLEMS:
+        return False
+
 def prepare(planned):
     """Keep the choice in the folder's project settings, where the expert screen shows and edits it."""
     folder, agent = planned["folder"], planned["agent"]
+    for name in planned["values"]["servers"]:
+        if name in configure.BUNDLED_SERVERS:
+            configure.connect(name)
     original = settings.load_project(folder)
     document = copy.deepcopy(original)
     document.setdefault("sandboxes", {}).setdefault(agent, {}).update(planned["values"])
@@ -193,7 +238,7 @@ def reach(manifest, document):
         rows.insert(0, ("set:none", "Folder", "none", "none of your files"))
     for tool in document["policy"]["tools"]:
         server, mark, name = tool.partition("__")
-        if mark:
+        if mark and (box.get("servers") is None or server in box["servers"]):
             mode = lab.effective_mode(document["policy"], tool, record["agent"])
             rows.append((f"tool:{tool}", "Tool", TOOL_MODES[mode], f"{server}: {name}"))
     return rows

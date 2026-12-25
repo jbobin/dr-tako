@@ -1,13 +1,15 @@
 // title: Python packages (pip)
 // group: Internet
 // gives: `pip install` works.
-// opens: pypi.org, files.pythonhosted.org, to every agent.
+// opens: deb.debian.org, dhi.io, pypi.org, files.pythonhosted.org, to every agent.
 // risk: What you download is others' code, and an open website can receive anything the agent can read.
-// change: Nothing.
+// change: Nothing. The sandbox has no Python: ask the agent to: sudo apt-get update && sudo apt-get install -y python3-venv
 {
   "project": "/Users/you/code/project",
   "defaults": {
     "egress": [
+      "deb.debian.org:80",
+      "dhi.io:80",
       "pypi.org:443",
       "files.pythonhosted.org:443"
     ]

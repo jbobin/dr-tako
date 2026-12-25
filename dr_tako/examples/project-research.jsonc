@@ -1,0 +1,16 @@
+// title: Research and bibliography
+// group: Scenarios
+// gives: OpenAlex, arXiv, BibTeX and citations, as tools that ask you.
+// opens: No website. The tools reach those services from your computer.
+// risk: What the agent asks a service leaves your computer once you approve. Answers are other people's text.
+// change: Run once: dr-tako connect openalex, and dr-tako connect bibliography.
+{
+  "project": "/Users/you/code/project",
+  "defaults": {
+    "servers": [
+      "openalex",
+      "bibliography"
+    ]
+  },
+  "sandboxes": {}
+}

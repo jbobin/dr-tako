@@ -3,6 +3,7 @@ import asyncio
 import contextlib
 import importlib.util
 import io
+import json
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -45,7 +46,7 @@ class Guided(LabCase):
     def test_opencodes_own_models_open_its_hosts_and_another_choice_closes_them(self):
         own = next(c for c in guided.choices() if c[2] == "builtin")
         planned = guided.plan("try", own)
-        self.assertEqual(planned["values"],
+        self.assertEqual({k: planned["values"][k] for k in ("engine", "model", "host_services", "kit_hosts")},
                          {"engine": "builtin", "model": None, "host_services": [], "kit_hosts": "keep"})
         self.assertIn("about 30 sites", planned["preview"])
         guided.prepare(planned)
@@ -74,7 +75,7 @@ class Guided(LabCase):
     def test_each_task_shares_what_it_says(self):
         (self.tmp / "mine").mkdir()
         mine = str((self.tmp / "mine").resolve())
-        for task, flag, words in (("try", "--rw", "read AND CHANGE"), ("research", "--no-folder", "cannot see any"),
+        for task, flag, words in (("try", "--rw", "read AND CHANGE"), ("research", "--rw", "read AND CHANGE"),
                                   ("look", "--ro", f"can read {mine}")):
             with self.subTest(task):
                 planned = guided.plan(task, LOCAL, mine)
@@ -88,11 +89,82 @@ class Guided(LabCase):
 
     def test_the_choice_goes_to_the_folders_settings_only(self):
         before = settings.PATH.read_text()
-        planned = guided.plan("research", CLAUDE)
+        planned = guided.plan("try", CLAUDE)
         self.assertFalse(settings.project_file(planned["folder"]).exists())  # a preview saves nothing
         guided.prepare(planned)
         self.assertEqual(settings.PATH.read_text(), before)
         self.assertEqual(settings.project_overrides(planned["folder"], "claude")["engine"], "anthropic")
+
+    def test_each_scenario_uses_only_what_it_names(self):
+        (self.tmp / "mine").mkdir()
+        mine = str((self.tmp / "mine").resolve())
+        python = guided.plan("python", LOCAL, mine, ["public"])
+        self.assertEqual(python["values"]["egress"],
+                         ["deb.debian.org:80", "dhi.io:80", "pypi.org:443", "files.pythonhosted.org:443", "github.com:443"])
+        self.assertEqual(python["values"]["servers"], [])
+        self.assertIn("apt-get install -y python3-venv", python["preview"])
+        rust = guided.plan("rust", LOCAL, mine, ["mine"])
+        self.assertIn("static.crates.io:443", rust["values"]["egress"])
+        self.assertNotIn("github.com:443", rust["values"]["egress"])
+        self.assertEqual(rust["values"]["servers"], ["github"])
+        self.assertIn("github: asks you", rust["preview"])
+        with patch.object(sandboxes, "has_secret", lambda name: True):
+            self.assertIn("WARNING: sbx holds a GitHub key", guided.plan("python", LOCAL, mine, ["public"])["preview"])
+        guided.prepare(python)
+        data = guided.plan("data", LOCAL, mine)  # the same folder afterwards: nothing is left of the Python project
+        self.assertEqual((data["values"]["egress"], data["values"]["servers"], data["values"]["kit_hosts"]),
+                         ([], [], "block"))
+        self.assertIn(f"can read {mine}", data["preview"])
+        self.assertIn("Websites it may open:\n  none", data["preview"])
+        self.assertIn("Extra tools:\n  none", data["preview"])
+        guided.prepare(data)
+        self.assertEqual(settings.project_overrides(mine, "opencode")["egress"], [])
+        for choice in (CLAUDE, ("cloud", "opencode", "ollama", "big:cloud")):
+            with self.assertRaises(ValueError):
+                guided.plan("data", choice, mine)
+
+    def test_research_adds_its_tool_servers_asking_each_time(self):
+        planned = guided.plan("research", LOCAL)
+        self.assertIn("bibliography: asks you", planned["preview"])
+        self.assertNotIn("bibliography", settings.load()["servers"])  # a preview changes nothing
+        with contextlib.redirect_stdout(io.StringIO()):
+            guided.prepare(planned)
+        document = settings.load()
+        tools = {t: m for t, m in document["policy"]["tools"].items() if t.startswith(("bibliography__", "openalex__"))}
+        self.assertEqual(len(tools), 6)
+        self.assertEqual(set(tools.values()), {"approval"})
+
+    def test_a_sandbox_is_offered_and_may_call_only_its_servers(self):
+        for servers, offered in ((None, True), (["notes"], True), ([], False), (["other"], False)):
+            with self.subTest(servers):
+                connection = lab.Session("box", "claude", servers)
+                self.addCleanup(connection.pool.close)
+                names = [tool["name"] for tool in connection.tools()]
+                self.assertEqual("notes__read_note" in names, offered)
+                answer = connection.call("notes__read_note", {"name": "a"})
+                self.assertEqual("denied by policy" in answer["content"][0]["text"], not offered)
+
+    def test_github_is_added_with_a_hidden_token_and_dangerous_tools_blocked(self):
+        ran = []
+        with patch.object(configure.subprocess, "run", lambda argv, **k: ran.append(argv)), \
+                patch.object(configure, "server_tool_names",
+                             lambda name, server: ["get_file_contents", "delete_file", "merge_pull_request"]), \
+                patch.object(configure, "change_server") as change:
+            change.return_value = []
+            with self.assertRaises(ValueError):
+                configure.connect("github", ask=lambda prompt: " ")
+            change.side_effect = ValueError("no")
+            with self.assertRaises(ValueError):
+                configure.connect("github", ask=lambda prompt: "tok123")
+            self.assertFalse((configure.gateway.SECRETS / "github.env").exists())  # asked again next time
+            change.side_effect = None
+            configure.connect("github", ask=lambda prompt: "tok123")
+        secret = configure.gateway.SECRETS / "github.env"
+        self.assertEqual(secret.read_text(), "GITHUB_PERSONAL_ACCESS_TOKEN=tok123\n")
+        self.assertEqual(secret.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn("tok123", json.dumps(change.call_args.args[1]) + str(ran))
+        self.assertEqual(change.call_args.args[2], {"get_file_contents": "approval", "delete_file": "deny",
+                                                    "merge_pull_request": "deny"})
 
     def test_a_start_without_grafana(self):
         document = settings.load()

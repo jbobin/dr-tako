@@ -78,6 +78,8 @@ def parser():
     command(commands, "halt", "Refuse every tool call and cancel waiting requests")
     command(commands, "resume", "Allow tool calls again")
     command(commands, "tools", "List what a server in lab.json offers").add_argument("server")
+    command(commands, "connect", "Add a ready-made tool server (GitHub asks for your token)").add_argument(
+        "server", choices=("github", *configure.BUNDLED_SERVERS))
 
     boxes = command(commands, "sandboxes", "List or delete the lab's sandboxes")
     verbs = boxes.add_subparsers(dest="action", metavar="action", required=True)
@@ -198,6 +200,13 @@ def dispatch(args):
         print("Tool calls active; cancelled requests remain cancelled.")
     elif name == "tools":
         lab.server_tools(args.server)
+    elif name == "connect":
+        try:
+            configure.connect(args.server)
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            if sys.stdin.isatty():  # the guided screen comes back over the terminal: let it be read first
+                input(f"{error}\nPress Enter to go back.")
+            raise
     elif args.action == "chat":
         configure.chat("claude" if args.claude else "local", os.path.realpath(os.getcwd()) if args.project else None)
     elif args.action == "ask":

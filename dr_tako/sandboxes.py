@@ -321,10 +321,12 @@ CURSOR_SETUP = """test -n "$MCP_GATEWAY_URL" && mkdir -p ~/.cursor && test ! -e 
 {"mcpServers": {"mcp-gateway": {"url": "$MCP_GATEWAY_URL", "headers": {"Authorization": "Bearer proxy-managed"}}}}
 END"""
 
-def register_tools(name, agent):
+def register_tools(name, agent, servers=None):
     """The sandbox's MCP server: the lab itself, run on your computer by sbx."""
+    # The tool servers this sandbox may use are fixed here, as its other settings are. "+": sbx splits at commas.
+    only = "" if servers is None else f",--servers={'+'.join(servers)}"
     cli("sbx", "mcp", "add", name, "--command", sys.executable, "--dir", str(paths.HOME),
-        f"--args=-I,-m,dr_tako.lab,mcp,--home,{paths.HOME},--agent,{agent},--agent-label,{name}")
+        f"--args=-I,-m,dr_tako.lab,mcp,--home,{paths.HOME},--agent,{agent},--agent-label,{name}{only}")
 
 def kit_reference(name, agent):
     """The exact version of the agent's kit a sandbox was made from, or None."""
@@ -360,7 +362,7 @@ def launch(agent, box, servers):
     check_host(box)
     name = resource_name(agent, box)
     folders, clone = mounts(name, box, servers)
-    register_tools(name, agent)
+    register_tools(name, agent, box["servers"])
     # Denied from the first instant. The kit's own hosts are only known once the sandbox exists.
     denied = settings.block_rules(box["block"]) + ([] if box["host_services"] else [settings.MODEL_SERVICE])
     # The version used last time comes from sbx's cache, or is downloaded again if it was deleted there.

@@ -1,6 +1,8 @@
 """Change lab.json: ask an LLM for a proposal, or push hand edits to a running lab."""
 import copy
+import getpass
 import json
+import subprocess
 import os
 from pathlib import Path
 import re
@@ -232,12 +234,48 @@ def chat(backend="local", project=None, ask=input, confirm=input):
     record("supervisor", "config_applied", {"changes": chosen, "scope": "project" if project else "lab"})
     return True
 
+# --- ready-made servers ------------------------------------------------------
+
+BUNDLED_SERVERS = ("openalex", "bibliography")
+GITHUB_IMAGE = "ghcr.io/github/github-mcp-server"
+GITHUB_SERVER = {"command": ["docker", "run", "-i", "--rm", "-e", "GITHUB_PERSONAL_ACCESS_TOKEN", GITHUB_IMAGE,
+                             "stdio"]}
+NEVER_BY_TOOL = r"delete|merge"  # GitHub tools that are blocked from the start
+
+def connect(name, ask=getpass.getpass):
+    """Add a ready-made tool server to lab.json, if it is not there, with each tool asking you. GitHub also needs
+    Docker and a token of yours, asked for without showing it and kept in your data folder."""
+    document = settings.load()
+    if name in document["servers"]:
+        return
+    kept = None
+    if name == "github" and not (gateway.SECRETS / "github.env").exists():
+        subprocess.run(["docker", "pull", GITHUB_IMAGE], check=True)
+        token = ask("GitHub token (fine-grained, only the repositories you need; not shown): ").strip()
+        if not token:
+            raise ValueError("No token given: GitHub was not added.")
+        kept = write_secret("github", f"GITHUB_PERSONAL_ACCESS_TOKEN={token}")
+    server = GITHUB_SERVER if name == "github" else {"command": ["python3", "-I", "-m", f"dr_tako.servers.{name}"]}
+    try:
+        tools = server_tool_names(name, server)
+        if not tools:
+            raise ValueError(f"The {name} server offers no tool.")
+        modes = {tool: "deny" if name == "github" and re.search(NEVER_BY_TOOL, tool) else "approval"
+                 for tool in tools}
+        for note in change_server(name, server, modes, settings.revision(document)):
+            print(note)
+    except BaseException:
+        if kept:
+            kept.unlink()  # a token that did not work is asked for again
+        raise
+
 # --- commented examples -----------------------------------------------------
 
 EXAMPLES = paths.PACKAGE / "examples"
 
 # The order they are listed in, group by group. "project-" ones go in a project's file; the others are lab.json's.
 EXAMPLE_ORDER = (
+    "project-research", "project-python", "project-rust", "project-private-data",
     "project-offline", "project-pip", "project-npm", "project-github", "project-provider-hosts",
     "project-reference", "project-review", "project-data", "project-clone",
     "project-claude-account", "project-openai", "project-ollama", "project-gateway",
@@ -282,7 +320,7 @@ def examples():
 
 def combine(current, added):
     """Lists are put together; an empty one empties. Anything else is replaced."""
-    if not isinstance(added, list) or not added:
+    if not isinstance(added, list) or not added or current is None:  # None, for servers, is "all": a list narrows it
         return copy.deepcopy(added)
     path = lambda entry: entry.rsplit(":", 1)[0] if isinstance(entry, str) else entry
     if all(isinstance(e, str) and e.startswith(("/", "~")) for e in added):  # folders: one entry a path, and a clone first

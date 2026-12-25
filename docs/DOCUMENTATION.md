@@ -105,6 +105,7 @@ dr-tako setup                              # choose the model
 dr-tako project                            # this folder's own settings
 dr-tako config ask "…" | chat | apply      # section 8
 dr-tako tools <server>                     # what a gateway server offers
+dr-tako connect github|bibliography|openalex   # add a ready-made server, each tool asking
 dr-tako sandboxes ls | prune | rm <name>
 dr-tako update [agent]                     # download newer agent images
 dr-tako doctor
@@ -227,6 +228,7 @@ that folder; `--model` and `--network` come last.
 | `folders` | up to 8 `/path:ro`, `/path:rw` or `/path:clone` | Folders of yours to share. `:clone` (a Git repository, first, at most one): the agent works on a private copy; see the [guide](GUIDE.md#work-on-a-clone) |
 | `image` | null or an image reference | Container image instead of the agent's own; must contain the agent. [Guide](GUIDE.md#your-own-image) |
 | `ports` | up to 8 ports, 1024 to 65535 | Sandbox ports published on `127.0.0.1` of your computer, with the same number |
+| `servers` | null (every server), or server names | The tool servers the sandbox is offered and may call. `[]`: none |
 
 `context_tokens` does not resize your model server; set the server's own context to match.
 
@@ -615,6 +617,7 @@ rm -r ~/.dr-tako         # settings, logs, secrets, audit database
 | `dr_tako/examples/` | Examples of `lab.json` and project files, each described by the `// key: value` lines at its top; tests check that they stay valid |
 | `dr_tako/tui_examples.py` | Their catalogue in the full-screen interface |
 | `dr_tako/servers/openalex.py` | Example gateway server (OpenAlex) |
+| `dr_tako/servers/bibliography.py` | arXiv, BibTeX (Crossref), references and citations (Semantic Scholar) |
 | `dr_tako/monitoring/` | Compose stack, exporter, Grafana and alert templates |
 | `tests/` | Offline tests and their read/write gateway server; no sandboxes, containers or models touched |
 

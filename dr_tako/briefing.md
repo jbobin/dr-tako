@@ -38,6 +38,7 @@ settings, the lab validates them, and the person confirms each one. This file is
 | `folders` | up to 8 strings `"/absolute/path:ro"`, `":rw"` or `":clone"` | Extra folders shared, at the same path. `:ro` read only. `:rw` read and write. `:clone` a private copy of a Git repository, first in the list, only one; the agent's commits come back at `dr-tako stop`. | `:rw` lets the agent change that folder; every folder is readable by the agent |
 | `image` | null, or an image name | A custom container image. It REPLACES the agent's image and must contain the agent. Almost never needed. | Runs that image's code |
 | `ports` | up to 8 integers, 1024-65535 | Sandbox ports published on the person's own computer (127.0.0.1) with the same number, to open a dev server the agent starts | Exposes that server to every program on the computer |
+| `servers` | null, or a list of tool server names | Which of `lab.json`'s tool servers the sandbox may use. null: all of them; `[]`: none. For data that must not leave, `[]`. | A tool can send out what the agent gives it |
 
 Permissions (scope `lab` only; a project file cannot change them): `policy.tools.<tool>` is `allow`, `approval` or `deny`
 (`request_status` only `allow` or `deny`); `policy.agents.<agent>.allow|approval|deny` are lists of tool names that

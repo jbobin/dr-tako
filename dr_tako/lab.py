@@ -378,9 +378,11 @@ def resume():
 
 class Session:
     """One sandbox's connection: who it is, and the upstream servers it has started."""
-    def __init__(self, label=None, agent=None):
-        self.label, self.agent = label, agent
-        self.pool = gateway.Pool(settings.load()["servers"] if agent else {})
+    def __init__(self, label=None, agent=None, servers=None):
+        """`servers`: the only tool servers this sandbox may use; None for all of them."""
+        self.label, self.agent, self.servers = label, agent, servers
+        configured = settings.load()["servers"] if agent else {}
+        self.pool = gateway.Pool({n: s for n, s in configured.items() if servers is None or n in servers})
 
     def tools(self):
         with database() as c:
@@ -405,6 +407,9 @@ class Session:
         """Return an MCP tool result."""
         if not isinstance(args, dict):
             result = {"error": "invalid arguments"}
+        elif (isinstance(tool, str) and "__" in tool and self.servers is not None
+              and tool.partition("__")[0] not in self.servers):
+            result = refuse_unknown(args, self.label)
         elif isinstance(tool, str) and "__" in tool:
             result = external(tool, args, self.pool, self.label, self.agent)
         elif tool == "request_status":
@@ -436,10 +441,10 @@ def rpc(message, session):
         return session.call(params.get("name"), params.get("arguments", {}))
     raise LookupError("Method not found")
 
-def mcp(label=None, agent=None):
+def mcp(label=None, agent=None, servers=None):
     """Tool requests run in their own threads: a call may wait for approval, and sbx closes a server that
     stops answering its pings meanwhile."""
-    session, output, workers = Session(label, agent), threading.Lock(), []
+    session, output, workers = Session(label, agent, servers), threading.Lock(), []
     CLOSING.clear()
 
     def answer(message):
@@ -571,8 +576,9 @@ def main():
     parser.add_argument("--home", help="the data folder (read above)")
     parser.add_argument("--agent", choices=settings.AGENTS)
     parser.add_argument("--agent-label")
+    parser.add_argument("--servers", help='the tool servers it may use, joined by "+"; without it, all')
     args = parser.parse_args()
-    mcp(args.agent_label, args.agent)
+    mcp(args.agent_label, args.agent, None if args.servers is None else [n for n in args.servers.split("+") if n])
 
 if __name__ == "__main__":
     try:

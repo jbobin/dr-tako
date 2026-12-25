@@ -1,0 +1,18 @@
+// title: Private data analysis
+// group: Scenarios
+// gives: The agent reads your data and writes its results elsewhere. No website, no tool, local model.
+// opens: Your data read only, and a results folder read and write.
+// risk: Keep the model local. Treat what it wrote as untrusted before you run it.
+// change: The two folders' paths (make them first).
+{
+  "project": "/Users/you/code/project",
+  "defaults": {
+    "folders": [
+      "/Users/you/data/reference:ro",
+      "/Users/you/results:rw"
+    ],
+    "egress": [],
+    "servers": []
+  },
+  "sandboxes": {}
+}
