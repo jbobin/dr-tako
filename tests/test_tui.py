@@ -56,6 +56,8 @@ class Screen(test_lab.LabCase):
             async with app.run_test(size=size) as pilot:
                 await pilot.pause()
                 await steps(app, pilot)
+                if app.is_running:  # the output log measures its lines in a thread, which must not outlive the app
+                    await app.workers.wait_for_complete()
         asyncio.run(main())
 
     async def armed(self, pilot):

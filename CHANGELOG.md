@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.0 (unreleased)
+## 0.6.0 (2026-12-25)
 
 ### Renamed
 - Agent Lab is now **Dr.Tako**: the `dr-tako` command, the `dr_tako` package, `DR_TAKO_HOME` and `~/.dr-tako`. Settings and history are copied from `~/.agentlab` on the first run; sandboxes and Grafana volumes are made again. See [Coming from Agent Lab](docs/DOCUMENTATION.md#coming-from-agent-lab). The entries below use the earlier name.
@@ -9,13 +9,9 @@
 - Ready-made scenarios in the guided mode and the examples: research and bibliography, Python project, Rust project, private data analysis. Public GitHub reading and your own repositories (asking each time) are chosen separately.
 - A `servers` sandbox setting limits which tool servers a sandbox is offered and may call. Servers added by `connect` are opt-in: only sandboxes that name them get them.
 - One summary of what a sandbox can reach, shown by the guided mode, the full screen (`x`) and `run`.
-
-### Changed, for safety
-- The guided mode starts only what it showed, and saves the choice once the assistant has started.
-- `run` lists `sbx`'s global network rules in its summary, and does not start a restricted sandbox when they cannot be read.
-- A server's key is not sent to another address or command without your say. The gateway's key is kept per address and data folder: type it once more.
-- No tool server is started to list its tools while halted, stopping or changed. An approval belongs to the run that asked.
-- Each demo starts from a fresh sample.
+- OpenCode can use its own models and providers: `--model own`, or the choice in the guided mode.
+- A form for the organisation's model gateway, in both interfaces.
+- Dr. Octo, the logo of both interfaces, in large rectangular glasses.
 - A bibliography tool server (arXiv, BibTeX, references and citations) and `dr-tako connect github|bibliography|openalex`.
 - A guided mode for newcomers, beside the full-screen interface (`v` switches): requirements, AI, task, a plain preview, then one screen to follow the assistant. `run --no-grafana`.
 - New sandboxes are made from the agent image already cached: `agentlab update` (or `b` then `u` on the full-screen interface) downloads a newer one. `doctor` warns when it is over 30 days old.
@@ -40,6 +36,13 @@
 - SECURITY.md, CONTRIBUTING.md and `ruff` in CI.
 - `image` and `ports` sandbox settings: your own container image, and ports published on 127.0.0.1. The port alert ignores listed ports.
 - CeCILL 2.1 license, test workflow.
+
+### Changed, for safety
+- The guided mode starts only what it showed, and saves the choice once the assistant has started.
+- `run` lists `sbx`'s global network rules in its summary, and does not start a restricted sandbox when they cannot be read.
+- A server's key is not sent to another address or command without your say. The gateway's key is kept per address and data folder: type it once more.
+- No tool server is started to list its tools while halted, stopping or changed. An approval belongs to the run that asked.
+- Each demo starts from a fresh sample.
 
 ### Fixed
 - A clone with changes not committed, stashes or loose commits is no longer deleted; `sandboxes rm --discard` does.

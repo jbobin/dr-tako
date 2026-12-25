@@ -235,7 +235,7 @@ def preview(document, box, agent, task=None, network=("verified", [])):
                       "github.com without asking you. To prevent it: sbx secret rm github"]
     if task == "try" and demo_used():
         lines += ["", "It starts from a fresh sample: what is in the demo folder now is moved to a demo-<date> folder."]
-    lines += ["", f"Saved for this folder once the assistant has started."]
+    lines += ["", "Saved for this folder once the assistant has started."]
     if box["ports"]:
         lines += ["", f"This computer can open what it serves on port {', '.join(map(str, box['ports']))}."]
     return "\n".join(lines)

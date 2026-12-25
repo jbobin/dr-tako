@@ -359,6 +359,8 @@ class Screens(Guided):
             async with app.run_test(size=size) as pilot:
                 await pilot.pause(0.3)
                 await steps(app, pilot)
+                if app.is_running:  # the output log measures its lines in a thread, which must not outlive the app
+                    await app.workers.wait_for_complete()
         asyncio.run(main())
 
     async def next(self, pilot):
@@ -479,6 +481,7 @@ class Screens(Guided):
         """Stands in for `sbx secret`: what was asked for in the terminal, and whether a key is there."""
         keys, asked = list(stored), []
         for target, name, value in ((tui_access.sandboxes, "has_secret", lambda name: name in keys),
+                                    (tui_access.sandboxes, "executable", lambda name: name),  # CI has no sbx
                                     (tui.Lab, "in_terminal", lambda app, argv: asked.append(argv[1:]) or True)):
             patcher = patch.object(target, name, value)
             patcher.start()
