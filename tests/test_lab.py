@@ -127,6 +127,7 @@ class LabCase(unittest.TestCase):
         self.fake.settings["ssh.agentForwardingEnabled"] = "false"
         for target, name, value in (
                 (paths, "HOME", self.tmp / "data"), (paths, "RUN", self.tmp / "run"),
+                (gateway, "SECRETS", self.tmp / "data" / "secrets"),  # never your own keys
                 (settings, "PATH", self.tmp / "lab.json"), (lab, "STATE", self.tmp / "state"),
                 (lab, "DB", self.tmp / "state" / "lab.sqlite"), (session, "RUN", self.tmp / "run"),
                 (session, "LOGS", self.tmp / "logs"), (sandboxes, "cli", self.fake.cli),
@@ -284,10 +285,12 @@ class Models(LabCase):
         self.document["gateway"]["url"] = "https://other.example/v1"
         settings.save(self.document)
         sandboxes.configure_host(box)
-        self.assertEqual(json.loads(self.fake.settings["model.providers"])["dr-tako-gateway"],
+        name = sandboxes.gateway_provider()
+        self.assertNotEqual(name, sandboxes.gateway_provider("https://llm.corp.internal/v1"))  # its own key
+        self.assertEqual(json.loads(self.fake.settings["model.providers"])[name],
                          {"url": "https://other.example/v1", "wire": "anthropic"})
         sandboxes.attach("claude", box)
-        self.assertEqual(self.fake.calls[-1][-4:], ("--provider", "dr-tako-gateway", "--model", "m1"))
+        self.assertEqual(self.fake.calls[-1][-4:], ("--provider", name, "--model", "m1"))
 
     def test_gateway_url_and_assistant_limits(self):
         good = {"url": "https://llm.example/v1", "wire": "openai", "model": "m"}
@@ -1463,6 +1466,12 @@ class Gateway(LabCase):
                 gateway.secrets_for("x")
             (secrets / "x.env").chmod(0o600)
             self.assertEqual(gateway.secrets_for("x"), {"TOKEN": "1"})
+            first, second = {"url": "https://a.example"}, {"url": "https://b.example"}
+            self.assertEqual(gateway.secrets_for("x", first), {"TOKEN": "1"})
+            with self.assertRaisesRegex(ValueError, "was used for"):
+                gateway.secrets_for("x", second)
+            (secrets / "x.for").unlink()  # your confirmation
+            self.assertEqual(gateway.secrets_for("x", second), {"TOKEN": "1"})
 
     def answered(self, action):
         """A write call during which the supervisor does `action` to the waiting request."""

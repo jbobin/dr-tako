@@ -176,7 +176,7 @@ class Examples(Running):
             self.assertLessEqual(len(example["title"]), 26, example["title"])
             if example["group"] not in groups:
                 groups.append(example["group"])
-        self.assertEqual(groups, ["Internet", "Folders", "Model", "Sandbox", "Agents", "Lab-wide"])
+        self.assertEqual(groups, ["Scenarios", "Internet", "Folders", "Model", "Sandbox", "Agents", "Lab-wide"])
 
     def test_every_project_example_is_accepted(self):
         document = settings.load()
@@ -214,7 +214,7 @@ class Examples(Running):
         empty = {"project": str(self.project), "defaults": {}, "sandboxes": {}}
         both = self.add(self.add(self.add(empty, "project-pip"), "project-npm"), "project-pip")
         self.assertEqual(both["defaults"]["egress"],
-                         ["pypi.org:443", "files.pythonhosted.org:443", "registry.npmjs.org:443"])
+                         ["deb.debian.org:80", "dhi.io:80", "pypi.org:443", "files.pythonhosted.org:443", "registry.npmjs.org:443"])
         folders = self.add(self.add(empty, "project-reference"), "project-clone")["defaults"]["folders"]
         self.assertEqual(folders, [f"{self.project}:clone", "/Users/you/data/reference:ro"])
         offline = self.add(both, "project-offline")

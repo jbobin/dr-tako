@@ -6,7 +6,7 @@ import time
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Button, DataTable, Footer, Input, Label, RadioButton, RadioSet, Select, Static
+from textual.widgets import Button, Checkbox, DataTable, Footer, Input, Label, RadioButton, RadioSet, Select, Static
 
 from dr_tako import configure
 from dr_tako import guided
@@ -44,6 +44,7 @@ class Wizard(ModalScreen):
         super().__init__(classes="page")
         self.step, self.results, self.options, self.choice = "ready", None, None, None
         self.wanted, self.folder, self.planned = "try", os.getcwd(), None
+        self.github = []
 
     def compose(self):
         yield Static("Dr.Tako", classes="banner")
@@ -83,9 +84,18 @@ class Wizard(ModalScreen):
         with RadioSet(id="task"):
             for ident, (title, _, _) in guided.TASKS.items():
                 yield RadioButton(title, value=ident == self.wanted, id=f"task-{ident}")
-        yield Static("\n".join(f"{title}: {meaning}" for title, meaning, _ in guided.TASKS.values()) + "\n", markup=False)
-        yield Static("Folder, for “Look at my project” (the full path):", markup=False)
+        yield Static(guided.TASKS[self.wanted][1] + "\n", id="meaning", markup=False)
+        yield Static("Folder, for your project or your data (the full path):", markup=False)
         yield Input(self.folder, id="folder")
+        yield Static("GitHub, for a Python or Rust project:", markup=False)
+        yield Checkbox("Read public repositories (opens github.com)", "public" in self.github, id="public",
+                       compact=True)
+        yield Checkbox("My repositories, asking me each time (needs a token and Docker)", "mine" in self.github,
+                       id="mine", compact=True)
+
+    def on_radio_set_changed(self, event):
+        if event.radio_set.id == "task":
+            self.query_one("#meaning", Static).update(list(guided.TASKS.values())[event.index][1] + "\n")
 
     def show_preview(self):
         yield Static(clean_lines(self.planned["preview"]), id="preview", markup=False)
@@ -133,6 +143,7 @@ class Wizard(ModalScreen):
         if self.step == "task":
             self.wanted = list(guided.TASKS)[max(self.query_one("#task", RadioSet).pressed_index, 0)]
             self.folder = self.query_one("#folder", Input).value.strip()
+            self.github = [ident for ident in ("public", "mine") if self.query_one(f"#{ident}", Checkbox).value]
 
     async def on_button_pressed(self, event):
         event.stop()
@@ -158,17 +169,25 @@ class Wizard(ModalScreen):
         if ident == "back":
             self.step = STEPS[index - 1]
         elif self.step == "preview":
+            if "github" in self.planned["values"]["servers"] and not self.app.connect("github"):
+                return
             try:
-                guided.prepare(self.planned)
+                args = guided.prepare(self.planned)
+            except guided.Changed as error:
+                self.planned = error.planned
+                self.app.say(error, "warning")
+                await self.redraw()
+                return
             except PROBLEMS as error:
                 self.app.say(error, "error")
                 return
-            self.dismiss(("start", self.planned))
+            self.dismiss(("start", {**self.planned, "args": args}))
             return
         else:
             if self.step == "task":
                 try:
-                    self.planned = guided.plan(self.wanted, self.choice, self.folder)
+                    github = self.github if self.wanted in guided.CODING else []
+                    self.planned = guided.plan(self.wanted, self.choice, self.folder, github)
                 except PROBLEMS as error:
                     self.app.say(error, "error")
                     return

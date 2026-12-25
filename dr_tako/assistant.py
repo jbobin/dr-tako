@@ -21,7 +21,7 @@ Keep each value's JSON type. Meaning of the settings:
   model (null only for openai/anthropic/builtin),
   cpus 1-16, memory_mb 512-32768, context_tokens 2048-131072, egress (list of exact public "host:port" strings),
   kit_hosts (keep or block the hosts built into the agent), host_services (["localhost:17434"] lets the agent use the
-  local model, [] blocks it), block (list of hosts to deny, "host" or "*.domain").
+  local model, [] blocks it), servers (null for every tool server, or the list of those the sandbox may use), block (list of hosts to deny, "host" or "*.domain").
 - policy.tools.*: allow, approval or deny (the three read tools: allow or deny only).
 - policy.agents.<agent>.{allow,approval,deny}: tool names that override policy.tools for that agent. A tool appears
   in at most one of an agent's three lists. policy.approval_ttl_seconds: how long a request waits.

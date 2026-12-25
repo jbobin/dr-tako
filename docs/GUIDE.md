@@ -21,10 +21,7 @@ Run `dr-tako` and choose **Guided** (it needs `pip install '.[tui]'`). Four step
 
 1. **Is everything ready?** Each missing requirement says what to do. **Check again** afterwards.
 2. **Which AI?** A model on your computer, or your Claude or ChatGPT account.
-3. **What do you want to do?**
-   - *Try it safely:* a sample project in `~/Dr-Tako/demo`.
-   - *Research:* no folder of yours, only `~/Dr-Tako/research` for its notes.
-   - *Look at my project:* one folder you pick, read only.
+3. **What do you want to do?** ([below](#ready-made-scenarios))
 4. **What it will be able to do:** which files it sees, where your text goes, which websites and tools. Then **Start**.
 
 One screen follows:
@@ -43,6 +40,49 @@ One screen follows:
 it starts on the full-screen one. The wizard saves its choice in that folder's project settings and starts without
 Grafana. It has started real sandboxes, but opening the assistant and getting an answer from it has not been tried, nor
 have the two account choices.
+
+### Ready-made scenarios
+
+| Scenario | Files | Websites | Tools (each asks you) |
+|---|---|---|---|
+| Try it safely | a fresh sample project in `~/Dr-Tako/demo`, read and write | none | those in `lab.json`, except GitHub and added ones |
+| Research and bibliography | `~/Dr-Tako/research`, read and write | none | OpenAlex, arXiv, BibTeX, references and citations |
+| Look at my project | your folder, read only | none | those in `lab.json`, except GitHub and added ones |
+| Python project | your folder, read and write | Debian, `dhi.io`, PyPI; GitHub if ticked | your GitHub, if ticked |
+| Rust project | your folder, read and write | Debian, `dhi.io`, crates.io; GitHub if ticked | your GitHub, if ticked |
+| Analyse private data | your data read only, `~/Dr-Tako/results` read and write | none | none; **local model only** |
+
+Each scenario sets all of its folders, websites and tools, so nothing is left over from an earlier one on the same
+folder. **Remove** and **Change** then work as [below](#change-what-it-can-reach).
+
+**Python and Rust.** The workspace starts without Python, Cargo or a C compiler. Ask the assistant first:
+
+```sh
+sudo apt-get update && sudo apt-get install -y python3-venv    # Python: then python3 -m venv .venv
+sudo apt-get update && sudo apt-get install -y cargo           # Rust
+```
+
+`apt-get update` reports an error for one blocked repository; the install still works. A new workspace starts without
+them again. This was tried with the OpenCode image only.
+
+**GitHub**, for these two, two tick boxes:
+
+- *Read public repositories* opens `github.com`: clone and fetch. If `sbx` holds a GitHub key (`sbx secret ls`), the
+  assistant could also push without asking; the preview warns you.
+- *My repositories, asking me each time* runs GitHub's [tool server](#github) on your computer (Docker). The first time,
+  the terminal asks for a token, without showing it, and keeps it in `~/.dr-tako/secrets/github.env`. Deleting and
+  merging are blocked. This has not been tried with a real token.
+
+**Bibliography.** The services limit requests made without a key: OpenAlex and Semantic Scholar may answer 429. Keys go
+in [`secrets/`](#mcp-servers) (`OPENALEX_API_KEY` in `openalex.env`, `SEMANTIC_SCHOLAR_API_KEY` in `bibliography.env`).
+
+**What you confirm is what starts.** The preview names the tools that run without asking and any host `sbx`'s own global
+rules open. If a setting changes before **Start**, nothing starts and the preview is shown again. The choice is saved
+for the folder only once the assistant has started. A second demo starts from a fresh sample: the earlier folder is
+moved to `~/Dr-Tako/demo-<date>`, where *Look at my project* can open it.
+
+**Added tool servers** (bibliography, GitHub) go to `lab.json` at **Start**, marked `"opt_in": true`: only sandboxes whose
+`servers` setting names them get them, so your other projects are not affected.
 
 ### Change what it can reach
 
@@ -82,7 +122,7 @@ rings the bell and sends a notification.
 |---|---|
 | + Folder (`f`) | add a folder to the highlighted sandbox, read only unless you choose otherwise |
 | + Website (`w`) | open a `host:port` (port 443 if you give none) |
-| Access (`x`) | list what was added, and remove one (`d`) |
+| Access (`x`) | everything the sandbox can reach, by its exact rules; remove what was added (`d`) |
 | MCP (`m`) | add (`a`) or remove (`d`) a server, and set each tool to ask, allow or block (`t`) |
 | Settings (`e`) | edit this project's settings file, checked before it is saved |
 
@@ -147,11 +187,15 @@ Ask: *"Read /Users/you/project and write a summary to /Users/you/results/summary
 
 ### 4. Let the agent install Python packages
 
-Open the two hosts `pip` needs and nothing else, in `lab.json` or in the file `dr-tako project` shows:
+The sandbox has no Python: open Debian's and Docker's package hosts to install it, and the two hosts `pip` needs, in
+`lab.json` or in the file `dr-tako project` shows:
 
 ```json
-"sandboxes": {"opencode": {"egress": ["pypi.org:443", "files.pythonhosted.org:443"]}}
+"sandboxes": {"opencode": {"egress": ["deb.debian.org:80", "dhi.io:80", "pypi.org:443", "files.pythonhosted.org:443"]}}
 ```
+
+Then ask the agent to run `sudo apt-get update && sudo apt-get install -y python3-venv` ([Python and
+Rust](#ready-made-scenarios)).
 
 Stop and run again: it applies to a new sandbox. See [Network](#network) before opening more.
 
@@ -333,7 +377,7 @@ Claude Code can use `anthropic`, Codex `openai`, OpenCode either. Set up the cre
 | Claude Pro or Max account | type `/login` inside Claude Code |
 | OpenAI API key | `sbx secret set openai` |
 | ChatGPT account | `sbx secret set openai --oauth` |
-| Gateway key | choose the gateway in `dr-tako` (below), or `sbx secret set dr-tako-gateway` |
+| Gateway key | choose the gateway in `dr-tako` (below); each address has its own key, and `dr-tako doctor` gives the `sbx secret set` command |
 
 **Your company's gateway:** in `dr-tako`, choose **My organisation's AI gateway** (guided, step 2) or the model
 `gateway` (expert screen, `n`). A form asks for its address, model name and API, filled with what you gave last time. If
@@ -400,6 +444,9 @@ agent. Keep tools that change things on `approval`.
 openalex__search_works tool; do not fetch URLs."*
 
 #### GitHub
+
+`dr-tako connect github` does the steps below, as the guided mode does, and marks the server `"opt_in": true`: give it to a
+sandbox with `"servers": ["github"]`.
 
 Uses [GitHub's MCP server](https://github.com/github/github-mcp-server) in Docker. It has not yet been run with a real
 agent ([manual test](MANUAL_TESTS.md#m-an-agent-that-finds-code-on-github-p2)).

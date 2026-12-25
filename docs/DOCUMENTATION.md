@@ -74,7 +74,7 @@ The project was called Agent Lab. Before installing, stop its sessions (`agentla
   audit history, from `~/.agentlab` to `~/.dr-tako`. The old folder is left as it is.
 - **Made again:** sandboxes (sign in again where you use an account) and Grafana's volumes, so dashboards start empty.
 - **Renamed, to set yourself:** `AGENTLAB_HOME` is now `DR_TAKO_HOME`; a gateway key stored as `agentlab-gateway` must be
-  stored again with `sbx secret set dr-tako-gateway`; the beginner folders are now under `~/Dr-Tako`.
+  typed again when you choose the gateway; the beginner folders are now under `~/Dr-Tako`.
 - **Left behind**, for you to delete when you no longer need them: `sbx ls` lists sandboxes named `agent-lab-…`
   (`sbx rm <name>`), `docker volume ls` the volumes `agentlab-observability_*`, and `sbx settings` may still hold model
   providers named `agentlab-…`.
@@ -105,6 +105,7 @@ dr-tako setup                              # choose the model
 dr-tako project                            # this folder's own settings
 dr-tako config ask "…" | chat | apply      # section 8
 dr-tako tools <server>                     # what a gateway server offers
+dr-tako connect github|bibliography|openalex   # add a ready-made server, each tool asking
 dr-tako sandboxes ls | prune | rm <name>
 dr-tako update [agent]                     # download newer agent images
 dr-tako doctor
@@ -227,6 +228,7 @@ that folder; `--model` and `--network` come last.
 | `folders` | up to 8 `/path:ro`, `/path:rw` or `/path:clone` | Folders of yours to share. `:clone` (a Git repository, first, at most one): the agent works on a private copy; see the [guide](GUIDE.md#work-on-a-clone) |
 | `image` | null or an image reference | Container image instead of the agent's own; must contain the agent. [Guide](GUIDE.md#your-own-image) |
 | `ports` | up to 8 ports, 1024 to 65535 | Sandbox ports published on `127.0.0.1` of your computer, with the same number |
+| `servers` | null (every server), or server names | The tool servers the sandbox is offered and may call. `[]`: none |
 
 `context_tokens` does not resize your model server; set the server's own context to match.
 
@@ -243,11 +245,11 @@ Hosted engines and the LLM gateway, their credentials and the `--model` and `--n
 
 ### `servers`
 
-`{"<name>": {"command": ["program", "argument", "..."]}}`. The program is a name found on `PATH` (`python3` is the Python running the lab), an absolute path or a `./` path; items starting with `./` are relative to the data folder. Or `{"<name>": {"url": "https://…"}}` for a remote server; plain `http` only to this machine, and no credentials in the URL. Up to 16 servers. Names use lowercase letters, digits and hyphens. See [section 7](#7-gateway-servers).
+`{"<name>": {"command": ["program", "argument", "..."]}}`. The program is a name found on `PATH` (`python3` is the Python running the lab), an absolute path or a `./` path; items starting with `./` are relative to the data folder. Or `{"<name>": {"url": "https://…"}}` for a remote server; plain `http` only to this machine, and no credentials in the URL. Up to 16 servers. Names use lowercase letters, digits and hyphens. `"opt_in": true` gives a server only to sandboxes whose `servers` setting names it; `connect` sets it. See [section 7](#7-gateway-servers).
 
 ### `gateway`
 
-`null`, or `{"url": "https://…", "wire": "openai" | "anthropic", "model": "…"}`: a company LLM gateway, used by `--model gateway`. Written by hand, or by the form that both full-screen interfaces show when you choose the gateway. Its key is stored by `sbx` under `dr-tako-gateway`.
+`null`, or `{"url": "https://…", "wire": "openai" | "anthropic", "model": "…"}`: a company LLM gateway, used by `--model gateway`. Written by hand, or by the form that both full-screen interfaces show when you choose the gateway. Its key is stored by `sbx` under a name made from the data folder and the address (`dr-tako doctor` shows it), so a new address, or another data folder, asks for its own key.
 
 ### `grafana`
 
@@ -318,6 +320,7 @@ Traffic is denied unless a rule allows it. Each agent's Docker kit adds its own 
 
 - `egress` refuses loopback, private and local names, so a sandbox cannot be given your Grafana or other local services.
 - A deny rule wins over an allow rule.
+- `sbx`'s **global** allow rules open hosts to every sandbox. `run` lists them; the guided mode shows them before Start and refuses private data analysis while there are any. If the rules cannot be read, a sandbox with `"kit_hosts": "block"` is not started.
 - As shipped, `defaults` sets `"block"`, which Claude Code, Codex and OpenCode use; Copilot and Cursor start with `"keep"` (they cannot work without the kit's hosts) and the shell with `"block"`. `"keep"` leaves the kit's hosts open.
 - With a hosted engine, `"block"` leaves that provider's API and sign-in hosts open. It may break agent features that need other hosts.
 - Blocks are applied just **after** a sandbox is created. During creation, Docker's startup steps can reach the kit's hosts for a few seconds. No agent is attached then.
@@ -374,6 +377,8 @@ interface cancels its waiting requests. Changes inside the server's code or secr
 ### Secrets
 
 `~/.dr-tako/secrets/<server>.env` holds `KEY=value` lines and must be readable only by you (`chmod 600`). The server gets these plus a minimal environment (`PATH`, `HOME` and the like). Your shell's other variables are not passed on.
+
+A key stays with the address or command it was first used with, noted in `secrets/<server>.for`. If the server changes, the key is not sent and the error says so; delete the `.for` file to allow the new destination.
 
 ### What the gateway does and does not do
 
@@ -614,7 +619,9 @@ rm -r ~/.dr-tako         # settings, logs, secrets, audit database
 | `dr_tako/default-lab.json` | Settings of a new data folder |
 | `dr_tako/examples/` | Examples of `lab.json` and project files, each described by the `// key: value` lines at its top; tests check that they stay valid |
 | `dr_tako/tui_examples.py` | Their catalogue in the full-screen interface |
+| `dr_tako/summary.py` | What a sandbox can reach: the rows every screen shows, and the fingerprint of what was confirmed |
 | `dr_tako/servers/openalex.py` | Example gateway server (OpenAlex) |
+| `dr_tako/servers/bibliography.py` | arXiv, BibTeX (Crossref), references and citations (Semantic Scholar) |
 | `dr_tako/monitoring/` | Compose stack, exporter, Grafana and alert templates |
 | `tests/` | Offline tests and their read/write gateway server; no sandboxes, containers or models touched |
 

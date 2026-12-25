@@ -3,6 +3,7 @@ import argparse
 import importlib.util
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 
@@ -11,6 +12,7 @@ from dr_tako import configure
 from dr_tako import desktop
 from dr_tako import doctor
 from dr_tako import grants
+from dr_tako import guided
 from dr_tako import images
 from dr_tako import lab
 from dr_tako import paths
@@ -40,6 +42,7 @@ def parser():
     folder.add_argument("--clone", action="store_true",
                         help="the agent works on a private clone of this Git repository; commits come back at `stop`")
     folder.add_argument("--no-folder", action="store_true", help="do not share the current folder")
+    run.add_argument("--plan", help=argparse.SUPPRESS)  # from the guided mode: what was confirmed there
     run.add_argument("--no-terminals", action="store_true", help="do not open the agent window")
     run.add_argument("--no-browser", action="store_true", help="do not open Grafana")
     run.add_argument("--no-notify", action="store_true", help="no desktop notification when a request waits")
@@ -78,6 +81,8 @@ def parser():
     command(commands, "halt", "Refuse every tool call and cancel waiting requests")
     command(commands, "resume", "Allow tool calls again")
     command(commands, "tools", "List what a server in lab.json offers").add_argument("server")
+    command(commands, "connect", "Add a ready-made tool server (GitHub asks for your token)").add_argument(
+        "server", choices=("github", *configure.BUNDLED_SERVERS))
 
     boxes = command(commands, "sandboxes", "List or delete the lab's sandboxes")
     verbs = boxes.add_subparsers(dest="action", metavar="action", required=True)
@@ -133,6 +138,14 @@ def update_images(agent):
     if failed:
         raise ValueError(f"Could not update: {', '.join(failed)}")
 
+def read_plan(path, agent):
+    """What was confirmed in the guided mode, used once."""
+    plan = json.loads(Path(path).read_text(encoding="utf-8"))
+    Path(path).unlink()
+    if (plan["agent"], plan["folder"]) != (agent, os.path.realpath(os.getcwd())):
+        raise ValueError("This plan was made for another agent or folder.")
+    return plan
+
 def dispatch(args):
     paths.prepare(settings.PATH)
     settings.upgrade()
@@ -161,11 +174,18 @@ def dispatch(args):
     elif name == "run":
         if (paths.HOME / "choose-model").exists() and sys.stdin.isatty():
             wizard.choose_model()
+        plan = read_plan(args.plan, args.agent) if args.plan else None
         manifest = session.start(args.agent, terminals=not args.no_terminals, browser=not args.no_browser,
                       model=args.model, network=args.network, project=os.getcwd(),
                       monitoring=not args.no_grafana,
                       share=None if args.no_folder else "clone" if args.clone else "ro" if args.ro
-                      else "rw" if args.rw else "default")
+                      else "rw" if args.rw else "default",
+                      extra=plan and plan["values"], expect=plan and plan["expect"])
+        if plan:  # only now that it has started
+            try:
+                guided.save(plan["folder"], args.agent, plan["values"])
+            except (ValueError, OSError) as error:
+                print(f"Started, but the choice could not be saved for this folder: {error}")
         session.approvals_here(manifest, notify=not args.no_notify)
     elif name == "stop":
         session.stop(remove=args.remove, everything=args.all, folder=os.path.realpath(os.getcwd()),
@@ -198,6 +218,13 @@ def dispatch(args):
         print("Tool calls active; cancelled requests remain cancelled.")
     elif name == "tools":
         lab.server_tools(args.server)
+    elif name == "connect":
+        try:
+            configure.connect(args.server)
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            if sys.stdin.isatty():  # the guided screen comes back over the terminal: let it be read first
+                input(f"{error}\nPress Enter to go back.")
+            raise
     elif args.action == "chat":
         configure.chat("claude" if args.claude else "local", os.path.realpath(os.getcwd()) if args.project else None)
     elif args.action == "ask":
