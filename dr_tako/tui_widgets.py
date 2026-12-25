@@ -38,7 +38,7 @@ def draw(rows):
 
 class Logo(Static):
     """The octopus, if the terminal is tall and wide enough to spare it the room."""
-    def fit(self, size, from_height=28):
+    def fit(self, size, from_height=30):
         self.display = size.height >= from_height and size.width >= 60
 
     def on_mount(self):
