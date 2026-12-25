@@ -287,7 +287,7 @@ class Guided(LabCase):
 
     @unittest.skipUnless(HAS_TEXTUAL, "Textual is not installed")
     def test_the_logo_is_drawn_in_quarter_blocks(self):
-        for rows, width, height in ((logo.SMALL, 16, 8),):
+        for rows, width, height in ((logo.SMALL, 20, 8),):
             self.assertEqual([len(row) for row in rows], [width * 2] * (height * 2))
             for top, bottom in zip(rows[::2], rows[1::2]):  # two colours a cell at most, nothing counting as one
                 self.assertTrue(all(len(set(top[x:x + 2] + bottom[x:x + 2])) <= 2 for x in range(0, width * 2, 2)))
