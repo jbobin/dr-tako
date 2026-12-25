@@ -64,7 +64,7 @@ def model_checks(document):
                 yield "fail", (f"{agent}: {model} is not served at {sandboxes.ENDPOINTS[engine]}: start it, "
                                "or run `dr-tako setup`")
         elif engine == "gateway":
-            yield "ok", f"{agent}: company gateway (its key: sbx secret set {sandboxes.GATEWAY_PROVIDER})"
+            yield "ok", f"{agent}: company gateway (its key: sbx secret set {sandboxes.gateway_provider()})"
         else:
             yield "ok", (f"{agent}: your {engine} account. Sign in inside the agent, or once: "
                          f"sbx secret set {engine}")

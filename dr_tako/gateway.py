@@ -22,15 +22,24 @@ SECRETS = paths.SECRETS
 MAX_LINE = 1024 * 1024
 TIMEOUT = 60
 
-def secrets_for(name):
-    """KEY=VALUE lines from secrets/<name>.env, which only its owner may read."""
+def secrets_for(name, server=None):
+    """KEY=VALUE lines from secrets/<name>.env, which only its owner may read. With `server`, its definition: they
+    are given only to the address or command they were first used with, noted in secrets/<name>.for."""
     path = SECRETS / f"{name}.env"
     if not path.exists():
         return {}
     if path.stat().st_mode & 0o077:
         raise ValueError(f"{path} must be readable by you only (chmod 600).")
     lines = (line.strip() for line in path.read_text(encoding="utf-8").splitlines())
-    return dict(line.split("=", 1) for line in lines if line and not line.startswith("#") and "=" in line)
+    found = dict(line.split("=", 1) for line in lines if line and not line.startswith("#") and "=" in line)
+    if server and found:
+        record, wanted = SECRETS / f"{name}.for", json.dumps(server.get("url") or server.get("command"))
+        if not record.exists():
+            paths.write_atomic(record, wanted + "\n")
+        elif record.read_text(encoding="utf-8").strip() != wanted:
+            raise ValueError(f"The key in {path} was used for {record.read_text(encoding='utf-8').strip()}, not for "
+                             f"{wanted}. If it should go there too, delete {record}.")
+    return found
 
 class Upstream:
     """What the lab asks of any server."""
@@ -66,10 +75,11 @@ class Upstream:
 
 class Server(Upstream):
     """A program on your computer, spoken to over stdio."""
-    def __init__(self, name, command):
+    def __init__(self, name, command, definition=None):
+        given = secrets_for(name, definition or {"command": command})
         self.index, self.lines = 0, queue.Queue(16)
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                        env={**sandboxes.environment(), **secrets_for(name)}, cwd=tempfile.gettempdir())
+                                        env={**sandboxes.environment(), **given}, cwd=tempfile.gettempdir())
         threading.Thread(target=self._read, daemon=True).start()
         try:
             self.initialize()
@@ -132,7 +142,7 @@ class Remote(Upstream):
     """A server reached over HTTP ("streamable HTTP"). secrets/<name>.env may hold its MCP_TOKEN."""
     def __init__(self, name, url):
         self.url, self.index, self.session, self.version = url, 0, None, None
-        token = secrets_for(name).get("MCP_TOKEN")
+        token = secrets_for(name, {"url": url}).get("MCP_TOKEN")
         self.authorization = {"Authorization": f"Bearer {token}"} if token else {}
         # No redirects: the token would follow. Loopback addresses are never sent through a proxy.
         local = urllib.parse.urlsplit(url).scheme == "http"
@@ -230,7 +240,7 @@ class Pool:
                 if name not in self.running:
                     server = self.commands[name]
                     self.running[name] = (Remote(name, server["url"]) if "url" in server
-                                          else Server(name, settings.resolve_command(server["command"])))
+                                          else Server(name, settings.resolve_command(server["command"]), server))
                 return action(self.running[name])
             except (OSError, ValueError, KeyError) as error:
                 if name in self.running:

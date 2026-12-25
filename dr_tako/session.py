@@ -22,6 +22,7 @@ from dr_tako.monitoring import render
 from dr_tako import sandboxes
 from dr_tako import sessionlog
 from dr_tako import settings
+from dr_tako import summary
 
 RUN = paths.RUN
 LOGS = paths.LOGS
@@ -208,6 +209,16 @@ def resume_if_stop_halted():
         lab.resume()
     marker.unlink(missing_ok=True)
 
+def record_kit(manifest):
+    """Note the sites a kit left open, so they can be listed by name."""
+    record = manifest["resources"][0]
+    if record["box"]["kit_hosts"] == "keep":
+        try:
+            record["kit"] = sandboxes.kit_allowed(record["name"])
+        except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError):
+            return  # the summary then says "the sites built into its kit"
+        save_manifest(manifest)
+
 def create_sandbox(agent, box, servers, manifest, origin):
     name = sandboxes.resource_name(agent, box)
     exists = name in sandboxes.states()
@@ -328,17 +339,18 @@ def chosen_box(document, agent, model=None, network=None, project=None, share=No
     return box
 
 def start(agent=DEFAULT_AGENT, terminals=True, browser=True, model=None, network=None, project=None, share=None,
-          monitoring=True):
+          monitoring=True, extra=None, expect=None):
+    """`extra`: settings confirmed but not saved yet. `expect`: the fingerprint of what was confirmed."""
     with lab_lock():
-        return _start(agent, terminals, browser, model, network, project, share, monitoring)
+        return _start(agent, terminals, browser, model, network, project, share, monitoring, extra, expect)
 
-def _start(agent, terminals, browser, model, network, project, share, monitoring):
+def _start(agent, terminals, browser, model, network, project, share, monitoring, extra, expect):
     document = settings.load()
     if not monitoring:  # this session only: lab.json is not changed
         document = {**document, "grafana": {**document["grafana"], "enabled": False}}
     grafana = document["grafana"]
     project = str(Path(project).resolve()) if project else None
-    box = chosen_box(document, agent, model, network, project, share)
+    box = chosen_box(document, agent, model, network, project, share, extra)
     # What was asked for, and what it came to: the second is what is shared, and what `stop` acts on.
     asked, share = share, box["folders"][0].rsplit(":", 1)[1] if project and share else share
     name, running = sandboxes.resource_name(agent, box), sessions()
@@ -350,6 +362,12 @@ def _start(agent, terminals, browser, model, network, project, share, monitoring
     if name in sandbox_names(running):
         raise ValueError(f"{agent} is already running here. Open it with `dr-tako attach {agent}`, or `dr-tako stop`.")
     preflight(document, agent, box)
+    reachable = reconcile.network_state()
+    if expect and summary.fingerprint(document, box, agent, project, reachable) != expect:
+        raise ValueError("Settings changed since you confirmed them: nothing was started. Read them again.")
+    if reachable[0] == "unknown" and box["kit_hosts"] == "block":
+        raise ValueError("sbx's network rules could not be read (`sbx policy ls`), so what this sandbox could reach "
+                         "is unknown: nothing was started.")
     warning = reconcile.global_warning()
     if warning:
         print(f"Warning: {warning}")
@@ -360,7 +378,7 @@ def _start(agent, terminals, browser, model, network, project, share, monitoring
         policy_revision, _ = lab.current_policy(c)
     manifest = {"id": time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2), "started": time.time(), "start_event_id": start_event,
                 "resources": [], "monitoring": False, "grafana": grafana, "errors": [],
-                "overrides": document["policy"]["agents"], "servers": sorted(document["servers"]), "project": project,
+                "overrides": document["policy"]["agents"], "servers": sorted(document["servers"]), "project": project, "network": list(reachable),
                 "state": "creating"}
     save_manifest(manifest)
     try:
@@ -392,6 +410,11 @@ def _start(agent, terminals, browser, model, network, project, share, monitoring
                        {"agent": agent, "project": project, "share": share if project else None,
                         "asked": asked if project else None,
                         "model": model, "network": network})
+        record_kit(manifest)
+        print("What it can reach:")
+        record = manifest["resources"][0]
+        print(summary.text(summary.rows(record["box"], agent, document, project=project, kit=record.get("kit", ()),
+                                        network=reachable)))
         links = link_shared(manifest)
         if links:
             print(f"  {agent} starts in an empty folder. What you shared is linked there: "

@@ -2,18 +2,20 @@
 same `dr-tako run` as by hand, and says in plain words what they give."""
 import copy
 import json
+import secrets
 import sqlite3
 import subprocess
+import time
 from pathlib import Path
-import urllib.parse
 
 from dr_tako import configure
 from dr_tako import doctor
-from dr_tako import lab
 from dr_tako import paths
+from dr_tako import reconcile
 from dr_tako import sandboxes
 from dr_tako import session
 from dr_tako import settings
+from dr_tako import summary
 from dr_tako import wizard
 
 PROBLEMS = (ValueError, OSError, KeyError, sqlite3.Error, subprocess.SubprocessError)
@@ -93,11 +95,32 @@ def task_folder(task, chosen=None):
         return str(folder.resolve())
     folder = ROOT / ("demo" if task == "try" else "research")
     folder.mkdir(parents=True, exist_ok=True)
-    if task == "try":
-        for name, text in SAMPLE.items():
-            if not (folder / name).exists():
-                (folder / name).write_text(text, encoding="utf-8")
+    if task == "try" and not any(folder.iterdir()):
+        write_sample(folder)
     return str(folder.resolve())
+
+def write_sample(folder):
+    for name, text in SAMPLE.items():
+        (folder / name).write_text(text, encoding="utf-8")
+
+def demo_used():
+    """Does the demo folder hold anything but the sample as it was made?"""
+    folder = ROOT / "demo"
+    try:
+        return ({entry.name for entry in folder.iterdir()} != set(SAMPLE)
+                or any((folder / name).read_text(encoding="utf-8") != text for name, text in SAMPLE.items()))
+    except (OSError, UnicodeError):
+        return folder.exists()
+
+def fresh_demo(folder):
+    """Move an earlier demo aside, so that "nothing of yours" stays true. Not while an assistant is working in it."""
+    folder = Path(folder)
+    if not demo_used() or any(m.get("project") == str(folder) for m in session.sessions()):
+        return
+    aside = folder.with_name(f"demo-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}")
+    folder.rename(aside)
+    folder.mkdir()
+    write_sample(folder)
 
 def access(task, document, github):
     """Every access a task uses, so that nothing an earlier one left in the folder's settings stays."""
@@ -112,10 +135,16 @@ def access(task, document, github):
         results.mkdir(parents=True, exist_ok=True)
         servers, folders = [], [f"{results.resolve()}:rw"]
     else:
-        servers = [name for name in document["servers"] if name != "github"]
+        servers = [name for name in settings.offered(document["servers"], None) if name != "github"]
     return {"egress": egress, "folders": folders, "servers": servers}
 
-def plan(task, choice, chosen=None, github=()):
+class Changed(ValueError):
+    """What was shown is no longer what would start. `planned` is what would."""
+    def __init__(self, planned):
+        super().__init__("Settings changed since this was shown: read it again.")
+        self.planned = planned
+
+def plan(task, choice, chosen=None, github=(), new=None):
     """Everything a start needs, checked, with nothing saved yet. `github`: "public" and "mine", for coding."""
     _, agent, engine, model = choice
     if task == "data" and (engine not in settings.LOCAL_ENGINES or settings.leaves_computer("x.model", model)):
@@ -134,11 +163,46 @@ def plan(task, choice, chosen=None, github=()):
         values = picked["sandboxes"][agent]
     values = {"kit_hosts": "block", **values, **access(task, document, github)}
     box = session.chosen_box(document, agent, project=folder, share=share, extra=values)
-    return {"task": task, "agent": agent, "folder": folder, "values": values,
-            "preview": preview(document, box, agent, task),
+    network = reconcile.network_state()
+    if task == "data" and network[0] != "verified":
+        raise ValueError("Private data analysis needs a network known to be closed. " + reconcile.global_warning())
+    if network[0] == "unknown" and box["kit_hosts"] == "block":
+        raise ValueError(reconcile.global_warning())
+    new = [name for name in values["servers"] if name not in document["servers"]] if new is None else new
+    return {"task": task, "agent": agent, "folder": folder, "values": values, "new": new,
+            "asked": (task, choice, chosen, github),
+            "expect": summary.fingerprint(document, box, agent, folder, network, new),
+            "preview": preview(document, box, agent, task, network),
             "args": ["run", agent, f"--{share}", "--no-grafana"]}
 
-def preview(document, box, agent, task=None):
+def kit_hosts(agent, box):
+    """The sites the agent's kit opens, known once a sandbox with these settings exists."""
+    try:
+        name = sandboxes.resource_name(agent, box)
+        return sandboxes.kit_allowed(name) if name in sandboxes.listing() else []
+    except PROBLEMS:
+        return []
+
+def tool_lines(document, box, agent):
+    """One line a server: what runs without asking is named."""
+    found = summary.tools(box, agent, document)
+    lines = []
+    for server in document["servers"] if box["servers"] is None else box["servers"]:
+        if server not in document["servers"]:  # added at Start, each tool asking
+            note = " reading and writing; deleting and merging are blocked" if server == "github" else ""
+            lines.append(f"  {server}: asks you before each use.{note and ' It is' + note + '.'}")
+            continue
+        modes = {name: mode for owner, name, mode in found if owner == server}
+        free = [name for name, mode in modes.items() if mode == "allow"]
+        asks = "approval" in modes.values()
+        if free:
+            lines.append(f"  {server}: runs {', '.join(free)} without asking you"
+                         + ("; asks you for the others." if asks else "."))
+        elif asks:
+            lines.append(f"  {server}: asks you before each use.")
+    return lines or ["  none"]
+
+def preview(document, box, agent, task=None, network=("verified", [])):
     """What the assistant will be able to do, from the settings as they will be used."""
     lines = [f"Your assistant: {ASSISTANTS[agent]}, in an isolated workspace.", "", "Your files:"]
     for entry in box["folders"]:
@@ -147,37 +211,31 @@ def preview(document, box, agent, task=None):
         lines.append(f"  It {how} {path}")
     if not box["folders"]:
         lines.append("  It cannot see any of your files.")
-    lines += ["", "Your text and what it reads are sent to:"]
-    if box["engine"] == "builtin":
-        lines.append("  the provider of the model you pick inside, over the internet. It can reach about 30 sites,")
-        lines.append("  among them GitHub, npm and several AI providers, and can use a key sbx holds for them.")
-    elif box["engine"] in settings.REMOTE_ENGINES:
-        lines.append(f"  {'Anthropic' if box['engine'] == 'anthropic' else 'OpenAI'}, over the internet.")
-    elif box["engine"] == "gateway":
-        host = urllib.parse.urlsplit(document["gateway"]["url"]).hostname
-        lines.append(f"  your organisation's AI gateway ({host}).")
-    elif settings.leaves_computer("x.model", box["model"]):
-        lines.append("  Ollama's servers, over the internet.")
-    else:
-        lines.append("  nowhere: the model runs on this computer.")
-    sites = list(box["egress"]) + (["the sites built into its kit"] if box["kit_hosts"] == "keep" else [])
-    lines += ["", "Websites it may open:", f"  {', '.join(sites) or 'none of its own choosing'}"]
-    lines += ["", "Extra tools:"]
-    for name in document["servers"] if box["servers"] is None else box["servers"]:
-        modes = {lab.effective_mode(document["policy"], tool, agent) for tool in document["policy"]["tools"]
-                 if tool.startswith(name + "__")}
-        if "allow" in modes:
-            lines.append(f"  {name}: some of its tools run without asking you.")
-        elif "approval" in modes or name not in document["servers"]:  # added at the start, asking
-            lines.append(f"  {name}: asks you before each use.")
-    if lines[-1] == "Extra tools:":
-        lines.append("  none")
+    lines += ["", "Your text and what it reads are sent to:",
+              f"  {summary.destination(box, document) or 'nowhere: the model runs on this computer'}."]
+    sites = list(box["egress"])
+    lines += ["", "Websites it may open:"]
+    if box["kit_hosts"] == "keep":
+        kit = kit_hosts(agent, box)
+        if kit:
+            sites += kit
+        else:
+            sites.append("those built into its kit")
+            lines.append("  Its kit decides which: several AI providers, GitHub and npm are usually among them.")
+            lines.append("  It can use a key sbx holds for them. The exact list is shown once the workspace exists.")
+    lines.append(f"  {', '.join(sites) or 'none of its own choosing'}")
+    if network[1]:
+        lines += [f"  Also opened by sbx's own global rules (`sbx policy ls`): {', '.join(network[1])}"]
+    lines += ["", "Extra tools:", *tool_lines(document, box, agent)]
     if task in CODING:
         lines += ["", "What it downloads is other people's code. Ask it first to install what it needs:",
                   f"  sudo apt-get update && sudo apt-get install -y {INSTALL[task]}"]
         if "github.com:443" in box["egress"] and holds_github_key():
             lines += ["", "WARNING: sbx holds a GitHub key: the assistant could also push and change things on",
                       "github.com without asking you. To prevent it: sbx secret rm github"]
+    if task == "try" and demo_used():
+        lines += ["", "It starts from a fresh sample: what is in the demo folder now is moved to a demo-<date> folder."]
+    lines += ["", f"Saved for this folder once the assistant has started."]
     if box["ports"]:
         lines += ["", f"This computer can open what it serves on port {', '.join(map(str, box['ports']))}."]
     return "\n".join(lines)
@@ -189,20 +247,37 @@ def holds_github_key():
         return False
 
 def prepare(planned):
-    """Keep the choice in the folder's project settings, where the expert screen shows and edits it."""
-    folder, agent = planned["folder"], planned["agent"]
+    """At Start: check that what was shown still holds, add the servers it named, and hand the choice to `run`.
+    Returns the arguments of `run`. Nothing is saved for the folder until the assistant has started."""
+    again = plan(*planned["asked"], new=planned["new"])
+    if again["expect"] != planned["expect"]:
+        raise Changed(plan(*planned["asked"]))
     for name in planned["values"]["servers"]:
         if name in configure.BUNDLED_SERVERS:
             configure.connect(name)
+    again = plan(*planned["asked"], new=planned["new"])
+    if again["expect"] != planned["expect"]:
+        raise Changed(plan(*planned["asked"]))
+    if planned["task"] == "try":
+        fresh_demo(planned["folder"])
+    document, folder, agent = settings.load(), planned["folder"], planned["agent"]
+    share = TASKS[planned["task"]][2]
+    box = session.chosen_box(document, agent, project=folder, share=share, extra=planned["values"])
+    expect = summary.fingerprint(document, box, agent, folder, reconcile.network_state())
+    paths.RUN.mkdir(mode=0o700, parents=True, exist_ok=True)
+    handoff = paths.RUN / f"plan-{secrets.token_hex(8)}.json"
+    paths.write_atomic(handoff, json.dumps({"agent": agent, "folder": folder, "values": planned["values"],
+                                            "expect": expect}))
+    return [*planned["args"], "--plan", str(handoff)]
+
+def save(folder, agent, values):
+    """Keep the choice in the folder's project settings, where the expert screen shows and edits it."""
     original = settings.load_project(folder)
     document = copy.deepcopy(original)
-    document.setdefault("sandboxes", {}).setdefault(agent, {}).update(planned["values"])
+    document.setdefault("sandboxes", {}).setdefault(agent, {}).update(values)
     if document != original:
         document = configure.check_project(folder, json.dumps(document))
         configure.save_project_edit(folder, original, document)
-
-FILES = {"ro": "can read", "rw": "can read and CHANGE", "clone": "works on a copy of"}
-TOOL_MODES = {"approval": "asks you", "allow": "runs without asking", "deny": "blocked"}
 
 def shared_as(manifest):
     """How the running assistant has its project folder: "ro", "rw", "clone", or None."""
@@ -214,34 +289,10 @@ def shared_as(manifest):
     return None
 
 def reach(manifest, document):
-    """What the running assistant can reach, as rows (key, kind, can, what). The key says what may be done with the
-    row: "project", "added:<number of the grant>", "set:<n>" (from the settings) or "tool:<name>"."""
-    record, project = manifest["resources"][0], manifest.get("project")
-    box, grants = record["box"], manifest.get("grants", [])
-    rows = []
-    for entry in box["folders"]:
-        path, access = entry.rsplit(":", 1)
-        ours = project and Path(path).resolve() == Path(project)
-        rows.append(("project" if ours else f"set:{len(rows)}", "Folder",
-                     FILES[access] + ("" if ours else " (settings)"), path))
-    for site in box["egress"]:
-        rows.append((f"set:{len(rows)}", "Website", "open (settings)", site))
-    if box["kit_hosts"] == "keep":
-        rows.append((f"set:{len(rows)}", "Website", "open (settings)", "the sites built into its kit"))
-    for number, grant in enumerate(grants):
-        if grant["kind"] == "folder":
-            path, access = grant["value"].rsplit(":", 1)
-            rows.append((f"added:{number}", "Folder", f"{FILES[access]} (added)", path))
-        else:
-            rows.append((f"added:{number}", "Website", "open (added)", grant["value"]))
-    if not any(row[1] == "Folder" for row in rows):
-        rows.insert(0, ("set:none", "Folder", "none", "none of your files"))
-    for tool in document["policy"]["tools"]:
-        server, mark, name = tool.partition("__")
-        if mark and (box.get("servers") is None or server in box["servers"]):
-            mode = lab.effective_mode(document["policy"], tool, record["agent"])
-            rows.append((f"tool:{tool}", "Tool", TOOL_MODES[mode], f"{server}: {name}"))
-    return rows
+    """What the running assistant can reach, as the rows of `summary.rows`."""
+    record = manifest["resources"][0]
+    return summary.rows(record["box"], record["agent"], document, manifest.get("grants", []),
+                        manifest.get("project"), record.get("kit", ()))
 
 def switch(manifest, document):
     """Start the same assistant again with its project read only instead of read and write, or the reverse. Returns

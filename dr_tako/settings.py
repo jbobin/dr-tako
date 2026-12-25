@@ -252,17 +252,25 @@ def validate_servers(servers):
     for name, server in servers.items():
         if not re.fullmatch(SERVER_NAME, name):
             raise ValueError("Server names use lowercase letters, digits and hyphens.")
+        optional = {"opt_in"} if isinstance(server, dict) and "opt_in" in server else set()
+        if optional and type(server["opt_in"]) is not bool:
+            raise ValueError(f"servers.{name}.opt_in must be true or false.")
         if isinstance(server, dict) and "url" in server:
-            _exact(server, {"url"}, f"servers.{name}")
+            _exact(server, {"url", *optional}, f"servers.{name}")
             validate_url(server["url"], f"servers.{name}.url")
             continue
-        _exact(server, {"command"}, f"servers.{name}")
+        _exact(server, {"command", *optional}, f"servers.{name}")
         command = server["command"]
         if (not isinstance(command, list) or not command or len(command) > 32
                 or any(not isinstance(item, str) for item in command)
                 or ("/" in command[0] and not command[0].startswith(("/", "./")))):
             raise ValueError(f"servers.{name}.command must be a list starting with a program name, "
                              "an absolute path or a ./ path.")
+
+def offered(servers, listed):
+    """The tool servers a sandbox gets: those its `servers` names, or without that list, all but the opt-in ones."""
+    return {name: server for name, server in servers.items()
+            if (name in listed if listed is not None else not server.get("opt_in"))}
 
 def validate_policy(policy, servers=None):
     """`servers` None: a stored policy, whose gateway tool names were checked when it was applied."""

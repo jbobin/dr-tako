@@ -3,6 +3,8 @@ import asyncio
 import contextlib
 import importlib.util
 import io
+import os
+from pathlib import Path
 import json
 from types import SimpleNamespace
 import unittest
@@ -10,6 +12,7 @@ from unittest.mock import patch
 
 from test_lab import LabCase, newest  # first: it puts the source folder on sys.path
 from dr_tako import configure, guided, lab, logo, sandboxes, session, settings, wizard
+from dr_tako import cli, reconcile
 
 HAS_TEXTUAL = bool(importlib.util.find_spec("textual"))
 if HAS_TEXTUAL:
@@ -18,6 +21,11 @@ if HAS_TEXTUAL:
 
 LOCAL = ("A model on this computer: devstral (llama.cpp)", "opencode", "llamacpp", "devstral")
 CLAUDE = ("My Claude account", "claude", "anthropic", None)
+
+def start_choice(planned):
+    """What Start and then a successful `run` do with a plan."""
+    confirmed = json.loads(Path(guided.prepare(planned)[-1]).read_text())
+    guided.save(confirmed["folder"], confirmed["agent"], confirmed["values"])
 
 class Guided(LabCase):
     def setUp(self):
@@ -48,11 +56,11 @@ class Guided(LabCase):
         planned = guided.plan("try", own)
         self.assertEqual({k: planned["values"][k] for k in ("engine", "model", "host_services", "kit_hosts")},
                          {"engine": "builtin", "model": None, "host_services": [], "kit_hosts": "keep"})
-        self.assertIn("about 30 sites", planned["preview"])
-        guided.prepare(planned)
+        self.assertIn("Its kit decides which", planned["preview"])
+        start_choice(planned)
         back = guided.plan("try", LOCAL)
         self.assertEqual(back["values"]["kit_hosts"], "block")
-        guided.prepare(back)
+        start_choice(back)
         self.assertEqual(settings.project_overrides(planned["folder"], "opencode")["kit_hosts"], "block")
 
     def test_own_models_from_the_command_line(self):
@@ -91,9 +99,111 @@ class Guided(LabCase):
         before = settings.PATH.read_text()
         planned = guided.plan("try", CLAUDE)
         self.assertFalse(settings.project_file(planned["folder"]).exists())  # a preview saves nothing
-        guided.prepare(planned)
+        start_choice(planned)
         self.assertEqual(settings.PATH.read_text(), before)
         self.assertEqual(settings.project_overrides(planned["folder"], "claude")["engine"], "anthropic")
+
+    def test_a_tool_allowed_for_all_and_denied_for_one_assistant_is_not_shown_as_running(self):
+        document = settings.load()
+        document["policy"]["tools"]["notes__read_note"] = "allow"
+        document["policy"]["agents"] = {"claude": {"allow": [], "approval": [], "deny": ["notes__read_note"]}}
+        settings.save(document)
+        self.assertIn("notes: asks you before each use.", guided.plan("try", CLAUDE)["preview"])
+        self.assertIn("notes: runs read_note without asking you; asks you for the others.",
+                      guided.plan("try", LOCAL)["preview"])
+
+    def test_a_server_the_wizard_adds_reaches_no_other_sandbox(self):
+        document = settings.load()
+        document["servers"]["extra"] = {**document["servers"]["notes"], "opt_in": True}
+        document["policy"]["tools"]["extra__read_note"] = "allow"
+        settings.save(document)
+        for servers, got in ((None, False), (["extra"], True), ([], False)):
+            connection = lab.Session("box", "claude", servers)
+            self.addCleanup(connection.pool.close)
+            self.assertEqual("extra" in connection.pool.commands, got, servers)
+        self.assertNotIn("extra", guided.plan("try", CLAUDE)["values"]["servers"])
+        with self.assertRaises(ValueError):
+            settings.validate_servers({"x": {"command": ["x"], "opt_in": "yes"}})
+
+    def test_start_refuses_what_is_no_longer_what_was_shown(self):
+        planned = guided.plan("try", CLAUDE)
+        document = settings.load()
+        document["sandboxes"]["claude"]["ports"] = [3000]  # edited between the preview and Start
+        settings.save(document)
+        with self.assertRaises(guided.Changed) as raised:
+            guided.prepare(planned)
+        self.assertIn("port 3000", raised.exception.planned["preview"])
+        self.assertFalse(settings.project_file(planned["folder"]).exists())
+
+    def test_run_takes_the_confirmed_plan_and_saves_it_only_once_started(self):
+        self.fake.rules.append({"name": "kit:x", "resource_type": "network", "decision": "allow",
+                                "resources": ["api.anthropic.com:443"]})
+        args = guided.prepare(guided.plan("try", CLAUDE))
+        confirmed = json.loads(Path(args[-1]).read_text())
+        folder = confirmed["folder"]
+        start = {"terminals": False, "browser": False, "project": folder, "share": "rw", "monitoring": False}
+        with self.assertRaisesRegex(ValueError, "changed since you confirmed"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            session.start("claude", extra={**confirmed["values"], "egress": ["example.com:443"]},
+                          expect=confirmed["expect"], **start)
+        self.assertEqual(session.sessions(), [])
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(folder)
+        with patch.object(session, "preflight", side_effect=ValueError("no")), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(ValueError):
+                cli.dispatch(cli.parser().parse_args(args))
+        self.assertFalse(settings.project_file(folder).exists())  # it did not start: nothing is saved
+        args = guided.prepare(guided.plan("try", CLAUDE))
+        with patch.object(session, "approvals_here"), contextlib.redirect_stdout(io.StringIO()):
+            cli.dispatch(cli.parser().parse_args(args))
+        self.assertEqual(settings.project_overrides(folder, "claude")["engine"], "anthropic")
+        self.assertFalse(Path(args[-1]).exists())
+
+    def test_network_rules_that_cannot_be_read_or_are_broader(self):
+        (self.tmp / "mine").mkdir()
+        mine = str((self.tmp / "mine").resolve())
+        with patch.object(reconcile, "global_allows", side_effect=ValueError("sbx")):
+            with self.assertRaisesRegex(ValueError, "could not be read"):
+                guided.plan("try", CLAUDE)
+            with self.assertRaisesRegex(ValueError, "nothing was started"), contextlib.redirect_stdout(io.StringIO()):
+                session.start("claude", terminals=False, browser=False, monitoring=False, extra={"kit_hosts": "block"})
+        with patch.object(reconcile, "global_allows", lambda: ["example.org:443"]):
+            with self.assertRaisesRegex(ValueError, "known to be closed"):
+                guided.plan("data", LOCAL, mine)
+            self.assertIn("global rules", guided.plan("try", CLAUDE)["preview"])
+            self.assertIn("example.org:443", guided.plan("try", CLAUDE)["preview"])
+
+    def test_a_demo_starts_from_a_fresh_sample(self):
+        planned = guided.plan("try", CLAUDE)
+        folder = Path(planned["folder"])
+        (folder / "secret.txt").write_text("mine")
+        planned = guided.plan("try", CLAUDE)
+        self.assertIn("fresh sample", planned["preview"])
+        self.assertTrue((folder / "secret.txt").exists())  # a preview moves nothing
+        guided.prepare(planned)
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), sorted(guided.SAMPLE))
+        self.assertEqual([p.read_text() for p in folder.parent.glob("demo-*/secret.txt")], ["mine"])
+
+    def test_nothing_is_started_to_list_tools_while_halted(self):
+        connection = lab.Session("box", "claude")
+        self.addCleanup(connection.pool.close)
+        lab.halt()
+        self.assertEqual([t["name"] for t in connection.tools()], ["request_status"])
+        self.assertEqual(connection.pool.running, {})
+        lab.resume()
+        self.assertIn("notes__read_note", [t["name"] for t in connection.tools()])
+
+    def test_only_the_run_that_asked_can_collect(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            session.start("claude", terminals=False, browser=False, monitoring=False)
+        record = newest()["resources"][0]
+        connection = self.connect("claude", record["name"])
+        with patch.object(lab, "APPROVAL_WAIT", 0):
+            request = self.call(connection, "notes__write_note", name="a", text="x")["id"]
+        lab.decide(request, True)
+        with patch.object(lab, "run_of", lambda session: "a later run"):
+            self.assertIn("unknown request", str(self.call(connection, "request_status", id=request)))
 
     def test_each_scenario_uses_only_what_it_names(self):
         (self.tmp / "mine").mkdir()
@@ -110,14 +220,14 @@ class Guided(LabCase):
         self.assertIn("github: asks you", rust["preview"])
         with patch.object(sandboxes, "has_secret", lambda name: True):
             self.assertIn("WARNING: sbx holds a GitHub key", guided.plan("python", LOCAL, mine, ["public"])["preview"])
-        guided.prepare(python)
+        start_choice(python)
         data = guided.plan("data", LOCAL, mine)  # the same folder afterwards: nothing is left of the Python project
         self.assertEqual((data["values"]["egress"], data["values"]["servers"], data["values"]["kit_hosts"]),
                          ([], [], "block"))
         self.assertIn(f"can read {mine}", data["preview"])
         self.assertIn("Websites it may open:\n  none", data["preview"])
         self.assertIn("Extra tools:\n  none", data["preview"])
-        guided.prepare(data)
+        start_choice(data)
         self.assertEqual(settings.project_overrides(mine, "opencode")["egress"], [])
         for choice in (CLAUDE, ("cloud", "opencode", "ollama", "big:cloud")):
             with self.assertRaises(ValueError):
@@ -128,7 +238,7 @@ class Guided(LabCase):
         self.assertIn("bibliography: asks you", planned["preview"])
         self.assertNotIn("bibliography", settings.load()["servers"])  # a preview changes nothing
         with contextlib.redirect_stdout(io.StringIO()):
-            guided.prepare(planned)
+            start_choice(planned)
         document = settings.load()
         tools = {t: m for t, m in document["policy"]["tools"].items() if t.startswith(("bibliography__", "openalex__"))}
         self.assertEqual(len(tools), 6)
@@ -275,8 +385,9 @@ class Screens(Guided):
             self.assertEqual(app.screen.step, "preview")
             self.assertEqual(self.jobs, [])
             await self.next(pilot)
-            self.assertEqual(self.jobs, [(["run", "opencode", "--rw", "--no-grafana"],
-                                          str((self.tmp / "Dr-Tako" / "demo").resolve()))])
+            (args, cwd), = self.jobs
+            self.assertEqual(args[:5], ["run", "opencode", "--rw", "--no-grafana", "--plan"])
+            self.assertEqual(cwd, str((self.tmp / "Dr-Tako" / "demo").resolve()))
             self.assertIsInstance(app.screen, tui_guided.Home)
         self.drive(steps)
 
@@ -406,16 +517,16 @@ class Screens(Guided):
             self.assertEqual(app.screen.step, "task")
             self.assertEqual(settings.load()["gateway"],
                              {"url": "https://llm.example.com/v1", "wire": "openai", "model": "our-model"})
-            self.assertEqual(asked, [["secret", "set", "dr-tako-gateway"]])
+            self.assertEqual(asked, [["secret", "set", sandboxes.gateway_provider("https://llm.example.com/v1")]])
             await self.next(pilot)
             self.assertIn("gateway (llm.example.com)", app.screen.planned["preview"])
             await self.next(pilot)
-            folder = self.jobs[-1][1]
-            self.assertEqual(settings.project_overrides(folder, "opencode")["engine"], "gateway")
+            confirmed = json.loads(Path(self.jobs[-1][0][-1]).read_text())
+            self.assertEqual(confirmed["values"]["engine"], "gateway")
         self.drive(steps, size=(80, 24))
 
     def test_the_expert_screen_asks_where_the_gateway_is(self):
-        asked = self.gateway_key(["dr-tako-gateway"])
+        asked = self.gateway_key([sandboxes.gateway_provider("https://new.example.com/v1")])
         configure.set_gateway({"url": "https://old.example.com/v1", "wire": "anthropic", "model": "old"},
                               settings.revision(settings.load()))
 

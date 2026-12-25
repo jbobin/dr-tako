@@ -45,9 +45,9 @@ have the two account choices.
 
 | Scenario | Files | Websites | Tools (each asks you) |
 |---|---|---|---|
-| Try it safely | a sample project in `~/Dr-Tako/demo`, read and write | none | those in `lab.json`, except GitHub |
+| Try it safely | a fresh sample project in `~/Dr-Tako/demo`, read and write | none | those in `lab.json`, except GitHub and added ones |
 | Research and bibliography | `~/Dr-Tako/research`, read and write | none | OpenAlex, arXiv, BibTeX, references and citations |
-| Look at my project | your folder, read only | none | those in `lab.json`, except GitHub |
+| Look at my project | your folder, read only | none | those in `lab.json`, except GitHub and added ones |
 | Python project | your folder, read and write | Debian, `dhi.io`, PyPI; GitHub if ticked | your GitHub, if ticked |
 | Rust project | your folder, read and write | Debian, `dhi.io`, crates.io; GitHub if ticked | your GitHub, if ticked |
 | Analyse private data | your data read only, `~/Dr-Tako/results` read and write | none | none; **local model only** |
@@ -75,6 +75,14 @@ them again. This was tried with the OpenCode image only.
 
 **Bibliography.** The services limit requests made without a key: OpenAlex and Semantic Scholar may answer 429. Keys go
 in [`secrets/`](#mcp-servers) (`OPENALEX_API_KEY` in `openalex.env`, `SEMANTIC_SCHOLAR_API_KEY` in `bibliography.env`).
+
+**What you confirm is what starts.** The preview names the tools that run without asking and any host `sbx`'s own global
+rules open. If a setting changes before **Start**, nothing starts and the preview is shown again. The choice is saved
+for the folder only once the assistant has started. A second demo starts from a fresh sample: the earlier folder is
+moved to `~/Dr-Tako/demo-<date>`, where *Look at my project* can open it.
+
+**Added tool servers** (bibliography, GitHub) go to `lab.json` at **Start**, marked `"opt_in": true`: only sandboxes whose
+`servers` setting names them get them, so your other projects are not affected.
 
 ### Change what it can reach
 
@@ -114,7 +122,7 @@ rings the bell and sends a notification.
 |---|---|
 | + Folder (`f`) | add a folder to the highlighted sandbox, read only unless you choose otherwise |
 | + Website (`w`) | open a `host:port` (port 443 if you give none) |
-| Access (`x`) | list what was added, and remove one (`d`) |
+| Access (`x`) | everything the sandbox can reach, by its exact rules; remove what was added (`d`) |
 | MCP (`m`) | add (`a`) or remove (`d`) a server, and set each tool to ask, allow or block (`t`) |
 | Settings (`e`) | edit this project's settings file, checked before it is saved |
 
@@ -369,7 +377,7 @@ Claude Code can use `anthropic`, Codex `openai`, OpenCode either. Set up the cre
 | Claude Pro or Max account | type `/login` inside Claude Code |
 | OpenAI API key | `sbx secret set openai` |
 | ChatGPT account | `sbx secret set openai --oauth` |
-| Gateway key | choose the gateway in `dr-tako` (below), or `sbx secret set dr-tako-gateway` |
+| Gateway key | choose the gateway in `dr-tako` (below); each address has its own key, and `dr-tako doctor` gives the `sbx secret set` command |
 
 **Your company's gateway:** in `dr-tako`, choose **My organisation's AI gateway** (guided, step 2) or the model
 `gateway` (expert screen, `n`). A form asks for its address, model name and API, filled with what you gave last time. If
@@ -437,7 +445,8 @@ openalex__search_works tool; do not fetch URLs."*
 
 #### GitHub
 
-`dr-tako connect github` does the steps below, as the guided mode does.
+`dr-tako connect github` does the steps below, as the guided mode does, and marks the server `"opt_in": true`: give it to a
+sandbox with `"servers": ["github"]`.
 
 Uses [GitHub's MCP server](https://github.com/github/github-mcp-server) in Docker. It has not yet been run with a real
 agent ([manual test](MANUAL_TESTS.md#m-an-agent-that-finds-code-on-github-p2)).

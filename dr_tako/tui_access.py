@@ -9,6 +9,7 @@ from textual.widgets import Button, Checkbox, DataTable, Input, Label, Select, S
 from dr_tako import configure
 from dr_tako import sandboxes
 from dr_tako import settings
+from dr_tako import summary
 from dr_tako.tui_examples import Catalogue
 from dr_tako.tui_widgets import PROBLEMS, Choice, Dialog, clean, clean_lines, fill, key_of, make_table
 
@@ -70,7 +71,7 @@ def ask_gateway(app, then):
     def answered(saved):
         if not saved:
             return
-        name = sandboxes.GATEWAY_PROVIDER
+        name = sandboxes.gateway_provider()
         try:
             if not sandboxes.has_secret(name):
                 # sbx asks for it in the terminal: the key never passes through here.
@@ -172,7 +173,7 @@ def add_access(app, kind, manifest=None, keep=True):
     app.push_screen(AddAccess(kind, manifest.get("project"), keep), typed)
 
 class Access(Dialog):
-    """What was added to a running sandbox."""
+    """What a running sandbox can reach, by its exact rules. What was added while it runs can be removed."""
     BINDINGS = [Binding("escape", "dismiss(None)", "Close"), Binding("d", "remove", "Remove")]
 
     def __init__(self, manifest):
@@ -180,21 +181,30 @@ class Access(Dialog):
         self.manifest = manifest
 
     def compose(self):
-        with Vertical(classes="box wide"):
-            yield Static("Added while running, and removed when the session stops.  d: remove now   Esc: close",
-                         markup=False)
-            yield make_table("added", "Added access", "kind", "value")
+        with Vertical(classes="box wide tall"):
+            yield Static('"(added)" goes when the session stops.  d: remove it now   Esc: close', markup=False)
+            yield make_table("added", "What it can reach", "kind", "it can", "what")
 
     def on_mount(self):
         self.table = self.query_one("#added", DataTable)
-        fill(self.table, [(str(n), [g["kind"], g["value"]]) for n, g in enumerate(self.manifest.get("grants", []))])
+        record = self.manifest["resources"][0]
+        try:
+            found = summary.rows(record["box"], record["agent"], settings.load(), self.manifest.get("grants", []),
+                                 self.manifest.get("project"), record.get("kit", ()),
+                                 self.manifest.get("network"))
+        except PROBLEMS as error:
+            self.app.say(error, "error")
+            return
+        found.sort(key=lambda row: not row[0].startswith("added:"))  # what can be removed comes first
+        fill(self.table, [(key, [kind, can, clean(what)]) for key, kind, can, what in found])
         self.table.focus()
 
     def action_remove(self):
         key = key_of(self.table)
-        if key is None:
+        if key is None or not key.startswith("added:"):
+            self.app.say("Only folders and websites added while it runs can be removed here.")
             return
-        entry = self.manifest["grants"][int(key)]
+        entry = self.manifest["grants"][int(key.removeprefix("added:"))]
         self.dismiss(["revoke", entry["kind"], entry["value"], "--session", self.manifest["id"]])
 
 # --- project settings -------------------------------------------------------

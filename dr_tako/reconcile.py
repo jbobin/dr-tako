@@ -79,11 +79,19 @@ def global_allows():
                    if rule.get("resource_type") == "network" and rule.get("decision") == "allow"
                    and str(rule.get("scope", "")).startswith("global") for resource in rule["resources"]})
 
-def global_warning():
+def network_state():
+    """("verified", []): only the sandbox's own rules decide. ("broader", hosts): global rules open these too.
+    ("unknown", []): the rules could not be read."""
     try:
         found = global_allows()
     except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError, AttributeError):
-        return None
+        return "unknown", []
+    return ("broader", found) if found else ("verified", [])
+
+def global_warning():
+    state, found = network_state()
+    if state == "unknown":
+        return "sbx's global network rules could not be read (`sbx policy ls`): what else is open is unknown."
     if found:
         return (f"sbx has global rules that open {', '.join(found[:8])}{' and more' if len(found) > 8 else ''} to "
                 "every sandbox, the lab's included (see `sbx policy ls`).")

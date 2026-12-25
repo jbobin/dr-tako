@@ -30,7 +30,7 @@ MAX_LOGGED_ARGS = 2000
 APPROVAL_WAIT = 45         # seconds a call waits for your answer before the agent gets a request id instead
 CLOSING = threading.Event()  # set when sbx closes the connection: nothing approved later may run
 WAITING = "('pending','approved','queued')"  # not yet sent to a server
-NEW_COLUMNS = ("tool TEXT", "args TEXT", "agent TEXT", "decided REAL")
+NEW_COLUMNS = ("tool TEXT", "args TEXT", "agent TEXT", "decided REAL", "run TEXT")
 
 def _tool(name, description, **properties):
     schema = {"type": "object", "properties": properties, "additionalProperties": False}
@@ -152,10 +152,21 @@ def update_policy(document, expected_revision):
         event(c, "supervisor", "policy_updated", {"revision": revision + 1, "before": old, "after": document})
     return revision + 1
 
+def run_of(session):
+    """The id of the run that has this sandbox now. A sandbox is used again; a request belongs to one run of it."""
+    for path in sorted((paths.RUN / "sessions").glob("*.json"), reverse=True):
+        try:
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            if any(r["name"] == session for r in manifest["resources"]):
+                return manifest["id"]
+        except (OSError, ValueError, KeyError):
+            continue
+    return None
+
 def _new_request(c, tool, args, session, agent):
     request = secrets.token_hex(8)
-    c.execute("INSERT INTO requests (id,status,created,session,tool,args,agent) VALUES(?,?,?,?,?,?,?)",
-              (request, "pending", time.time(), session, tool, json.dumps(args), agent))
+    c.execute("INSERT INTO requests (id,status,created,session,tool,args,agent,run) VALUES(?,?,?,?,?,?,?,?)",
+              (request, "pending", time.time(), session, tool, json.dumps(args), agent, run_of(session)))
     return request
 
 # --- gateway tools ----------------------------------------------------------
@@ -284,7 +295,10 @@ def _collect(request, pool, session, agent):
     with database() as c:
         revision, policy = current_policy(c)
         expire(c, policy)
-        row = c.execute("SELECT * FROM requests WHERE id=? AND session IS ?", (request, session)).fetchone()
+        row = c.execute("SELECT * FROM requests WHERE id=? AND session IS ? AND run IS ?",
+                        (request, session, run_of(session))).fetchone()
+        if not row:
+            return {"id": request, "status": "cancelled", "error": "the session that asked has ended"}
         if row["status"] != "approved":
             return {"id": request, "tool": row["tool"], "status": row["status"]}
         if effective_mode(policy, row["tool"], agent) == "deny" or c.execute("SELECT halted FROM state").fetchone()[0]:
@@ -308,7 +322,8 @@ def request_status(args, pool, session, agent):
             error = "denied by policy"
         elif set(args) != {"id"} or not isinstance(args["id"], str):
             error = "invalid tool arguments"
-        elif not c.execute("SELECT 1 FROM requests WHERE id=? AND session IS ?", (args["id"], session)).fetchone():
+        elif not c.execute("SELECT 1 FROM requests WHERE id=? AND session IS ? AND run IS ?",
+                           (args["id"], session, run_of(session))).fetchone():
             error = "unknown request"
         if error:
             _record(c, "request_status", args, session, revision, error=error)
@@ -329,6 +344,8 @@ def decide(request, approve):
         row = c.execute("SELECT * FROM requests WHERE id=?", (request,)).fetchone()
         if not row or row["status"] != "pending":
             raise ValueError("Request is missing, expired or already resolved.")
+        if approve and row["run"] != run_of(row["session"]):
+            raise ValueError("The session that asked has ended.")
         if approve and (effective_mode(policy, row["tool"], row["agent"]) != "approval" or state["halted"]):
             raise ValueError("Action no longer satisfies policy.")
         status = "approved" if approve else "denied"  # the call itself runs when the agent collects it
@@ -379,10 +396,9 @@ def resume():
 class Session:
     """One sandbox's connection: who it is, and the upstream servers it has started."""
     def __init__(self, label=None, agent=None, servers=None):
-        """`servers`: the only tool servers this sandbox may use; None for all of them."""
-        self.label, self.agent, self.servers = label, agent, servers
-        configured = settings.load()["servers"] if agent else {}
-        self.pool = gateway.Pool({n: s for n, s in configured.items() if servers is None or n in servers})
+        """`servers`: the only tool servers this sandbox may use; None for all but the opt-in ones."""
+        self.label, self.agent = label, agent
+        self.pool = gateway.Pool(settings.offered(settings.load()["servers"], servers) if agent else {})
 
     def tools(self):
         with database() as c:
@@ -392,6 +408,11 @@ class Session:
             allowed = {name for name in policy["tools"]
                        if name.startswith(server + "__") and effective_mode(policy, name, self.agent) != "deny"}
             if not allowed:
+                continue
+            with database() as c:
+                halted = c.execute("SELECT halted FROM state").fetchone()[0]
+            # Listing starts the program on your computer: not when a call to it would be refused.
+            if halted or CLOSING.is_set() or _stopping(self.label) or _stale(self.pool, server):
                 continue
             try:
                 offered = self.pool.use(server, lambda upstream: upstream.tools())
@@ -407,8 +428,7 @@ class Session:
         """Return an MCP tool result."""
         if not isinstance(args, dict):
             result = {"error": "invalid arguments"}
-        elif (isinstance(tool, str) and "__" in tool and self.servers is not None
-              and tool.partition("__")[0] not in self.servers):
+        elif isinstance(tool, str) and "__" in tool and tool.partition("__")[0] not in self.pool.commands:
             result = refuse_unknown(args, self.label)
         elif isinstance(tool, str) and "__" in tool:
             result = external(tool, args, self.pool, self.label, self.agent)

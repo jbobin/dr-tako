@@ -17,7 +17,6 @@ REGISTRATION = 4  # bump when the MCP server's arguments change, so sandboxes ar
 ENDPOINTS = {"llamacpp": "http://127.0.0.1:8080/v1", "ollama": "http://127.0.0.1:11434/v1"}
 SIGNPOSTS = ("CLAUDE.md", "AGENTS.md")  # what agents read in the folder they start in
 SIGNPOST_MARK = "<!-- Written by Dr.Tako, and rewritten at each start. -->"
-GATEWAY_PROVIDER = "dr-tako-gateway"  # its key: `sbx secret set dr-tako-gateway`
 # What a hosted engine needs for its API and sign-in; all that "kit_hosts": "block" leaves open for it.
 CLOUD_DOMAINS = {
     "openai": "api.openai.com:443,chatgpt.com:443,auth.openai.com:443",
@@ -75,10 +74,16 @@ def check_sbx():
     if cli("sbx", "settings", "get", "ssh.agentForwardingEnabled", capture=True).stdout.strip().lower() != "false":
         raise ValueError("Disable SSH forwarding and restart the sbx daemon as explained in the README.")
 
+def gateway_provider(url=None):
+    """The name sbx keeps the gateway's key under, its own for each data folder and address: a new address, or
+    another lab, never gets the key typed for this one."""
+    url = url or (settings.load()["gateway"] or {}).get("url", "")
+    return "dr-tako-gateway-" + hashlib.sha256(f"{paths.HOME}\n{url}".encode()).hexdigest()[:10]
+
 def provider_id(box):
     engine = box["engine"]
     if engine == "gateway":
-        return GATEWAY_PROVIDER
+        return gateway_provider()
     if engine != "llamacpp":
         return engine
     return "dr-tako-llamacpp-" + hashlib.sha256(ENDPOINTS[engine].encode()).hexdigest()[:10]
@@ -97,7 +102,7 @@ def host_settings(box):
         gateway = settings.load()["gateway"]
         if not gateway:
             raise ValueError("lab.json has no gateway.")
-        custom = (GATEWAY_PROVIDER, {"url": gateway["url"], "wire": gateway["wire"]})
+        custom = (gateway_provider(gateway["url"]), {"url": gateway["url"], "wire": gateway["wire"]})
     if engine in ("llamacpp", "gateway") or remote:
         wanted["model.server.enabled"] = "true"
     return wanted, custom
@@ -156,7 +161,7 @@ def configure_host(box):
         ident, definition = custom
         existing = providers()
         # The gateway's entry is the lab's own, so an edited URL replaces it.
-        if ident != GATEWAY_PROVIDER and ident in existing and existing[ident] != definition:
+        if not ident.startswith("dr-tako-gateway-") and ident in existing and existing[ident] != definition:
             raise ValueError("A different provider already has the generated ID.")
         if existing.get(ident) != definition:
             changes.append(("model.providers", json.dumps({**existing, ident: definition}, separators=(",", ":"))))
@@ -189,6 +194,8 @@ def resource_name(agent, box):
     named = {k: v for k, v in box.items() if (k, v) != ("host_services", [settings.MODEL_SERVICE])
              and (k not in settings.OPTIONAL_FIELDS or v != settings.OPTIONAL_FIELDS[k])}
     text = f"{paths.HOME}\n{REGISTRATION}\n{agent}\n{json.dumps(named, sort_keys=True)}"
+    if box["engine"] == "gateway":  # made with that provider, so another address is another sandbox
+        text += f"\n{gateway_provider()}"
     return "dr-tako-" + hashlib.sha256(text.encode()).hexdigest()[:16]
 
 def network_rules_of(name):
@@ -202,6 +209,11 @@ def covers(pattern, rule):
     if denied_port and denied_port != port:
         return False
     return host.endswith(denied.lstrip("*")) if denied.startswith("*") else host == denied
+
+def kit_allowed(name):
+    """The hosts the agent's kit opens in this sandbox."""
+    return sorted({host.lower() for rule in network_rules_of(name)
+                   if rule["decision"] == "allow" and rule["name"].startswith("kit:") for host in rule["resources"]})
 
 def apply_blocks(name, box, agent=None):
     """Add the deny rules lab.json asks for, then confirm they are all present."""

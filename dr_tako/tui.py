@@ -476,8 +476,8 @@ class Lab(App):
             return server in settings.load()["servers"] and (server != "github" or github_token_kept())
 
         def github_token_kept():
-            servers = settings.load()["servers"]
-            return (gateway.SECRETS / "github.env").exists() or servers["github"] != configure.GITHUB_SERVER
+            ours = settings.load()["servers"]["github"].get("command") == configure.GITHUB_SERVER["command"]
+            return (gateway.SECRETS / "github.env").exists() or not ours
         try:
             if there():
                 return True

@@ -169,19 +169,24 @@ class Wizard(ModalScreen):
         if ident == "back":
             self.step = STEPS[index - 1]
         elif self.step == "preview":
+            if "github" in self.planned["values"]["servers"] and not self.app.connect("github"):
+                return
             try:
-                guided.prepare(self.planned)
+                args = guided.prepare(self.planned)
+            except guided.Changed as error:
+                self.planned = error.planned
+                self.app.say(error, "warning")
+                await self.redraw()
+                return
             except PROBLEMS as error:
                 self.app.say(error, "error")
                 return
-            self.dismiss(("start", self.planned))
+            self.dismiss(("start", {**self.planned, "args": args}))
             return
         else:
             if self.step == "task":
                 try:
                     github = self.github if self.wanted in guided.CODING else []
-                    if "mine" in github and not self.app.connect("github"):
-                        return
                     self.planned = guided.plan(self.wanted, self.choice, self.folder, github)
                 except PROBLEMS as error:
                     self.app.say(error, "error")
