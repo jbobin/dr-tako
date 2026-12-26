@@ -171,6 +171,17 @@ class Applying(CloneCase):
         self.assertTrue((self.repo / "later.txt").exists())
         self.assertIn("already has", self.command("apply", "--yes"))
 
+    def test_looking_at_another_branch_does_not_change_what_apply_takes(self):
+        self.git(self.clone, "checkout", "-qb", "side")
+        side = self.commit(self.clone, "side.txt", "s\n", "side")
+        self.git(self.clone, "checkout", "-q", "main")
+        main = self.commit(self.clone, "b.txt", "two\n", "add b")
+        self.command("diff")
+        self.command("diff", "--from", "side")
+        self.assertEqual(gitflow.plan_apply(self.folder, NAME)["commit"], main)
+        self.commit(self.clone, "more.txt", "m\n", "more")
+        self.assertEqual(gitflow.plan_apply(self.folder, NAME, "side")["commit"], side)
+
     def test_no_hook_of_the_agent_runs(self):
         self.git(self.repo, "config", "core.hooksPath", "tracked")
         ran = self.tmp / "ran"

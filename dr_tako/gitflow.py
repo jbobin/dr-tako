@@ -179,6 +179,10 @@ def record_of(name):
 def remember(name, **shown):
     session.write_json(paths.RUN / "reviewed" / f"{name}.json", {**record_of(name), **shown})
 
+def shown_as(branch):
+    """The key under which the commits shown are recorded: another branch is not what a plain `apply` takes."""
+    return f"commits of {branch}" if branch else "commits"
+
 def forget(name):
     """After work was thrown away: nothing shown before may bring it back."""
     session.write_json(paths.RUN / "reviewed" / f"{name}.json", {})
@@ -198,7 +202,7 @@ def review(folder, name, part="commits", branch=None):
              "commits": [] if part == "uncommitted" else commits(folder, f"HEAD..{head}"),
              "files": found, "diff": diff_text(folder, base, tip)}
     if part == "commits":
-        remember(name, commits=head)
+        remember(name, **{shown_as(branch): head})
     elif part == "uncommitted":
         remember(name, snapshot=work)
     return shown
@@ -311,9 +315,8 @@ def target(folder, name, branch=None):
     Returns (commit, how many newer ones the clone has)."""
     head, _ = fetch(folder, name)
     if branch:
-        return git(folder, "rev-parse", "--verify", "--end-of-options",
-                   f"refs/sandboxes/{name}/{branch}^{{commit}}"), 0
-    seen = record_of(name).get("commits")
+        head = git(folder, "rev-parse", "--verify", "--end-of-options", f"refs/sandboxes/{name}/{branch}^{{commit}}")
+    seen = record_of(name).get(shown_as(branch))
     if not seen or git(folder, "cat-file", "-e", f"{seen}^{{commit}}", check=False).returncode or contains(folder, seen):
         return head, 0
     return seen, int(git(folder, "rev-list", "--count", f"{seen}..{head}"))
