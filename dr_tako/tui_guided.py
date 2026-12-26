@@ -9,11 +9,13 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Checkbox, DataTable, Footer, Input, Label, RadioButton, RadioSet, Select, Static
 
 from dr_tako import configure
+from dr_tako import gitflow
 from dr_tako import guided
 from dr_tako import lab
 from dr_tako import session
 from dr_tako import settings
 from dr_tako import tui_access
+from dr_tako import tui_git
 from dr_tako.tui_widgets import (ARM_DELAY, PROBLEMS, Choice, Dialog, Logo, clean, clean_lines, fill, key_of,
                                   make_table)
 
@@ -353,6 +355,7 @@ class Home(ModalScreen):
         with Horizontal(id="top"):
             yield Logo()
             yield Static(id="state", markup=False)
+        yield Button("Review the changes in its copy", id="review", compact=True)
         yield Reach()
         with VerticalScroll(classes="content"):
             yield Static(id="request", markup=False)
@@ -434,6 +437,18 @@ class Home(ModalScreen):
         self.query_one("#finish").disabled = self.manifest is None or bool(app.job)
         self.query_one("#new").display = self.manifest is None and not app.job
         self.query_one("#pause", Button).label = "Resume tools" if app.halted else "Pause tools"
+        self.query_one("#review").display = bool(self.clone())
+
+    def clone(self):
+        """(sandbox, folder) of the copy to review: the running assistant's, else the last one made."""
+        try:
+            found = gitflow.known_clones()
+        except PROBLEMS:
+            return None
+        if self.manifest:
+            running = session.sandbox_names([self.manifest])
+            found = [c for c in found if c[0] in running]
+        return (found[-1][0], found[-1][2]) if found else None
 
     def can_reach(self):
         manifest = self.manifest
@@ -497,6 +512,8 @@ class Home(ModalScreen):
             self.refresh_state()
         elif ident == "pause":
             self.app.action_halt()
+        elif ident == "review" and self.clone():
+            self.app.push_screen(tui_git.Keep(*self.clone()))
         elif ident == "open":
             self.action_open()
         elif ident == "finish" and self.manifest:

@@ -10,6 +10,105 @@ from dr_tako.tui_widgets import Choice, Dialog, clean
 
 SHOWN = 200_000  # characters of a diff; more would stall the screen
 
+class Keep(Dialog):
+    """For newcomers: what the assistant changed in its copy, then keep it or throw it away."""
+    BINDINGS = [Binding("escape", "dismiss(None)", "Close")]
+    AUTO_FOCUS = "#close"
+    WORDS = {"A": "new", "M": "changed", "D": "deleted", "T": "changed"}
+
+    def __init__(self, name, folder):
+        super().__init__()
+        self.name_, self.folder, self.shown, self.details, self.busy = name, folder, None, False, False
+
+    def compose(self):
+        with Vertical(classes="box wide tall"):
+            with VerticalScroll(classes="tools"):
+                yield Static("Looking…", id="changes", markup=False)
+            with Horizontal(classes="buttons"):
+                yield Button("Show details", id="details")
+                yield Button("Throw away", id="throw", disabled=True)
+                yield Button("Keep", id="keep", variant="warning", disabled=True)
+                yield Button("Close", id="close")
+
+    def on_mount(self):
+        self.look()
+
+    def work(self, action, done):
+        self.busy = True
+        for button in self.query("#keep, #throw"):
+            button.disabled = True
+
+        def run():
+            try:
+                with gitflow.opened(self.name_):
+                    return action(self.folder, self.name_), None
+            except Exception as error:
+                return None, str(error)
+
+        def finish(answer):
+            self.busy = False
+            result, error = answer
+            if not self.is_attached:
+                return
+            if error:
+                self.app.say(error, "error")
+                self.enable()
+            else:
+                done(result)
+        self.app.in_background(run, finish)
+
+    def enable(self):
+        for button in self.query("#keep, #throw"):
+            button.disabled = not (self.shown and self.shown["files"])
+
+    def look(self):
+        def done(shown):
+            self.shown = shown
+            self.write()
+            self.enable()
+        self.work(lambda folder, name: gitflow.review(folder, name, "all"), done)
+
+    def write(self):
+        shown = self.shown
+        if not shown["files"]:
+            text = f"The assistant has changed nothing that is not already in {self.folder}."
+        else:
+            lines = [f"In its copy of {self.folder}, the assistant changed:", ""]
+            lines += [f"  {self.WORDS.get(letter, letter)}: {path}" + (f"   <- {why}" if why else "")
+                      for letter, path, why in shown["files"]]
+            if any(why for _, _, why in shown["files"]):
+                lines += ["", "The marked files can run programs on your computer later: read them before you keep."]
+            lines += ["", "Your own files are as before until you press Keep."]
+            text = "\n".join(lines)
+            if self.details:
+                text += "\n\n" + shown["diff"][:SHOWN]
+        self.query_one("#changes", Static).update(text)
+        self.query_one("#details", Button).label = "Hide details" if self.details else "Show details"
+
+    def on_button_pressed(self, event):
+        event.stop()
+        ident = event.button.id
+        if ident == "close":
+            self.dismiss(None)
+        elif ident == "details" and self.shown:
+            self.details = not self.details
+            self.write()
+        elif ident == "keep" and not self.busy:
+            self.app.push_screen(Choice(f"Put these changes into {self.folder}?", ("keep", "Keep them")),
+                                 lambda yes: yes and self.work(
+                                     lambda folder, name: gitflow.keep(folder, name, self.shown),
+                                     self.then("The changes are now in your project.")))
+        elif ident == "throw" and not self.busy:
+            self.app.push_screen(Choice("Throw these changes away? Your project is not touched.\nA copy is kept in "
+                                        "its Git history, under refs/dr-tako/.", ("throw", "Throw away")),
+                                 lambda yes: yes and self.work(gitflow.throw_away, self.then("Thrown away.")))
+
+    def then(self, said):
+        def done(_):
+            self.app.say(said)
+            self.look()
+        return done
+
 class Changes(Dialog):
     BINDINGS = [Binding("escape", "dismiss(None)", "Close")]
 

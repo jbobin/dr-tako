@@ -48,6 +48,7 @@ have the two account choices.
 | Try it safely | a fresh sample project in `~/Dr-Tako/demo`, read and write | none | those in `lab.json`, except GitHub and added ones |
 | Research and bibliography | `~/Dr-Tako/research`, read and write | none | OpenAlex, arXiv, BibTeX, references and citations |
 | Look at my project | your folder, read only | none | those in `lab.json`, except GitHub and added ones |
+| Work on a copy of my project | its own copy of your Git repository; your folder, read only | none | those in `lab.json`, except GitHub and added ones |
 | Python project | your folder, read and write | Debian, `dhi.io`, PyPI; GitHub if ticked | your GitHub, if ticked |
 | Rust project | your folder, read and write | Debian, `dhi.io`, crates.io; GitHub if ticked | your GitHub, if ticked |
 | Analyse private data | your data read only, `~/Dr-Tako/results` read and write | none | none; **local model only** |
@@ -333,7 +334,9 @@ agent gets no new tool or credential. Add `--sandbox <name>` if several sandboxe
 Files that can run code later (hooks, CI workflows, `Makefile`, `package.json` and the like) are marked. Control
 characters in what the agent wrote are shown, not obeyed.
 
-On the full-screen interface, **Git** (`c`) shows the same, with buttons for each step.
+On the full-screen interface, **Git** (`c`) shows the same, with buttons for each step. In the guided mode, after
+*Work on a copy of my project*, **Review the changes in its copy** lists what the assistant changed and offers **Keep** (commit what it had not,
+then merge) or **Throw away** (put its copy back where your branch is; a copy of its work stays under `refs/dr-tako/`).
 
 `apply` needs a repository without uncommitted changes and runs no Git hook. A conflict leaves your branch as it was and
 prints the command to do it by hand, which does run your hooks.

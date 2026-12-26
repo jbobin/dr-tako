@@ -177,8 +177,11 @@ def record_of(name):
         return {}
 
 def remember(name, **shown):
-    (paths.RUN / "reviewed").mkdir(mode=0o700, parents=True, exist_ok=True)
     session.write_json(paths.RUN / "reviewed" / f"{name}.json", {**record_of(name), **shown})
+
+def forget(name):
+    """After work was thrown away: nothing shown before may bring it back."""
+    session.write_json(paths.RUN / "reviewed" / f"{name}.json", {})
 
 def review(folder, name, part="commits", branch=None):
     """What to read before deciding. `part`: "commits" (not yet in your branch), "uncommitted", or "all" (both).
@@ -297,6 +300,7 @@ def discard(folder, name):
     ref = keep_copy(folder, name, work)
     clone_git(name, folder, "reset", "--quiet", "--hard")
     clone_git(name, folder, "clean", "--quiet", "-fd")  # not -x: what Git ignores stays
+    forget(name)
     audit("discard", name, kept=ref)
     return ref
 
@@ -369,6 +373,32 @@ def apply(folder, planned, how="merge", new_branch=None):
             raise ValueError(f"Not applied, your repository is as it was: {why}. To sort it out yourself: "
                              f"git {command} {' '.join(args)}")
     audit("apply", name, commit=sha, how=how, branch=new_branch)
+
+# --- keep or throw away, the two answers of the guided mode -----------------
+
+def keep(folder, name, shown):
+    """Bring what `review(..., "all")` showed into your branch, committing first what the agent had not. Returns
+    whether anything came in."""
+    check_clean(folder)  # before anything is committed
+    sha = shown["head"]
+    if shown["dirty"]:
+        sha = commit(folder, name, {"head": sha, "snapshot": shown["snapshot"]}, "Work by the assistant")
+    planned = plan_apply(folder, name, commit_id=sha)
+    if planned:
+        apply(folder, planned)
+    return bool(planned)
+
+def throw_away(folder, name):
+    """Put the clone back where your branch is, after keeping a copy of all its work. Returns the copy's ref."""
+    fetch(folder, name)
+    ref = keep_copy(folder, name, snapshot(folder, name))  # its commits are the parents of the snapshot
+    clone_git(name, folder, "fetch", "--quiet", "--no-tags", SOURCE, "HEAD")
+    clone_git(name, folder, "reset", "--quiet", "--hard", "FETCH_HEAD")
+    clone_git(name, folder, "clean", "--quiet", "-fd")
+    session.fetch_branches(folder, name)
+    forget(name)
+    audit("throw_away", name, kept=ref)
+    return ref
 
 # --- sync -------------------------------------------------------------------
 

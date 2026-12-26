@@ -14,7 +14,7 @@ from dr_tako import cli, gitflow, paths, sandboxes, session
 
 HAS_TEXTUAL = bool(importlib.util.find_spec("textual"))
 if HAS_TEXTUAL:
-    from dr_tako import tui
+    from dr_tako import tui, tui_git, tui_guided
 
 NAME = "dr-tako-clone"
 
@@ -310,3 +310,86 @@ class Screen(CloneCase):
         self.drive(steps)
         self.assertEqual((self.repo / "b.txt").read_text(), "from the agent\n")
         self.assertIn("add b", self.git(self.repo, "log", "--format=%s"))
+
+class Guided(CloneCase):
+    def everything(self):
+        self.commit(self.clone, "b.txt", "two\n", "add b")
+        self.write(self.clone, "c.txt", "three\n")
+        shown = gitflow.review(self.folder, NAME, "all")
+        self.assertEqual([path for _, path, _ in shown["files"]], ["b.txt", "c.txt"])
+        return shown
+
+    def test_keep_takes_commits_and_uncommitted_work(self):
+        self.assertTrue(gitflow.keep(self.folder, NAME, self.everything()))
+        self.assertEqual((self.repo / "c.txt").read_text(), "three\n")
+        self.assertEqual(self.git(self.clone, "status", "--porcelain"), "")
+
+    def test_keep_commits_nothing_if_your_files_are_not_saved(self):
+        shown = self.everything()
+        before = self.git(self.clone, "rev-parse", "HEAD")
+        self.write(self.repo, "a.txt", "unsaved\n")
+        with self.assertRaisesRegex(ValueError, "uncommitted"):
+            gitflow.keep(self.folder, NAME, shown)
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), before)
+
+    def test_throw_away_keeps_a_copy_and_nothing_comes_back(self):
+        self.everything()
+        self.command("diff")
+        ref = gitflow.throw_away(self.folder, NAME)
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.git(self.repo, "rev-parse", "HEAD"))
+        self.assertFalse((self.clone / "c.txt").exists())
+        self.assertEqual(self.git(self.repo, "show", f"{ref}:b.txt"), "two")
+        self.assertIsNone(gitflow.plan_apply(self.folder, NAME))
+
+    def test_discarded_work_is_not_committed_later(self):
+        self.write(self.clone, "bad.txt", "bad\n")
+        self.command("diff", "--uncommitted")
+        self.command("discard", "--yes")
+        self.write(self.clone, "good.txt", "good\n")
+        self.command("commit", "-m", "good", "--yes")
+        self.assertEqual(self.git(self.clone, "show", "--name-only", "--format=", "HEAD"), "good.txt")
+
+@unittest.skipUnless(HAS_TEXTUAL, "Textual is not installed")
+class GuidedScreen(CloneCase):
+    drive = Screen.drive
+
+    def test_the_buttons_fit_a_small_terminal(self):
+        record = {"name": NAME, "agent": "opencode", "box": {"folders": []}}
+        manifest = {"id": "x", "started": 1, "resources": [record], "project": self.folder, "state": "running"}
+
+        async def main():
+            app = tui.Lab()
+            async with app.run_test(size=(80, 24)) as pilot:
+                app.poll_lab = lambda: None
+                app.manifests = [manifest]
+                home = tui_guided.Home()
+                home.can_reach = lambda: False
+                app.push_screen(home)
+                await pilot.pause()
+                for button in home.query("Button"):
+                    if button.display and button.parent.display:
+                        self.assertTrue(home.region.contains_region(button.region), (button.id, button.region))
+                await app.workers.wait_for_complete()
+        asyncio.run(main())
+
+    def test_changes_then_keep(self):
+        self.write(self.clone, "b.txt", "from the assistant\n")
+
+        async def settle(app, pilot):
+            for _ in range(3):
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+
+        async def steps(app, pilot):
+            app.push_screen(tui_guided.Home())
+            await settle(app, pilot)
+            self.assertTrue(app.screen.query_one("#review").display)
+            await pilot.click("#review")
+            await settle(app, pilot)
+            self.assertIsInstance(app.screen, tui_git.Keep)
+            await pilot.click("#keep")
+            await settle(app, pilot)
+            app.screen.query_one("#keep").press()
+            await settle(app, pilot)
+        self.drive(steps)
+        self.assertEqual((self.repo / "b.txt").read_text(), "from the assistant\n")

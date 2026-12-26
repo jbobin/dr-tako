@@ -9,6 +9,7 @@
 - `dr-tako git sync`: your new commits into a clone, which otherwise keeps those it started with.
 - `dr-tako git push [--pr]`: the reviewed commits to a branch of their own, with your credentials.
 - On the full-screen interface, **Git** (`c`): the same review and steps.
+- In the guided mode, a task *Work on a copy of my project*, and **Review the changes in its copy** to keep or throw away what was done.
 
 ### Fixed
 - A clone from a subfolder of a repository, a Git worktree or a submodule, which `sbx` rejects, is refused before anything is started.
