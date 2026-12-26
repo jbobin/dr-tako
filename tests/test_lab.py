@@ -934,6 +934,20 @@ class Generic(LabCase):
         with self.assertRaises(ValueError):  # the same refusals as :ro and :rw
             settings.shared_folder("/etc:clone", servers)
 
+    def test_clone_needs_the_top_folder_of_an_ordinary_checkout(self):
+        repo, servers = self.repository(), self.document["servers"]
+        inner = Path(repo) / "inner"
+        inner.mkdir()
+        with self.assertRaisesRegex(ValueError, "top folder"):
+            settings.shared_folder(f"{inner}:clone", servers)
+        linked = self.repository("linked")  # a worktree or a submodule: .git is a file
+        (Path(linked) / ".git").rmdir()
+        (Path(linked) / ".git").write_text("gitdir: elsewhere\n")
+        with self.assertRaisesRegex(ValueError, "ordinary checkout"):
+            settings.shared_folder(f"{linked}:clone", servers)
+        for folder in (str(inner), linked):  # only a clone is refused
+            self.assertEqual(settings.shared_folder(f"{folder}:ro", servers)[1], "ro")
+
     def test_older_files_load_and_stay_short(self):
         document = copy.deepcopy(self.document)
         for box in document["sandboxes"].values():

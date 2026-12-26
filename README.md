@@ -43,8 +43,9 @@ one screen.
 ## Before you use it on real work
 
 - **`run` shares the folder you are in with the agent, read and write**, unless your settings say otherwise. Use
-  `--clone` for a private copy of a Git repository (safest), `--ro` for read only, or `--no-folder`. Read what the agent
-  changed before you run any of it, including hooks and scripts.
+  `--clone` for a private copy of a Git repository (safest for your files, though the agent can still read them all,
+  `.env` included), `--ro` for read only, or `--no-folder`. Read what the agent changed before you run any of it,
+  including hooks and scripts.
 - Only tool calls are supervised and logged. Commands and file edits inside the sandbox are not.
 - With a hosted or gateway model, your prompts and what the agent reads leave your computer.
 - Only OpenCode with a local model is checked end to end. See [what is verified](docs/GUIDE.md#limits).

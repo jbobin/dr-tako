@@ -294,6 +294,7 @@ different project.
 
 The safest way to let an agent change a Git repository. It works on its own copy at the same path; your folder is
 mounted read only.
+The agent cannot change it, but it can **read all of it**, including untracked and ignored files such as `.env`.
 
 ```sh
 cd ~/code/my-project
@@ -307,6 +308,9 @@ git log --oneline HEAD..refs/sandboxes/<sandbox>/main     # printed by stop; rev
   commits on no branch is not deleted; `dr-tako sandboxes rm --discard <name>` deletes it anyway. Files that Git
   ignores are not protected.
 - Commits are fetched by `dr-tako stop`, not by `sbx stop`.
+- A reused sandbox keeps its old clone: commits you made since it was created are not in it. For a fresh clone, delete
+  it with `dr-tako sandboxes rm <name>`; the next `run --clone` makes a new one.
+- Run `--clone` from the repository's top folder. A subfolder, a Git worktree or a submodule is refused.
 - To clone by default, put `"folders": ["/path/to/project:clone"]` in the project file. The clone must be the first
   folder, and only one is allowed.
 

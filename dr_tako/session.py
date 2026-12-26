@@ -841,7 +841,7 @@ def fetch_clones(manifest):
             for ref in changed:
                 print(f"  git -C {shlex.quote(repository)} log --oneline HEAD..{ref}")
         else:
-            print(f"The clone of {repository} has no new commits.")
+            print(f"The clone of {repository} has no new commits. Work that is not committed is not fetched.")
     return failed
 
 def _stop(manifest, remove=False, incomplete=None):

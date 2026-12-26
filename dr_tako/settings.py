@@ -146,6 +146,17 @@ def server_paths(servers):
                 paths.append(path)
     return paths
 
+def check_clonable(path, text):
+    """`sbx` clones a Git repository from its top folder only, and only when `.git` there is a folder."""
+    top = next((parent for parent in (path, *path.parents) if (parent / ".git").exists()), None)
+    if top is None:
+        raise ValueError(f"A clone needs a Git repository: {text} is not in one.")
+    if not (top / ".git").is_dir():
+        raise ValueError(f"A clone cannot be made of {text}: it is in a Git worktree, a submodule or a repository "
+                         "with a separate Git folder. Use an ordinary checkout.")
+    if top != path:
+        raise ValueError(f"A clone is made of a whole repository: use its top folder, {top}, instead of {text}.")
+
 def shared_folder(entry, servers):
     """Check one "/abs/path:ro|rw" entry and return (resolved path, access)."""
     if not isinstance(entry, str) or entry.count(":") != 1 or not entry.endswith((":ro", ":rw", ":clone")):
@@ -166,8 +177,8 @@ def shared_folder(entry, servers):
             if (any(part.startswith(".") for part in inner)
                     or (sys.platform == "darwin" and inner[0].lower() == "library")):
                 raise ValueError(refuse + " (hidden folders and ~/Library hold credentials).")
-    if access == "clone" and not any((parent / ".git").exists() for parent in (path, *path.parents)):
-        raise ValueError(f"A clone needs a Git repository: {text} is not in one.")
+    if access == "clone":
+        check_clonable(path, text)
     # The lab's code and data, the Python that runs it, and server code all run or are trusted on your computer.
     for protected in (paths.code(), paths.HOME, Path(sys.prefix), *server_paths(servers)):
         if inside(path, protected) or inside(protected, path):

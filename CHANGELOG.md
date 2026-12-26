@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- A clone from a subfolder of a repository, a Git worktree or a submodule, which `sbx` rejects, is refused before anything is started.
+- `stop` says that uncommitted work is not fetched when a clone has no new commits.
+- The documentation says that the agent of a clone can read the whole source folder, and that a reused clone does not receive your newer commits.
+
 ## 0.6.0 (2026-12-25)
 
 ### Renamed

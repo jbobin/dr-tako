@@ -2,7 +2,7 @@
 // group: Folders
 // gives: The agent works on its own copy of the repository; your files are not touched.
 // opens: The repository, read only. Commits come back at stop, under refs/sandboxes/.
-// risk: Low. Only committed work comes back.
+// risk: Low for your files, but all of them can be read, .env too. Only committed work comes back.
 // change: Nothing, if the project is a Git repository.
 {
   "project": "/Users/you/code/project",
