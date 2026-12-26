@@ -10,6 +10,7 @@ jobs:
         os: [ubuntu-latest, macos-latest]
         python: ["3.10", "3.13"]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -20,4 +21,7 @@ jobs:
       - run: python -m compileall -q dr_tako
       - run: dr-tako --version
       # Offline: no sandbox, container or model is started.
-      - run: python -m unittest discover tests
+      # A run that hangs says where, before the job's own limit.
+      - run: >-
+          python -c "import faulthandler, unittest; faulthandler.dump_traceback_later(480, exit=True);
+          unittest.main(module=None, argv=['unittest', 'discover', 'tests'])"

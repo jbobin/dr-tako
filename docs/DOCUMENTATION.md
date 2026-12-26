@@ -50,7 +50,7 @@ The reference: every command and setting, and how the lab behaves. For step-by-s
 |---|---|
 | Python 3.10 or later | Standard library only; the full-screen and guided screens need Textual (the `[tui]` extra) |
 | [Docker Sandboxes](https://docs.docker.com/sandboxes-cli/install/) (`sbx`) | Run `sbx login` once. Tested with 0.57 |
-| Docker with Compose | For Grafana, and for a tool server that runs in Docker. Not needed with `run --no-grafana`, `grafana.enabled` false or in the guided mode |
+| Docker with Compose | For Grafana, and for a tool server that runs in Docker. Without it, `run` starts without Grafana and says so |
 | A model | llama.cpp on port 8080 or Ollama on port 11434, serving the model named in `lab.json`; or a hosted account or gateway |
 | Claude Code CLI (optional) | Only for `config ask --claude` and `config chat --claude` |
 
@@ -525,6 +525,7 @@ To reset the audit history, stop the lab and delete `~/.dr-tako/state/`. Session
 - `dr-tako git` shows what a clone holds from objects fetched to your computer, with control characters made visible,
   no external diff program and no text conversion. `apply` and `push` take the commit that was shown, by its id.
   `commit` makes the commit on your computer; the sandbox only takes it.
+- `stop` lists the Git configuration and hooks that changed in a folder shared read and write. It cannot tell the agent's changes from yours, and does not undo them.
 - `dr-tako git apply` runs no Git hook, and marks files that can run code later. The list of those is by name and
   cannot be complete: read the diff.
 - A tool server whose code is in a folder an agent can see is refused, so an agent cannot rewrite what runs on your computer.
@@ -623,6 +624,7 @@ rm -r ~/.dr-tako         # settings, logs, secrets, audit database
 | `dr_tako/tui_access.py`, `dr_tako/tui_widgets.py` | The interface's screens for access, servers and project settings, and shared pieces |
 | `dr_tako/grants.py` | Folders and websites added to a running sandbox |
 | `dr_tako/gitflow.py`, `dr_tako/tui_git.py` | `dr-tako git`: review and take over a clone's work, and its dialogs |
+| `dr_tako/gitguard.py` | Notes the Git configuration and hooks of folders shared read and write, and what changed at `stop` |
 | `dr_tako/skills.py` | Copying your skills folder into a sandbox |
 | `dr_tako/session.py` | Start, stop, attach, grant and revoke |
 | `dr_tako/configure.py` | `config apply`, `config ask` and the `config chat` conversation |

@@ -37,7 +37,8 @@ def executable(name):
         raise ValueError(f"{name} is not installed. See README.md.")
     return result
 
-def cli(name, *args, capture=False, check=True, timeout=None):
+def cli(name, *args, capture=False, check=True, timeout=120):
+    """`timeout` None only for what waits for you or downloads: a stuck `sbx` must not hold the lab's lock for ever."""
     return subprocess.run([executable(name), *args], env=environment(), check=check, text=True,
                           capture_output=capture, timeout=timeout)
 
@@ -359,7 +360,7 @@ def update_image(agent):
     cli("sbx", "rm", "--force", name, check=False, capture=True, timeout=300)  # left by an interrupted update
     try:
         cli("sbx", "create", agent, str(scratch), "--name", name, "--skills", "off", "--static-mcp", "none",
-            "--cpus", "1", "--memory", "2048m")
+            "--cpus", "1", "--memory", "2048m", timeout=None)
         found = kit_reference(name, agent)
         if not found:
             raise ValueError(f"sbx did not say which version of {agent} it used.")
@@ -389,7 +390,7 @@ def launch(agent, box, servers):
         *(part for port in box["ports"] for part in ("--publish", f"127.0.0.1:{port}:{port}")),
         *(part for host in denied for part in ("--deny-network", host)))
     try:
-        cli(*create)
+        cli(*create, timeout=None)
     except subprocess.CalledProcessError:
         if pinned:
             print(f"This used the cached version of {agent}. To fetch the newest one: dr-tako update {agent}")
@@ -428,4 +429,4 @@ def attach(agent, box):
     args = ["run", "--name", resource_name(agent, box)]
     if box["model"] is not None:
         args += ["--provider", provider_id(box), "--model", box["model"]]
-    cli("sbx", *args)
+    cli("sbx", *args, timeout=None)

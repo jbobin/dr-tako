@@ -128,6 +128,17 @@ class Looking(CloneCase):
         with self.assertRaisesRegex(ValueError, "No sandbox"):
             gitflow.choose(str(self.clone))
 
+class Marks(unittest.TestCase):
+    def test_what_deserves_a_look(self):
+        for path, old, new, why in (
+                ("build.sh", "100755", "100755", "is a program"), ("new.sh", "000000", "100755", "made executable"),
+                ("sub/Dockerfile", "100644", "100644", "may run code"), ("makefile", "100644", "100644", "may run code"),
+                (".mcp.json", "000000", "100644", "agent"), ("docs/CLAUDE.md", "100644", "100644", "agent"),
+                (".codex/config.toml", "000000", "100644", "agent"), (".github/x.yml", "100644", "100644", "may run"),
+                ("a", "100644", "120000", "symbolic link")):
+            self.assertIn(why, gitflow.reason(path, old, new) or "", path)
+        self.assertIsNone(gitflow.reason("src/main.py", "100644", "100644"))
+
 class Committing(CloneCase):
     def test_commit_takes_exactly_what_was_shown(self):
         self.write(self.clone, "b.txt", "seen\n")
@@ -169,6 +180,15 @@ class Applying(CloneCase):
         self.command("apply", "--yes")  # what was seen is in: now the rest, shown first
         self.assertTrue((self.repo / "later.txt").exists())
         self.assertIn("already has", self.command("apply", "--yes"))
+
+    def test_a_new_sandbox_of_the_same_name_starts_unseen(self):
+        old = self.commit(self.clone, "old.txt", "o\n", "old work")
+        self.command("diff")
+        session.remove_sandboxes([], [NAME])
+        self.git(self.clone, "reset", "-q", "--hard", "HEAD~1")
+        new = self.commit(self.clone, "new.txt", "n\n", "new work")
+        self.assertNotEqual(old, new)
+        self.assertEqual(gitflow.plan_apply(self.folder, NAME)["commit"], new)
 
     def test_looking_at_another_branch_does_not_change_what_apply_takes(self):
         self.git(self.clone, "checkout", "-qb", "side")

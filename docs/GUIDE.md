@@ -246,6 +246,11 @@ An agent sees the folder you run `dr-tako` in and the folders you list for it, n
 **With read and write, treat what the agent wrote as untrusted.** A changed script, `Makefile` or Git hook runs with
 your permissions if you run it.
 
+The agent can also change the repository's `.git/config` and hooks, and Git may then run a program of its choice at your
+next `git status`. `stop` compares them with what they were at the start and lists what changed, by the agent or by
+you: read that before you use Git there. It looks at the shared folder and the repositories directly inside it, not
+deeper, and not at files the configuration includes. `--clone` avoids the question.
+
 ### Share a folder
 
 1. List it under `sandboxes.<agent>.folders` in `lab.json` (or under `defaults` for all agents), ending in `:ro` or
@@ -331,7 +336,8 @@ agent gets no new tool or credential. Add `--sandbox <name>` if several sandboxe
 | `dr-tako git push` | pushes the commits you were shown to `dr-tako/<sandbox>` on `origin`, never forced, never to the default branch; `--pr` then opens a pull request with `gh` |
 | `dr-tako git discard` | drops it from the clone; a copy stays under `refs/dr-tako/` in your repository |
 
-Files that can run code later (hooks, CI workflows, `Makefile`, `package.json` and the like) are marked. Control
+Files that can run code later (hooks, CI workflows, `Makefile`, `package.json`, any program) are marked, and so are those that
+instruct or start a coding agent on your computer (`CLAUDE.md`, `AGENTS.md`, `.mcp.json`, `.cursor/`). Control
 characters in what the agent wrote are shown, not obeyed.
 
 On the full-screen interface, **Git** (`c`) shows the same, with buttons for each step. In the guided mode, after

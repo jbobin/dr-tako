@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from test_lab import LabCase, newest  # first: it puts the source folder on sys.path
+from test_lab import LabCase, newest, until  # first: it puts the source folder on sys.path
 from dr_tako import configure, guided, lab, logo, sandboxes, session, settings, wizard
 from dr_tako import cli, reconcile
 
@@ -363,15 +363,20 @@ class Screens(Guided):
         async def main():
             app = tui.Lab(mode)
             async with app.run_test(size=size) as pilot:
-                await pilot.pause(0.3)
+                await self.drawn(pilot)
                 await steps(app, pilot)
                 if app.is_running:  # the output log measures its lines in a thread, which must not outlive the app
                     await app.workers.wait_for_complete()
         asyncio.run(main())
 
+    async def drawn(self, pilot):
+        await pilot.pause(0.3)
+        await until(pilot, lambda: pilot.app.screen.query(Button))
+        await pilot.pause()
+
     async def next(self, pilot):
         await pilot.click("#next")
-        await pilot.pause(0.3)
+        await self.drawn(pilot)
 
     def test_the_first_time_asks_and_remembers(self):
         async def steps(app, pilot):
@@ -418,13 +423,23 @@ class Screens(Guided):
             await pilot.press("y")  # typed before the question could be read
             await pilot.pause()
             self.assertIn(request, app.pending)
-            await pilot.pause(tui_widgets.ARM_DELAY + 0.3)
+            await until(pilot, lambda: app.screen.request)
+            app.screen.arm(request)  # what the timer does when the question has been there long enough
             await pilot.press("y")
-            await pilot.pause(0.6)
+            await until(pilot, lambda: panel.display)  # answered: the list is back
             with lab.database() as c:
                 self.assertEqual(c.execute("SELECT status FROM requests WHERE id=?", (request,)).fetchone()[0],
                                  "approved")
-            self.assertTrue(panel.display)  # answered: the list is back
+        with patch.object(tui_guided, "ARM_DELAY", 60):  # however slow the computer
+            self.drive(steps)
+
+    def test_a_question_listens_after_a_moment(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            session.start("claude", terminals=False, browser=False)
+        self.call(self.connect("claude", newest()["resources"][0]["name"]), "notes__write_note", name="a", text="x")
+
+        async def steps(app, pilot):
+            await until(pilot, lambda: app.screen.armed)
         self.drive(steps)
 
     def test_adding_removing_and_switching_from_the_panel(self):
@@ -447,6 +462,12 @@ class Screens(Guided):
             table = app.screen.query_one("#rows")
             table.move_cursor(row=table.get_row_index(key))
 
+        async def ready(app, pilot, key):
+            """Back on the panel, with nothing at work and this row in it."""
+            await until(pilot, lambda: isinstance(app.screen, tui_guided.Home) and not app.job
+                        and not app.screen.query_one("#finish").disabled
+                        and key in [k.value for k in app.screen.query_one("#rows").rows])
+
         async def steps(app, pilot):
             panel = app.screen.query_one(tui_guided.Reach)
             self.assertTrue(panel.display)  # there at once, with nothing to open
@@ -458,24 +479,24 @@ class Screens(Guided):
             await pilot.click("#next")
             await pilot.pause()
             await pilot.click("#add")
-            await pilot.pause(0.6)
+            await until(pilot, lambda: self.jobs)
             self.assertEqual(self.jobs[-1][0], ["grant", "host", "example.com:443", "--session", ident])
             app.job = None
-            await pilot.pause(1.2)
+            await ready(app, pilot, "added:0")
             row(app, "added:0")
             await pilot.click("#remove")
             await pilot.pause()
             self.assertEqual(self.jobs[-1][0], ["revoke", "host", "pypi.org:443", "--session", ident])
             app.job = None
-            await pilot.pause(1.2)
             for code in (1, 0):  # a stop that fails is not followed by a start
                 del self.jobs[:]
                 codes.append(code)
+                await ready(app, pilot, "project")
                 row(app, "project")
                 await pilot.click("#change")
                 await pilot.pause()
                 await pilot.click("#switch")
-                await pilot.pause(1.2)
+                await until(pilot, lambda: len(self.jobs) == 1 and app.job is None if code else len(self.jobs) == 2)
                 ran = [args[0] for args, _ in self.jobs]
                 self.assertEqual(ran, ["stop"] if code else ["stop", "run"])
             self.assertEqual(self.jobs[-1], (["run", "claude", "--rw", "--no-grafana"], mine))

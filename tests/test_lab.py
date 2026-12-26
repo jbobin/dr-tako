@@ -116,6 +116,14 @@ class Fake:
                                                            "values": [[1, "1"], [2, "1"]]}]}}))
         return result({"port": "127.0.0.1:3001\n", "logs": "grafana  | ready\n"}.get(args[0], ""))
 
+async def until(pilot, condition, seconds=20):
+    """Wait for something on a screen: a fixed pause is too short on a busy computer."""
+    end = time.monotonic() + seconds
+    while not condition():
+        if time.monotonic() > end:
+            raise AssertionError("The screen did not get there in time.")
+        await pilot.pause(0.05)
+
 class LabCase(unittest.TestCase):
     """Every test gets its own lab.json, database, run and log folders."""
     def setUp(self):
@@ -1471,6 +1479,20 @@ class Gateway(LabCase):
         for event in lab.snapshot()["events"]:
             self.assertLessEqual(len(event["detail"].get("arguments", "")), lab.MAX_LOGGED_ARGS)
         self.assertIn('tool="notes__write_note",result="pending"} 5', exporter.collect(lab.DB))
+
+    def test_one_sandbox_does_not_use_up_the_requests_of_another(self):
+        for index in range(lab.MAX_PENDING):
+            self.call(self.claude, "notes__write_note", name=f"n{index}", text="x")
+        other = self.connect("claude", "another-project")
+        self.assertEqual(self.call(other, "notes__write_note", name="a", text="x")["status"], "pending")
+
+    def test_arguments_cut_in_the_log_say_so(self):
+        self.call(self.claude, "notes__write_note", name="a", text="x" * 5000)
+        self.call(self.claude, "notes__write_note", name="a", text="short")
+        short, long = [e["detail"] for e in lab.snapshot()["events"] if e["action"] == "notes__write_note"][:2]
+        self.assertTrue(long["arguments_cut"])
+        self.assertGreater(long["arguments_size"], 5000)
+        self.assertNotIn("arguments_cut", short)
 
     def test_broken_server_and_secret_permissions(self):
         self.document["servers"]["notes"]["command"] = ["/usr/bin/false"]

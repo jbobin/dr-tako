@@ -4,6 +4,19 @@
 
 ### Added
 - `run --skills FOLDER` and the `skills` setting: your skills, copied into Claude Code, Codex or OpenCode at each start.
+- `stop` lists the Git configuration and hooks that changed in a folder shared read and write: Git may run what they name.
+- `dr-tako git` also marks every changed program, build files such as `Dockerfile`, and files that instruct or start a coding agent (`CLAUDE.md`, `AGENTS.md`, `.mcp.json`...).
+
+### Changed
+- Without Docker, `run` starts without Grafana and says so, instead of failing.
+- `doctor` only warns about the model of an agent never used, and says when the company gateway has no key.
+- The limit of 5 waiting approvals is counted for each sandbox, not for all those of one agent.
+- Arguments cut in the log are marked, with their full size.
+
+### Fixed
+- `git apply` and `git push` could take the commit shown from a deleted sandbox, when a new one had the same settings.
+- A stuck `sbx` no longer blocks the other commands for ever, `prune` and `uninstall` no longer block them while asking, and a command that waits for another says so.
+- The full-screen interface could fail when it closed while showing output.
 
 ## 0.7.0 (2026-12-26)
 

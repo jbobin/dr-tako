@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 
+from rich.cells import cell_len
 from textual import work
 from textual.app import App, SuspendNotSupported
 from textual.binding import Binding
@@ -22,6 +23,7 @@ from dr_tako import gateway
 from dr_tako import configure
 from dr_tako import desktop
 from dr_tako import gitflow
+from dr_tako import gitguard
 from dr_tako import guided
 from dr_tako import images
 from dr_tako import lab
@@ -188,6 +190,13 @@ class Sandboxes(Dialog):
                                     "The work inside them is lost. Commits of clones are fetched first.",
                                     ("prune", "Delete them")), answered)
 
+class Output(Log):
+    """Textual measures new lines in a thread, which fails if the screen closes meanwhile, and takes the app with it.
+    Our lines are few and short: they are measured at once."""
+    def _update_size(self, updates, lines):
+        if lines:
+            self._update_maximum_width(updates, max(cell_len(self._process_line(line)) for line in lines))
+
 # --- the screen -------------------------------------------------------------
 
 BAR = (("f", "add_folder", "+ Folder"), ("w", "add_host", "+ Website"), ("x", "access", "Access"),
@@ -261,7 +270,7 @@ class Lab(App):
                 yield Button(f"{label} ({key})", id=f"bar-{action}", compact=True)
         yield make_table("requests", "Waiting requests (r: review)", "agent", "tool", "folder", "expires in")
         yield make_table("events", "Recent events", "time", "actor", "action", "detail")
-        output = Log(id="output")
+        output = Output(id="output")
         output.border_title = "Output"
         yield output
         yield Footer()
@@ -432,6 +441,9 @@ class Lab(App):
             self.say(reason or f"`dr-tako {name}` failed: see Output.", "error")
         else:
             self.say(f"`dr-tako {name}` finished.")
+        for line in self.tail:
+            if line.startswith(gitguard.NOTICE):
+                self.say(line, "warning")
         self.poll_lab()
         self.poll_sandboxes()
         if then and not code:

@@ -1,5 +1,6 @@
 """A sandbox is used again only as the settings describe it, and an interrupted operation can be finished."""
 import contextlib
+import fcntl
 import io
 import json
 from pathlib import Path
@@ -136,6 +137,81 @@ class Lifecycle(Session):
             with patch.object(sandboxes, "kit_reference", return_value=kit):
                 row, = session.sandbox_rows()
                 self.assertEqual((row["name"], row["image"]), (name, expected))
+
+class Waiting(Session):
+    """The lab's lock, a stuck `sbx`, and a Docker that is not there."""
+    def free(self):
+        with open(session.RUN / "lab.lock", "a") as file:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def old_sandbox(self):
+        self.start()
+        quiet(session.stop)
+        name, = session.known_sandboxes()
+        self.document["sandboxes"]["claude"]["cpus"] = 3
+        settings.save(self.document)
+        return name
+
+    def test_a_question_does_not_hold_the_lock(self):
+        name = self.old_sandbox()
+        def answer(question, yes):
+            self.free()  # raises if it is held
+            return True
+        with patch.object(session, "confirmed", answer):
+            quiet(session.prune)
+            self.assertNotIn(name, session.known_sandboxes())
+            quiet(session.uninstall)
+
+    def test_one_used_again_during_the_question_is_kept(self):
+        name = self.old_sandbox()
+        def answer(question, yes):
+            self.document["sandboxes"]["claude"]["cpus"] = 2
+            settings.save(self.document)
+            return True
+        with patch.object(session, "confirmed", answer):
+            quiet(session.prune)
+        self.assertIn(name, session.known_sandboxes())
+
+    def test_waiting_for_another_command_is_said(self):
+        session.RUN.mkdir(parents=True, exist_ok=True)
+        with open(session.RUN / "lab.lock", "a") as file:
+            fcntl.flock(file, fcntl.LOCK_EX)
+            class Screen(io.StringIO):
+                def write(self, text):
+                    if "Waiting" in text:
+                        fcntl.flock(file, fcntl.LOCK_UN)
+                    return super().write(text)
+            with contextlib.redirect_stderr(Screen()) as out, session.lab_lock():
+                pass
+        self.assertIn("Waiting for another dr-tako command", out.getvalue())
+
+    def test_without_docker_it_starts_without_grafana(self):
+        def no_docker(*args, **kwargs):
+            return result(returncode=1) if args[:2] == ("docker", "info") else self.fake.cli(*args, **kwargs)
+        with patch.object(sandboxes, "cli", no_docker):
+            out = quiet(lambda: session.start("claude", terminals=False, browser=False))
+        self.assertIn("starting without Grafana: Docker is not running", out)
+        self.assertFalse(newest()["monitoring"])
+        self.assertFalse([c for c in self.fake.calls if c[0] == "compose"])
+
+    def test_a_new_sandbox_has_no_records_of_an_earlier_one(self):
+        name = sandboxes.resource_name("claude", self.document["sandboxes"]["claude"])
+        session.write_json(session.RUN / "reviewed" / f"{name}.json", {"commits": "old"})  # deleted with sbx itself
+        self.start()
+        self.assertFalse((session.RUN / "reviewed" / f"{name}.json").exists())
+
+class Limits(unittest.TestCase):
+    def test_sbx_calls_end(self):
+        given = []
+        def run(*args, **kwargs):
+            given.append(kwargs["timeout"])
+            return result("false")
+        with patch.object(sandboxes.subprocess, "run", run), patch.object(sandboxes, "executable", str), \
+                patch.object(sandboxes, "check_host", lambda box: None), \
+                patch.object(sandboxes, "resource_name", lambda *a: "x"):
+            sandboxes.get_setting("x")
+            sandboxes.attach("claude", {"model": None})
+        self.assertEqual(given, [120, 120, None])  # the agent's own window stays open as long as you like
 
 class Gaps(Lifecycle):
     """Nothing unsaved is deleted, nothing runs or changes that should not."""
