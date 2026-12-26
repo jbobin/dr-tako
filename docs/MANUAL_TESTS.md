@@ -98,6 +98,13 @@ In the agent (or `shell`) of a running sandbox:
 | F11 | A second folder: `"folders": ["/Users/<you>/dr-tako-t-out:rw"]` (create it) | Visible in the sandbox, writable; Grafana "Shared folders" lists both with access | |
 | F12 | `dr-tako project` in the project | Creates a per-project settings file and prints where; a setting in it overrides `lab.json` for this folder only; another folder is unaffected | |
 
+| F13 | In a session with `--clone`, make the agent commit one file and leave another uncommitted; on the host `dr-tako git status`, `diff`, `diff --uncommitted` | Both are shown; your work tree is unchanged | |
+| F14 | `dr-tako git commit -m x`, then `apply` | The commit has your name; it is merged into your branch | |
+| F15 | Commit on the host, then `dr-tako git sync` | The new commit is in the clone | |
+| F16 | Leave a file uncommitted in the clone; `dr-tako git discard` | Gone from the clone; `git show` of the printed ref has it | |
+| F17 | `dr-tako git push --pr` on a repository on GitHub (with and without `gh`) | Branch `dr-tako/<sandbox>` is pushed; a pull request opens, or its address is printed | |
+| F18 | Full screen: `c`. Guided: task *Work on a copy of my project*, then **Review the changes in its copy** | The same steps; **Keep** merges, **Throw away** empties the copy | |
+
 ## G. Own image and published ports (P2)
 | ID | Steps | Expect | Result |
 |---|---|---|---|

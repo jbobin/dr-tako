@@ -58,6 +58,7 @@ one screen.
 | `dr-tako` | guided mode or full-screen interface |
 | `dr-tako run [agent]`, `stop` | start an agent on this folder; stop it and write the session log |
 | `dr-tako attach <agent>` | open a running agent in this terminal |
+| `dr-tako git status`, `diff`, `commit`, `apply`, `sync`, `push` | review and take over what an agent did in its `--clone` |
 | `dr-tako approve`, `status`, `halt`, `resume` | supervise |
 | `dr-tako grant`, `revoke` | add or take back a folder or website while running |
 | `dr-tako setup`, `project`, `config` | settings |
