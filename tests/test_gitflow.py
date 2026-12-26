@@ -1,13 +1,20 @@
 """The git work around a clone, with real git: `sbx exec` runs in a second repository that stands for the clone."""
+import asyncio
 import contextlib
+import importlib.util
 import io
 import os
 from pathlib import Path
 import subprocess
+import unittest
 from unittest.mock import patch
 
 import test_lab  # puts the source folder on sys.path
 from dr_tako import cli, gitflow, paths, sandboxes, session
+
+HAS_TEXTUAL = bool(importlib.util.find_spec("textual"))
+if HAS_TEXTUAL:
+    from dr_tako import tui
 
 NAME = "dr-tako-clone"
 
@@ -262,3 +269,44 @@ class Pushing(CloneCase):
             said = gitflow.pull_request(planned)
         self.assertIn("https://github.com/me/proj/compare/dr-tako/x", said)
         self.assertNotIn("secret", said + gitflow.without_password(planned["url"]))
+
+@unittest.skipUnless(HAS_TEXTUAL, "Textual is not installed")
+class Screen(CloneCase):
+    def drive(self, steps):
+        async def main():
+            app = tui.Lab()
+            async with app.run_test(size=(120, 45)) as pilot:
+                await pilot.pause()
+                await steps(app, pilot)
+                await app.workers.wait_for_complete()
+        here = os.getcwd()
+        os.chdir(self.repo)
+        try:
+            asyncio.run(main())
+        finally:
+            os.chdir(here)
+
+    def test_review_commit_and_apply(self):
+        self.write(self.clone, "b.txt", "from the agent\n")
+
+        async def settle(app, pilot):
+            for _ in range(3):
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+
+        async def steps(app, pilot):
+            await pilot.press("c")
+            await settle(app, pilot)
+            dialog = app.screen
+            await pilot.click("#view")
+            await settle(app, pilot)
+            self.assertIn("+from the agent", str(dialog.query_one("#changes").render()))
+            dialog.query_one("#message").value = "add b"
+            for button, answer in (("#commit", "#commit"), ("#apply", "#merge")):
+                await pilot.click(button)
+                await settle(app, pilot)
+                app.screen.query_one(answer).press()
+                await settle(app, pilot)
+        self.drive(steps)
+        self.assertEqual((self.repo / "b.txt").read_text(), "from the agent\n")
+        self.assertIn("add b", self.git(self.repo, "log", "--format=%s"))

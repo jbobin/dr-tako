@@ -1,0 +1,171 @@
+"""The full-screen view of a clone: what the agent did, and what you do with it. `gitflow` does the work."""
+from pathlib import Path
+
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.widgets import Button, Input, Select, Static
+
+from dr_tako import gitflow
+from dr_tako.tui_widgets import Choice, Dialog, clean
+
+SHOWN = 200_000  # characters of a diff; more would stall the screen
+
+class Changes(Dialog):
+    BINDINGS = [Binding("escape", "dismiss(None)", "Close")]
+
+    def __init__(self, folder):
+        """`folder`: whose clone to show first."""
+        super().__init__()
+        self.clones = gitflow.known_clones()
+        self.current = next((c for c in self.clones if c[2] == folder), self.clones[0])
+        self.uncommitted, self.busy = False, False
+
+    def compose(self):
+        with Vertical(classes="box wide tall"):
+            yield Select([(clean(f"{Path(folder).name} — {agent} ({name})"), name) for name, agent, folder in self.clones],
+                         value=self.current[0], allow_blank=False, id="clone")
+            with VerticalScroll(classes="tools"):
+                yield Static("Looking…", id="changes", markup=False)
+            yield Input(placeholder="Commit message", id="message")
+            with Horizontal(classes="buttons"):
+                yield Button("Uncommitted", id="view")
+                yield Button("Commit", id="commit")
+                yield Button("Discard", id="discard")
+                yield Button("Sync", id="sync")
+                yield Button("Apply", id="apply", variant="warning")
+                yield Button("Push", id="push", variant="warning")
+                yield Button("Close", id="close")
+
+    def on_mount(self):
+        self.show()
+
+    def on_select_changed(self, event):
+        chosen = next(c for c in self.clones if c[0] == event.value)
+        if chosen != self.current:
+            self.current = chosen
+            self.show()
+
+    def work(self, action, done):
+        """One operation at a time, with the sandbox running: `action(folder, name)`, then `done(result)`."""
+        if self.busy:
+            self.app.say("Still working on the last one.", "warning")
+            return
+        name, _, folder = self.current
+        self.busy = True
+
+        def run():
+            try:
+                with gitflow.opened(name):
+                    return action(folder, name), None
+            except Exception as error:  # shown below: a failure must not leave the dialog busy
+                return None, str(error)
+
+        def finish(answer):
+            self.busy = False
+            result, error = answer
+            if not self.is_attached:
+                return
+            if error:
+                self.app.say(error, "error")
+            else:
+                done(result)
+        self.app.in_background(run, finish)
+
+    def show(self):
+        part = "uncommitted" if self.uncommitted else "commits"
+
+        def look(folder, name):
+            text = gitflow.status_text(gitflow.status(folder, name))
+            shown = gitflow.review(folder, name, part)
+            heading = "Uncommitted work" if self.uncommitted else "Commits not in your branch"
+            return f"{text}\n\n== {heading} ==\n{gitflow.review_text(shown)}\n\n{shown['diff'][:SHOWN]}" + (
+                "\n… cut here: see `dr-tako git diff`." if len(shown["diff"]) > SHOWN else "")
+
+        def shown(text):
+            self.query_one("#changes", Static).update(text)
+        self.query_one("#view", Button).label = "Commits" if self.uncommitted else "Uncommitted"
+        self.work(look, shown)
+
+    def then_show(self, message):
+        def done(result):
+            self.app.say(message(result))
+            self.show()
+        return done
+
+    def ask(self, question, answers, chosen):
+        self.app.push_screen(Choice(question, *answers), lambda answer: answer and chosen(answer))
+
+    def on_button_pressed(self, event):
+        event.stop()
+        if event.button.id == "close":
+            self.dismiss(None)
+        else:
+            getattr(self, "do_" + event.button.id)()
+
+    def do_view(self):
+        if not self.busy:
+            self.uncommitted = not self.uncommitted
+            self.show()
+
+    def do_commit(self):
+        message = self.query_one("#message", Input).value.strip()
+        if not message:
+            self.app.say("Write a commit message first.", "warning")
+            return
+
+        def confirm(planned):
+            if not planned:
+                self.app.say("Nothing to commit.")
+                return
+            later = "\nThe clone has changed since you looked: only what you saw is committed." if planned["later"] else ""
+            self.ask("\n".join(["Commit this in the clone?", *gitflow.file_lines(planned["files"])]) + later,
+                     [("commit", "Commit")],
+                     lambda _: self.work(lambda folder, name: gitflow.commit(folder, name, planned, message),
+                                         self.then_show(lambda made: f"Committed {made[:10]} in the clone.")))
+        self.work(gitflow.pending, confirm)
+
+    def do_discard(self):
+        def confirm(found):
+            if not found["files"]:
+                self.app.say("Nothing uncommitted.")
+                return
+            listed = [f"  {code} {path}" for code, path in found["files"]]
+            self.ask("\n".join(["Drop this from the clone? A copy stays in your repository.", *listed]),
+                     [("discard", "Discard")],
+                     lambda _: self.work(gitflow.discard, self.then_show(lambda ref: f"Dropped. Copy: {ref}")))
+        self.work(gitflow.status, confirm)
+
+    def do_sync(self):
+        def chosen(how):
+            self.work(lambda folder, name: gitflow.sync(folder, name, how == "merge"),
+                      self.then_show(lambda count: f"The clone got {count} of your commits."))
+        self.ask("Bring your new commits into the clone?",
+                 [("forward", "Fast-forward"), ("merge", "Merge if needed")], chosen)
+
+    def do_apply(self):
+        def confirm(planned):
+            if not planned:
+                self.app.say("Your branch already has the agent's commits.")
+                return
+            branch = f"dr-tako/{planned['name']}"
+
+            def chosen(how):
+                self.work(lambda folder, name: gitflow.apply(folder, planned, how, branch),
+                          self.then_show(lambda _: f"Done: {planned['commit'][:10]}."))
+            self.ask(gitflow.plan_text(planned) + f"\n\n“Make a branch” makes {branch} and leaves your files alone.",
+                     [("merge", "Merge"), ("pick", "Cherry-pick"), ("branch", "Make a branch")], chosen)
+        self.work(gitflow.plan_apply, confirm)
+
+    def do_push(self):
+        def confirm(planned):
+            if not planned:
+                self.app.say("origin already has these commits.")
+                return
+
+            def chosen(how):
+                def send(folder, name):
+                    gitflow.push(folder, planned)
+                    return gitflow.pull_request(planned) if how == "pr" else f"Pushed to {planned['branch']}."
+                self.work(send, self.then_show(lambda said: said))
+            self.ask(gitflow.push_text(planned), [("push", "Push"), ("pr", "Push and open a PR")], chosen)
+        self.work(gitflow.plan_push, confirm)

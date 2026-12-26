@@ -21,6 +21,7 @@ from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Log
 from dr_tako import gateway
 from dr_tako import configure
 from dr_tako import desktop
+from dr_tako import gitflow
 from dr_tako import guided
 from dr_tako import images
 from dr_tako import lab
@@ -29,6 +30,7 @@ from dr_tako import sandboxes
 from dr_tako import session
 from dr_tako import settings
 from dr_tako import tui_access
+from dr_tako import tui_git
 from dr_tako import tui_guided
 from dr_tako.tui_widgets import (ARM_DELAY, PROBLEMS, Choice, Dialog, Logo, clean, clean_lines, fill, key_of,
                                   make_table)
@@ -189,7 +191,7 @@ class Sandboxes(Dialog):
 # --- the screen -------------------------------------------------------------
 
 BAR = (("f", "add_folder", "+ Folder"), ("w", "add_host", "+ Website"), ("x", "access", "Access"),
-       ("m", "servers", "MCP"), ("e", "edit", "Settings"))
+       ("m", "servers", "MCP"), ("e", "edit", "Settings"), ("c", "changes", "Git"))
 
 class Lab(App):
     TITLE = "Dr.Tako"
@@ -624,6 +626,17 @@ class Lab(App):
             if args:
                 self.start_job(args)
         self.push_screen(tui_access.Access(manifest), answered)
+
+    def action_changes(self):
+        ident = key_of(self.sessions_table)
+        project = next((m.get("project") for m in self.manifests if m["id"] == ident), None)
+        try:
+            if not gitflow.known_clones():
+                self.say("No sandbox has a clone yet: start a session with a private clone.", "warning")
+                return
+            self.push_screen(tui_git.Changes(os.path.realpath(project or os.getcwd())))
+        except PROBLEMS as error:
+            self.say(error, "error")
 
     def action_servers(self):
         self.push_screen(tui_access.Servers())

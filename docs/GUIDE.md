@@ -333,6 +333,8 @@ agent gets no new tool or credential. Add `--sandbox <name>` if several sandboxe
 Files that can run code later (hooks, CI workflows, `Makefile`, `package.json` and the like) are marked. Control
 characters in what the agent wrote are shown, not obeyed.
 
+On the full-screen interface, **Git** (`c`) shows the same, with buttons for each step.
+
 `apply` needs a repository without uncommitted changes and runs no Git hook. A conflict leaves your branch as it was and
 prints the command to do it by hand, which does run your hooks.
 

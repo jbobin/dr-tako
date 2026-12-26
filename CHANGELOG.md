@@ -8,6 +8,7 @@
 - `dr-tako git apply`: merge, cherry-pick or branch the reviewed commits, with Git hooks off.
 - `dr-tako git sync`: your new commits into a clone, which otherwise keeps those it started with.
 - `dr-tako git push [--pr]`: the reviewed commits to a branch of their own, with your credentials.
+- On the full-screen interface, **Git** (`c`): the same review and steps.
 
 ### Fixed
 - A clone from a subfolder of a repository, a Git worktree or a submodule, which `sbx` rejects, is refused before anything is started.
