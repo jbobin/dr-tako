@@ -296,3 +296,73 @@ def discard(folder, name):
     clone_git(name, folder, "clean", "--quiet", "-fd")  # not -x: what Git ignores stays
     audit("discard", name, kept=ref)
     return ref
+
+# --- apply ------------------------------------------------------------------
+
+def target(folder, name, branch=None):
+    """The commit to apply or push: the one you were last shown, unless your branch already has it, else the clone's.
+    Returns (commit, how many newer ones the clone has)."""
+    head, _ = fetch(folder, name)
+    if branch:
+        return git(folder, "rev-parse", "--verify", "--end-of-options",
+                   f"refs/sandboxes/{name}/{branch}^{{commit}}"), 0
+    seen = record_of(name).get("commits")
+    if not seen or git(folder, "cat-file", "-e", f"{seen}^{{commit}}", check=False).returncode or contains(folder, seen):
+        return head, 0
+    return seen, int(git(folder, "rev-list", "--count", f"{seen}..{head}"))
+
+def plan_apply(folder, name, branch=None, commit_id=None):
+    """What `apply` would bring into your branch, or None if it has everything. Call it inside `opened`."""
+    sha, newer = (commit_id, 0) if commit_id else target(folder, name, branch)
+    listed = commits(folder, f"HEAD..{sha}")
+    if not listed:
+        return None
+    uncommitted = bool(clone_git(name, folder, "status", "--porcelain").strip())
+    base = git(folder, "merge-base", "HEAD", sha)
+    return {"name": name, "commit": sha, "onto": git(folder, "rev-parse", "HEAD"), "commits": listed,
+            "files": changes(folder, base, sha), "newer": newer, "uncommitted": uncommitted}
+
+def plan_text(planned):
+    lines = ["Commits:", *commit_lines(planned["commits"]), "Files:", *file_lines(planned["files"])]
+    if any(why for _, _, why in planned["files"]):
+        lines.append("Read the marked files with care: they can run code on your computer later.")
+    if planned["newer"]:
+        lines.append(f"The agent made {planned['newer']} newer commit(s) you have not seen: they are not included. "
+                     "`dr-tako git diff` shows them.")
+    if planned["uncommitted"]:
+        lines.append("The clone also has uncommitted work, not included: `dr-tako git diff --uncommitted`.")
+    return "\n".join(lines)
+
+def check_clean(folder):
+    if git(folder, "status", "--porcelain", "--untracked-files=no"):
+        raise ValueError("Your repository has uncommitted changes: commit or stash them first.")
+    for marker in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"):
+        if git(folder, "rev-parse", "-q", "--verify", marker, check=False).returncode == 0:
+            raise ValueError("A merge or cherry-pick is unfinished in your repository: finish it first.")
+
+def apply(folder, planned, how="merge", new_branch=None):
+    """`how`: "merge", "pick" (cherry-pick) or "branch" (only make `new_branch`). A conflict leaves your repository as
+    it was."""
+    sha, name = planned["commit"], planned["name"]
+    if how == "branch":
+        git(folder, "check-ref-format", "--branch", new_branch)
+        git(folder, "branch", "--no-track", "--end-of-options", new_branch, sha)
+    else:
+        check_clean(folder)
+        if git(folder, "rev-parse", "HEAD") != planned["onto"]:
+            raise ValueError("Your branch moved since this was shown: look again.")
+        if how == "pick" and git(folder, "rev-list", "--merges", f"HEAD..{sha}"):
+            raise ValueError("These commits include a merge, which cannot be cherry-picked: merge, or use --branch.")
+        command, args = (("merge", ["--no-verify", "--no-edit", sha]) if how == "merge"
+                         else ("cherry-pick", [f"HEAD..{sha}"]))
+        done = git(folder, command, *args, check=False)
+        if done.returncode:
+            conflicts = git(folder, "diff", "--name-only", "--diff-filter=U", check=False).stdout.split()
+            git(folder, command, "--abort", check=False)
+            if how == "pick":  # earlier picks of the range stay otherwise
+                git(folder, "reset", "--quiet", "--keep", planned["onto"], check=False)
+            why = f"conflicts in {', '.join(safe(c, '') for c in conflicts)}" if conflicts else \
+                safe((done.stderr or done.stdout).strip()[-400:])
+            raise ValueError(f"Not applied, your repository is as it was: {why}. To sort it out yourself: "
+                             f"git {command} {' '.join(args)}")
+    audit("apply", name, commit=sha, how=how, branch=new_branch)

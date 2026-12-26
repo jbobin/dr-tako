@@ -115,6 +115,13 @@ def parser():
     step("discard", "Drop the agent's uncommitted work; a copy stays in your repository").add_argument(
         "--yes", action="store_true", help="do not ask")
 
+    take = step("apply", "Bring the agent's commits into your branch (merge by default)")
+    how = take.add_mutually_exclusive_group()
+    how.add_argument("--pick", action="store_true", help="cherry-pick them")
+    how.add_argument("--branch", metavar="NAME", help="only make this branch, your work tree untouched")
+    take.add_argument("--from", dest="source", metavar="BRANCH", help="another branch of the clone")
+    take.add_argument("--yes", action="store_true", help="do not ask")
+
     config = command(commands, "config", "Change lab.json")
     actions = config.add_subparsers(dest="action", metavar="action", required=True)
     ask = command(actions, "ask", "Describe a change in plain language")
@@ -277,6 +284,20 @@ def git_command(args):
                 print(f"Committed {made[:10]} in the clone. Take it over with `dr-tako git apply`.")
             else:
                 print("Nothing committed.")
+        elif args.action == "apply":
+            planned = gitflow.plan_apply(folder, name, args.source)
+            if not planned:
+                print("Your branch already has the agent's commits.")
+                return
+            print(gitflow.plan_text(planned))
+            kind = "branch" if args.branch else "pick" if args.pick else "merge"
+            question = {"branch": f"Make the branch {args.branch}?", "pick": "Cherry-pick these into your branch?",
+                        "merge": "Merge these into your branch?"}[kind]
+            if session.confirmed(question, args.yes):
+                gitflow.apply(folder, planned, kind, args.branch)
+                print(f"Done: {planned['commit'][:10]}.")
+            else:
+                print("Nothing changed.")
         elif args.action == "discard":
             found = gitflow.status(folder, name)
             if not found["files"]:

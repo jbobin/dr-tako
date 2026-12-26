@@ -151,3 +151,50 @@ class Committing(CloneCase):
         ref = out.split("git show ")[1].strip()
         self.assertEqual(self.git(self.repo, "show", f"{ref}:new.txt"), "n")
         self.assertIn("Nothing uncommitted", self.command("discard", "--yes"))
+
+class Applying(CloneCase):
+    def test_apply_takes_what_was_shown(self):
+        seen = self.commit(self.clone, "b.txt", "two\n", "add b")
+        self.command("diff")
+        self.commit(self.clone, "later.txt", "x\n", "unseen")
+        self.assertIn("1 newer commit(s)", self.command("apply", "--yes"))
+        self.assertEqual(self.git(self.repo, "rev-parse", "HEAD"), seen)
+        self.assertFalse((self.repo / "later.txt").exists())
+        self.command("apply", "--yes")  # what was seen is in: now the rest, shown first
+        self.assertTrue((self.repo / "later.txt").exists())
+        self.assertIn("already has", self.command("apply", "--yes"))
+
+    def test_no_hook_of_the_agent_runs(self):
+        self.git(self.repo, "config", "core.hooksPath", "tracked")
+        ran = self.tmp / "ran"
+        for hook in ("post-merge", "post-checkout", "post-commit"):
+            self.write(self.clone, f"tracked/{hook}", f"#!/bin/sh\ntouch {ran}\n")
+            (self.clone / "tracked" / hook).chmod(0o755)
+        self.commit(self.clone, "b.txt", "two\n", "hooks")
+        self.assertIn("made executable", self.command("apply", "--yes"))
+        self.assertTrue((self.repo / "tracked" / "post-merge").exists())
+        self.assertFalse(ran.exists())
+
+    def test_a_conflict_or_unsaved_work_changes_nothing(self):
+        self.commit(self.clone, "n.txt", "n\n", "fine")
+        self.commit(self.clone, "a.txt", "agent\n", "clash")
+        mine = self.commit(self.repo, "a.txt", "you\n", "mine")
+        for flags in ((), ("--pick",)):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()) as errors:
+                self.command("apply", "--yes", *flags)
+            self.assertIn("conflicts in a.txt", errors.getvalue())
+            self.assertEqual(self.git(self.repo, "rev-parse", "HEAD"), mine)
+            self.assertEqual(self.git(self.repo, "status", "--porcelain"), "")
+        self.write(self.repo, "a.txt", "unsaved\n")
+        planned = gitflow.plan_apply(self.folder, NAME)
+        with self.assertRaisesRegex(ValueError, "uncommitted"):
+            gitflow.apply(self.folder, planned)
+        gitflow.apply(self.folder, planned, "branch", "agent-work")  # needs no clean tree
+        self.assertEqual(self.git(self.repo, "rev-parse", "agent-work"), planned["commit"])
+        self.assertEqual((self.repo / "a.txt").read_text(), "unsaved\n")
+
+    def test_cherry_pick(self):
+        self.commit(self.clone, "b.txt", "two\n", "add b")
+        self.commit(self.repo, "c.txt", "c\n", "mine")
+        self.command("apply", "--pick", "--yes")
+        self.assertEqual(self.git(self.repo, "log", "--format=%s", "-3").split("\n"), ["add b", "mine", "first"])
