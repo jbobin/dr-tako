@@ -15,6 +15,7 @@ from dr_tako import reconcile
 from dr_tako import sandboxes
 from dr_tako import session
 from dr_tako import settings
+from dr_tako import skills
 from dr_tako import summary
 from dr_tako import wizard
 
@@ -213,6 +214,8 @@ def preview(document, box, agent, task=None, network=("verified", [])):
         lines.append(f"  It {how} {path}")
     if not box["folders"]:
         lines.append("  It cannot see any of your files.")
+    if box.get("skills") and agent in skills.DESTINATIONS:
+        lines.append(f"  It is given a copy of your skills in {box['skills']}.")
     lines += ["", "Your text and what it reads are sent to:",
               f"  {summary.destination(box, document) or 'nowhere: the model runs on this computer'}."]
     sites = list(box["egress"])
@@ -304,10 +307,11 @@ def switch(manifest, document):
     if not share:
         raise ValueError("Only a project shared read only or read and write can be switched.")
     made = session.origins().get(record["name"], {})
-    model, network = made.get("model"), made.get("network")
+    model, network, skills = made.get("model"), made.get("network"), made.get("skills")
     session.chosen_box(document, record["agent"], model, network, project=project, share=share)
     run = ["run", record["agent"], f"--{share}", *(["--model", model] if model else []),
-           *(["--network", network] if network else []), *([] if manifest["monitoring"] else ["--no-grafana"])]
+           *(["--network", network] if network else []), *([] if manifest["monitoring"] else ["--no-grafana"]),
+           *(["--skills", skills] if skills else [])]
     return share, ["stop", "--session", manifest["id"]], run
 
 def describe_request(row):

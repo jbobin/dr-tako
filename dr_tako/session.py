@@ -22,6 +22,7 @@ from dr_tako.monitoring import render
 from dr_tako import sandboxes
 from dr_tako import sessionlog
 from dr_tako import settings
+from dr_tako import skills as skill_copies
 from dr_tako import summary
 
 RUN = paths.RUN
@@ -106,7 +107,8 @@ def command_for(origin):
     words = ["dr-tako run", origin["agent"], f"--model {origin['model']}" if origin["model"] else "",
              f"--network {origin['network']}" if origin["network"] else "",
              {"rw": "--rw", "ro": "--ro", "clone": "--clone"}.get(origin.get("asked", origin["share"]), ""),
-             "--no-folder" if not origin["share"] else ""]
+             "--no-folder" if not origin["share"] else "",
+             f"--skills {shlex.quote(origin['skills'])}" if origin.get("skills") else ""]
     return " ".join(word for word in words if word) + (f" in {origin['project']}" if origin["project"] else "")
 
 @contextlib.contextmanager
@@ -259,12 +261,13 @@ def create_sandbox(agent, box, servers, manifest, origin):
         sandboxes.reload_tools(name)
         lab.runtime_event("native_reused", {"session": name, "profile": agent})
         print(f"{agent}: reusing sandbox {name}")
-        return
+        return False
     sandboxes.cli("sbx", "mcp", "rm", "--force", name, check=False, capture=True)
     sandboxes.launch(agent, box, servers)
     write_json(RUN / "origins.json", {**origins(), name: {**origin, "ready": True}})
     lab.runtime_event("native_created", {"session": name, "profile": agent, **box})
     print(f"{agent}: created sandbox {name}")
+    return True
 
 def link_shared(manifest):
     """Refresh what an agent that starts in the lab's empty folder finds there. Returns the link names."""
@@ -339,12 +342,17 @@ def chosen_box(document, agent, model=None, network=None, project=None, share=No
     return box
 
 def start(agent=DEFAULT_AGENT, terminals=True, browser=True, model=None, network=None, project=None, share=None,
-          monitoring=True, extra=None, expect=None):
-    """`extra`: settings confirmed but not saved yet. `expect`: the fingerprint of what was confirmed."""
+          monitoring=True, extra=None, expect=None, skills=None):
+    """`extra`: settings confirmed but not saved yet. `expect`: the fingerprint of what was confirmed. `skills`: a
+    folder of skills for this run, instead of the setting."""
+    if skills:
+        if agent not in skill_copies.DESTINATIONS:
+            raise ValueError(f"--skills works with {', '.join(skill_copies.DESTINATIONS)}, not {agent}.")
+        extra = {**(extra or {}), "skills": skills}
     with lab_lock():
-        return _start(agent, terminals, browser, model, network, project, share, monitoring, extra, expect)
+        return _start(agent, terminals, browser, model, network, project, share, monitoring, extra, expect, skills)
 
-def _start(agent, terminals, browser, model, network, project, share, monitoring, extra, expect):
+def _start(agent, terminals, browser, model, network, project, share, monitoring, extra, expect, skills):
     document = settings.load()
     if not monitoring:  # this session only: lab.json is not changed
         document = {**document, "grafana": {**document["grafana"], "enabled": False}}
@@ -362,6 +370,11 @@ def _start(agent, terminals, browser, model, network, project, share, monitoring
     if name in sandbox_names(running):
         raise ValueError(f"{agent} is already running here. Open it with `dr-tako attach {agent}`, or `dr-tako stop`.")
     preflight(document, agent, box)
+    wanted, notes = {}, []  # read before anything is started, so a bad folder stops here
+    if box["skills"] and agent in skill_copies.DESTINATIONS:
+        wanted, notes = skill_copies.read(box["skills"], agent)
+    elif box["skills"]:
+        notes = [f"Skills are not copied for {agent}."]
     reachable = reconcile.network_state()
     if expect and summary.fingerprint(document, box, agent, project, reachable) != expect:
         raise ValueError("Settings changed since you confirmed them: nothing was started. Read them again.")
@@ -407,11 +420,18 @@ def _start(agent, terminals, browser, model, network, project, share, monitoring
                       "including hooks and scripts.")
         if project and settings.project_file(project).exists():
             print(f"Project settings: {settings.project_file(project)}")
-        create_sandbox(agent, box, document["servers"], manifest,
-                       {"agent": agent, "project": project, "share": share if project else None,
-                        "asked": asked if project else None,
-                        "model": model, "network": network})
+        created = create_sandbox(agent, box, document["servers"], manifest,
+                                 {"agent": agent, "project": project, "share": share if project else None,
+                                  "asked": asked if project else None,
+                                  "model": model, "network": network, "skills": skills})
         record_kit(manifest)
+        if agent in skill_copies.DESTINATIONS:
+            copied, more = skill_copies.load(name, agent, wanted, created)
+            if copied:
+                print(f"Skills copied from {box['skills']}: {', '.join(copied)}")
+            notes += more
+        for note in notes:
+            print(note)
         print("What it can reach:")
         record = manifest["resources"][0]
         print(summary.text(summary.rows(record["box"], agent, document, project=project, kit=record.get("kit", ()),

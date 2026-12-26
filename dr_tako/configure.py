@@ -99,8 +99,10 @@ def ask(request, backend, confirm=input):
 
 # --- the interview ----------------------------------------------------------
 
-PROJECT_PATHS = tuple([f"defaults.{field}" for field in settings.SANDBOX_FIELDS] +
-                      [f"sandboxes.{agent}.{field}" for agent in settings.AGENTS for field in settings.SANDBOX_FIELDS])
+# Not `skills`: it copies files of yours into a sandbox, so only you name the folder.
+ASSISTED = tuple(field for field in settings.SANDBOX_FIELDS if field != "skills")
+PROJECT_PATHS = tuple([f"defaults.{field}" for field in ASSISTED] +
+                      [f"sandboxes.{agent}.{field}" for agent in settings.AGENTS for field in ASSISTED])
 
 def set_path(document, path, value):
     *parents, key = path.split(".")

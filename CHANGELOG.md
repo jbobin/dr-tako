@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `run --skills FOLDER` and the `skills` setting: your skills, copied into Claude Code, Codex or OpenCode at each start.
+
 ## 0.7.0 (2026-12-26)
 
 ### Changed

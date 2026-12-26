@@ -191,7 +191,8 @@ def check_host(box):
 def resource_name(agent, box):
     """Changing any setting yields a new sandbox."""
     # The default host_services is left out, so sandboxes made before the setting existed keep their name.
-    named = {k: v for k, v in box.items() if (k, v) != ("host_services", [settings.MODEL_SERVICE])
+    # Skills are copied in at each start, so naming another folder keeps the sandbox and its work.
+    named = {k: v for k, v in box.items() if k != "skills" and (k, v) != ("host_services", [settings.MODEL_SERVICE])
              and (k not in settings.OPTIONAL_FIELDS or v != settings.OPTIONAL_FIELDS[k])}
     text = f"{paths.HOME}\n{REGISTRATION}\n{agent}\n{json.dumps(named, sort_keys=True)}"
     if box["engine"] == "gateway":  # made with that provider, so another address is another sandbox

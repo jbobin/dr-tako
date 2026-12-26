@@ -83,7 +83,7 @@ def ask_claude(payload, system=SYSTEM, schema=SCHEMA):
 def editable(document, access=False):
     """What the assistant may see and set: never commands. Folders, images and ports only with `access`, which
     the conversation uses because it asks you about each of them."""
-    hidden = () if access else (".folders", ".image", ".ports")
+    hidden = (".skills",) if access else (".folders", ".image", ".ports", ".skills")
     return {path: value for path, value in settings.leaves(document).items()
             if not path.startswith(("servers.", "gateway")) and not path.endswith(hidden)}
 

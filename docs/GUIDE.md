@@ -341,6 +341,29 @@ then merge) or **Throw away** (put its copy back where your branch is; a copy of
 `apply` needs a repository without uncommitted changes and runs no Git hook. A conflict leaves your branch as it was and
 prints the command to do it by hand, which does run your hooks.
 
+## Your skills
+
+Name a folder that holds skills, each in its own subfolder with a `SKILL.md`, and `run` copies them into the sandbox
+of Claude Code, Codex or OpenCode:
+
+```sh
+dr-tako run claude --skills ~/my-skills      # this run; ~/.claude/skills works too
+```
+
+To have them at every start, set it once in `lab.json` (`defaults` for all agents, `sandboxes.<agent>` for one) or in a
+project's settings. The flag wins over the setting.
+
+```jsonc
+"sandboxes": {"claude": {"skills": "~/my-skills"}}
+```
+
+- They are copies, made again at each `run`: change your folder, then stop and run. The sandbox and its work are kept.
+  A skill you removed from the folder is removed from the sandbox; skills the agent has of its own are left alone.
+- **The agent can read every file copied, and may send it to its model provider.** Hidden files are not copied. A link
+  inside a skill is refused; a skill folder that is itself a link is followed.
+- Claude Code gets them in `~/.claude/skills`, Codex and OpenCode in `~/.agents/skills`. Codex needs `name` and
+  `description` at the top of `SKILL.md`.
+
 ## Network
 
 A sandbox starts with the network closed: the agent reaches its model and the lab's tools, nothing else. Whatever you

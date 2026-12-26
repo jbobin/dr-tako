@@ -116,6 +116,7 @@ dr-tako uninstall                          # section 13
 | `run` option | Does |
 |---|---|
 | `--rw`, `--ro`, `--clone`, `--no-folder` | how the current folder is shared |
+| `--skills FOLDER` | copy the skills in this folder into the sandbox ([guide](GUIDE.md#your-skills)) |
 | `--model local\|anthropic\|openai\|gateway\|own` | where the model runs, for this session |
 | `--network provider\|all` | only what the model needs, or all the agent kit's hosts |
 | `--no-grafana` | start without Grafana |
@@ -238,6 +239,7 @@ that folder; `--model` and `--network` come last.
 | `kit_hosts` | `keep`, `block` | Keep or deny the hosts built into the agent |
 | `block` | up to 50 hosts | Hosts to deny |
 | `folders` | up to 8 `/path:ro`, `/path:rw` or `/path:clone` | Folders of yours to share. `:clone` (a Git repository, first, at most one): the agent works on a private copy; see the [guide](GUIDE.md#work-on-a-clone) |
+| `skills` | null or a folder | Your [skills](GUIDE.md#your-skills), copied in at each start (claude, codex, opencode). Changing it keeps the sandbox. At most 500 files and 20 MB |
 | `image` | null or an image reference | Container image instead of the agent's own; must contain the agent. [Guide](GUIDE.md#your-own-image) |
 | `ports` | up to 8 ports, 1024 to 65535 | Sandbox ports published on `127.0.0.1` of your computer, with the same number |
 | `servers` | null (every server), or server names | The tool servers the sandbox is offered and may call. `[]`: none |
@@ -518,6 +520,7 @@ To reset the audit history, stop the lab and delete `~/.dr-tako/state/`. Session
 - Approvals are typed in a terminal on your computer. There is no network approval interface, and agents have no approval tool.
 - Agents cannot reach Grafana through `egress`, which refuses local addresses.
 - A sandbox with more access than its settings give is not reused.
+- Skills are copied, not shared, from the folder you name: links inside a skill, hidden files and the lab's data folder are left out or refused. The configuration assistant cannot set the folder.
 - A clone with work that a fetch would not bring is not deleted unless you ask.
 - `dr-tako git` shows what a clone holds from objects fetched to your computer, with control characters made visible,
   no external diff program and no text conversion. `apply` and `push` take the commit that was shown, by its id.
@@ -620,6 +623,7 @@ rm -r ~/.dr-tako         # settings, logs, secrets, audit database
 | `dr_tako/tui_access.py`, `dr_tako/tui_widgets.py` | The interface's screens for access, servers and project settings, and shared pieces |
 | `dr_tako/grants.py` | Folders and websites added to a running sandbox |
 | `dr_tako/gitflow.py`, `dr_tako/tui_git.py` | `dr-tako git`: review and take over a clone's work, and its dialogs |
+| `dr_tako/skills.py` | Copying your skills folder into a sandbox |
 | `dr_tako/session.py` | Start, stop, attach, grant and revoke |
 | `dr_tako/configure.py` | `config apply`, `config ask` and the `config chat` conversation |
 | `dr_tako/sessionlog.py` | Collects and writes the session log |
