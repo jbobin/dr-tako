@@ -1,6 +1,6 @@
 # Manual test plan
 
-For Dr.Tako 0.6.0. Unit tests: `python3 -m unittest discover tests`; live smoke test: `python3 tests/live_smoke.py`. This file is the part only a person can run.
+For Dr.Tako 0.7.0. Unit tests: `python3 -m unittest discover tests`; live smoke test: `python3 tests/live_smoke.py`. This file is the part only a person can run.
 
 ## Purpose
 Unit tests (111) and a live smoke test pass, but the things only you can judge are untested: real agents (Claude Code, Codex, Copilot, Cursor), the desktop banner, the look of Grafana, sign-in flows, and your own projects. This plan covers every feature, in an order where each step builds on the last. About 2 to 3 hours in total; sections can be run on separate days. A failure becomes the next fix.
@@ -13,7 +13,7 @@ Unit tests (111) and a live smoke test pass, but the things only you can judge a
 
 ## 0. Preparation (once)
 ```sh
-cd ~/Downloads/Test_isolation/agent-lab && pip install -e '.[tui]' && dr-tako --version      # dr-tako 0.6.0
+cd ~/Downloads/Test_isolation/dr-tako && pip install -e '.[tui]' && dr-tako --version      # dr-tako 0.7.0
 export DR_TAKO_HOME=~/dr-tako-t            # every terminal of this test needs this line
 mkdir -p $DR_TAKO_HOME && cp ~/.dr-tako/grafana-password $DR_TAKO_HOME/    # the Grafana volume keeps its first password
 mkdir -p ~/dr-tako-t-proj && cd ~/dr-tako-t-proj && git init -q . && echo one > a.txt && git add a.txt && git commit -qm first

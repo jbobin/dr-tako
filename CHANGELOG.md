@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 (2026-12-26)
 
 ### Changed
 - The Grafana dashboard opens with no login, read only. Editing it still needs the `admin` password.
