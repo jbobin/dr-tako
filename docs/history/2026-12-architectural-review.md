@@ -1,5 +1,8 @@
 # Agent Lab architectural review
 
+> Kept for the record. It describes an earlier version, under the earlier name: its links no longer work, and most of
+> its findings are fixed.
+
 Reviewed at commit `488442c`.
 
 Agent Lab has addressed most findings from the first review. The highest-value next step is to simplify configuration and onboarding while closing the remaining lifecycle and work-recovery gaps. The existing terminal interface is a practical basis for that work.

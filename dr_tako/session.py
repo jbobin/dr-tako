@@ -13,6 +13,7 @@ import sys
 import time
 
 from dr_tako import desktop
+from dr_tako import gitguard
 from dr_tako import grants
 from dr_tako import images
 from dr_tako import lab
@@ -115,7 +116,12 @@ def command_for(origin):
 def locked(name):
     RUN.mkdir(mode=0o700, parents=True, exist_ok=True)
     with open(RUN / f"{name}.lock", "a") as file:
-        fcntl.flock(file, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if name == "lab":
+                print("Waiting for another dr-tako command to finish...", file=sys.stderr, flush=True)
+            fcntl.flock(file, fcntl.LOCK_EX)
         yield
 
 def netwatch_lock(session_id):
@@ -189,14 +195,20 @@ def preflight(document, agent, box):
         program = settings.resolve_command(server["command"])[0]
         if not os.path.isabs(program) or not os.access(program, os.X_OK):
             raise ValueError(f"servers.{name}: {server['command'][0]} is not an executable program.")
-    if document["grafana"]["enabled"]:
-        sandboxes.cli("docker", "info", capture=True, timeout=60)
     sandboxes.check_sbx()
     if box["engine"] in settings.LOCAL_ENGINES:
         models = sandboxes.get_models(box["engine"])
         if box["model"] not in models and box["model"] + ":latest" not in models:
             raise ValueError(f"{agent}: model '{box['model']}' is not served at {sandboxes.ENDPOINTS[box['engine']]}. "
                              "Start it, or run `dr-tako setup`.")
+
+def docker_problem():
+    """Why Grafana cannot run, or None."""
+    try:
+        done = sandboxes.cli("docker", "info", capture=True, check=False, timeout=60)
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        return str(error)
+    return "Docker is not running" if done.returncode else None
 
 def last_halt():
     with lab.database() as c:
@@ -220,6 +232,36 @@ def record_kit(manifest):
         except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError):
             return  # the summary then says "the sites built into its kit"
         save_manifest(manifest)
+
+def forget_records(name):
+    """What was noted about a sandbox's content. The same settings give the same name again, and none of this is true
+    of the new one: `git apply` would offer the old one's commit."""
+    for kind in ("reviewed", "loaded"):
+        (RUN / kind / f"{name}.json").unlink(missing_ok=True)
+
+def note_git_files(manifest, entries):
+    """Before an agent can write in these folders: the state of the files Git acts on."""
+    noted = manifest.setdefault("git_files", {})
+    for folder in gitguard.shared(entries):
+        noted.setdefault(folder, gitguard.look(folder))
+
+def report_git_files(manifest):
+    """Once the sandbox is stopped: what changed among them, by the agent or by you."""
+    from dr_tako.gitflow import safe, without_password  # gitflow needs this module
+    found = {}
+    for folder, before in manifest.get("git_files", {}).items():
+        changed, added = gitguard.changes(folder, before)
+        if changed:
+            found[folder] = changed
+            print(f"{gitguard.NOTICE} in {folder} during the session. Git may run what they name: read them before "
+                  "you use Git there.")
+            for path in changed[:20]:
+                print(f"  {safe(path, '')}")
+            for line in added[:20]:
+                print(f"    new in its configuration: {without_password(line)[:200]}")
+    manifest["git_changes"] = found
+    if found:
+        lab.runtime_event("git_files_changed", {"session_id": manifest["id"], "folders": found})
 
 def create_sandbox(agent, box, servers, manifest, origin):
     name = sandboxes.resource_name(agent, box)
@@ -262,6 +304,7 @@ def create_sandbox(agent, box, servers, manifest, origin):
         lab.runtime_event("native_reused", {"session": name, "profile": agent})
         print(f"{agent}: reusing sandbox {name}")
         return False
+    forget_records(name)
     sandboxes.cli("sbx", "mcp", "rm", "--force", name, check=False, capture=True)
     sandboxes.launch(agent, box, servers)
     write_json(RUN / "origins.json", {**origins(), name: {**origin, "ready": True}})
@@ -384,6 +427,10 @@ def _start(agent, terminals, browser, model, network, project, share, monitoring
     warning = reconcile.global_warning()
     if warning:
         print(f"Warning: {warning}")
+    problem = docker_problem() if grafana["enabled"] else None
+    if problem:  # the dashboard is optional: approvals and the log do not need it
+        print(f"Warning: starting without Grafana: {problem}")
+        grafana = {**grafana, "enabled": False}
     RUN.mkdir(mode=0o700, parents=True, exist_ok=True)
     resume_if_stop_halted()
     with lab.database() as c:
@@ -393,6 +440,7 @@ def _start(agent, terminals, browser, model, network, project, share, monitoring
                 "resources": [], "monitoring": False, "grafana": grafana, "errors": [],
                 "overrides": document["policy"]["agents"], "servers": sorted(document["servers"]), "project": project, "network": list(reachable),
                 "state": "creating"}
+    note_git_files(manifest, box["folders"])
     save_manifest(manifest)
     try:
         lab.update_policy(document["policy"], policy_revision)
@@ -498,6 +546,8 @@ def grant(kind, value, session_id=None, folder=None, keep=False):
         entry = {"kind": kind, "value": value}
         # Recorded first: whatever happens next, stop knows what to take back.
         granted.append(entry)
+        if kind == "folder":
+            note_git_files(manifest, [value])
         save_manifest(manifest)
         try:
             grants.add(record["name"], kind, value)
@@ -687,18 +737,19 @@ def confirmed(question, yes):
 
 def prune(yes=False):
     """Delete the sandboxes that nothing uses any more, after fetching the commits of clones."""
-    with lab_lock():
-        old = unused_sandboxes()
-        if not old:
-            print("Nothing to prune: every sandbox is in use or current.")
-            return
-        states = sandboxes.states()
-        for name, origin in old.items():
-            print(f"{name}  {states.get(name, 'gone'):10} " + (f"{origin['agent']} in {origin['project']}" if origin else "no record"))
-        if not confirmed(f"Delete {len(old)} sandbox(es) and the work inside them?", yes):
-            print("Nothing deleted.")
-            return
-        safe, kept = keep_unfetched_clones(list(old))
+    old = unused_sandboxes()
+    if not old:
+        print("Nothing to prune: every sandbox is in use or current.")
+        return
+    states = sandboxes.states()
+    for name, origin in old.items():
+        print(f"{name}  {states.get(name, 'gone'):10} " + (f"{origin['agent']} in {origin['project']}" if origin else "no record"))
+    if not confirmed(f"Delete {len(old)} sandbox(es) and the work inside them?", yes):
+        print("Nothing deleted.")
+        return
+    with lab_lock():  # not while waiting for an answer, so what was listed is looked at again
+        still = unused_sandboxes()
+        safe, kept = keep_unfetched_clones([name for name in old if name in still])
         errors = []
         remove_sandboxes(errors, safe)
         errors.extend(kept)
@@ -708,21 +759,20 @@ def prune(yes=False):
 
 def uninstall(yes=False):
     """Remove everything the lab put on this computer, except your data folder and the sbx settings other tools may use."""
-    with lab_lock():
-        running, known = sessions(), known_sandboxes()
-        lab_providers = [name for name in sandboxes.providers() if name.startswith("dr-tako-")]
-        print("This will:\n"
-              f"  - stop {len(running)} running session(s)\n"
-              f"  - delete {len(known)} sandbox(es) of the lab and the work inside them (clone commits are fetched first)\n"
-              "  - delete the Grafana and Prometheus Docker volumes of this data folder (dashboards, history)\n"
-              f"  - remove {len(lab_providers)} sbx model provider(s) starting `dr-tako-`: {', '.join(lab_providers) or 'none'}\n"
-              f"It keeps {paths.HOME} (settings, logs, secrets) and your other sbx settings.")
-        if not confirmed("Go ahead?", yes):
-            print("Nothing changed.")
-            return
+    running, known = sessions(), known_sandboxes()
+    lab_providers = [name for name in sandboxes.providers() if name.startswith("dr-tako-")]
+    print("This will:\n"
+          f"  - stop {len(running)} running session(s)\n"
+          f"  - delete {len(known)} sandbox(es) of the lab and the work inside them (clone commits are fetched first)\n"
+          "  - delete the Grafana and Prometheus Docker volumes of this data folder (dashboards, history)\n"
+          f"  - remove {len(lab_providers)} sbx model provider(s) starting `dr-tako-`: {', '.join(lab_providers) or 'none'}\n"
+          f"It keeps {paths.HOME} (settings, logs, secrets) and your other sbx settings.")
+    if not confirmed("Go ahead?", yes):
+        print("Nothing changed.")
+        return
     errors = []
     try:
-        if running:
+        if sessions():  # looked at again: one may have started or stopped since the question
             stop(everything=True, remove=True)
     except ValueError as error:
         errors.append(str(error))
@@ -776,6 +826,8 @@ def remove_sandboxes(errors, names=None):
         if result.returncode and "not found" not in result.stderr.lower():
             errors.append(f"remove {name}: {result.stderr.strip()[-200:]}")
             remaining.append(name)
+        else:
+            forget_records(name)
     save_known(remaining)
     write_json(RUN / "origins.json", {name: origin for name, origin in origins().items() if name in remaining})
 
@@ -915,6 +967,7 @@ def _stop(manifest, remove=False, incomplete=None):
         still_running = [name for name in names
                          if states is None or states.get(name) not in (None, "stopped", "created", "exited")]
         errors.extend(f"sandbox not confirmed stopped: {name}" for name in still_running)
+    step("check Git files", lambda: report_git_files(manifest))
     step("record stop", lambda: lab.runtime_event("lab_stopped", {"session_id": manifest["id"]}))
     compose = None
     if manifest["monitoring"]:

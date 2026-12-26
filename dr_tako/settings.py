@@ -132,18 +132,37 @@ def resolve_command(command):
         program = shutil.which(program) or program
     return [local(program), *map(local, command[1:])]
 
+# Where a path may start and end inside an argument: "--directory=/x", "-C/x", "/x:/app:ro", "cd /x && python3 s.py".
+PATH_START = re.compile(r"""(?:^|(?<=[\s=:,;'"()<>|&`])|(?<=^-[A-Za-z]))(?:file://)?(?=~/|\$HOME/|\$\{HOME\}/|/[^/\s])""")
+PATH_END = re.compile(r"""[\s=:,;'"()<>|&`]|$""")
+
+def named_paths(argument):
+    """The existing paths an argument names, alone or among other text; for each start, the longest that exists."""
+    if Path(argument).is_absolute() and os.path.exists(argument):
+        return [Path(argument)]
+    found = []
+    for start in PATH_START.finditer(argument):
+        rest = re.sub(r"^(~|\$HOME|\$\{HOME\})(?=/)", lambda _: str(Path.home()), argument[start.end():])
+        ends = [end.start() for end in PATH_END.finditer(rest) if end.start()]
+        for text in (rest[:end].replace("\\ ", " ") for end in reversed(ends)):
+            if os.path.exists(text):
+                found.append(Path(text))
+                break
+    return found
+
 def server_paths(servers):
     """Code and data of gateway servers, which run on the host: no sandbox may write there."""
     home = Path.home()
     paths = []
     for server in servers.values():
         for argument in resolve_command(server["command"]) if "command" in server else []:
-            path = Path(argument)
-            if path.is_absolute() and path.exists():
-                path = path.resolve()
-                if path.is_file() and path.parent != home:
-                    path = path.parent
-                paths.append(path)
+            for named in named_paths(argument):
+                # A link counts where it is and where it leads: a virtual environment's python is one.
+                for path in dict.fromkeys((named.parent.resolve() / named.name, named.resolve())):
+                    if path.is_file() and path.parent != home:
+                        path = path.parent
+                    if path not in paths:
+                        paths.append(path)
     return paths
 
 def check_clonable(path, text):

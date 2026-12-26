@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import test_lab  # puts the source folder on sys.path
+from test_lab import until
 from dr_tako import cli, configure, desktop, lab, paths, session, settings
 
 HAS_TEXTUAL = bool(importlib.util.find_spec("textual"))
@@ -61,7 +62,7 @@ class Screen(test_lab.LabCase):
         asyncio.run(main())
 
     async def armed(self, pilot):
-        await pilot.pause(tui.ARM_DELAY + 0.3)
+        await until(pilot, lambda: getattr(pilot.app.screen, "armed", False))
 
     def test_sessions_and_requests_are_listed(self):
         manifest = self.start()
@@ -123,6 +124,15 @@ class Screen(test_lab.LabCase):
             await pilot.press("r", "y", "enter")  # Enter lands on Skip, which has the focus
             await pilot.pause()
             self.assertEqual(self.status_of(request), "pending")
+        with patch.object(tui, "ARM_DELAY", 60):  # however slow the computer
+            self.drive(steps)
+
+    def test_output_is_measured_without_a_thread(self):
+        async def steps(app, pilot):
+            before = len(app.workers)
+            app.output.write_line("x" * 300)
+            self.assertEqual(len(app.workers), before)
+            self.assertGreaterEqual(app.output.virtual_size.width, 300)
         self.drive(steps)
 
     def test_arguments_are_shown_as_text(self):
@@ -172,7 +182,7 @@ class Screen(test_lab.LabCase):
             await pilot.press("s")
             await pilot.pause()
             await pilot.click("#stop")
-            await pilot.pause(0.5)
+            await until(pilot, lambda: self.jobs and app.job is None)
             self.assertEqual(self.jobs, [(["stop", "--session", manifest["id"]], str(self.project))])
             self.assertIn("done", "\n".join(app.output.lines))
             self.assertIsNone(app.job)
@@ -236,8 +246,7 @@ class Screen(test_lab.LabCase):
 
         async def steps(app, pilot):
             await pilot.press("b")
-            await pilot.pause(0.5)
-            self.assertEqual(app.screen.query_one("#boxes", DataTable).row_count, 1)
+            await until(pilot, lambda: app.screen.query("#boxes") and app.screen.query_one("#boxes").row_count == 1)
             await pilot.press("d")
             await pilot.pause()
             self.assertEqual(self.jobs, [])
@@ -259,14 +268,14 @@ class Screen(test_lab.LabCase):
             await pilot.pause()
             self.assertEqual(self.jobs, [])  # asked first
             await pilot.click("#add")
-            await pilot.pause(0.5)
+            await until(pilot, lambda: len(self.jobs) == 1 and app.job is None)
             await pilot.press("w")
             await pilot.pause()
             app.screen.query_one("#value", Input).value = "PyPI.org"
             await pilot.press("enter")
             await pilot.pause()
             await pilot.click("#add")
-            await pilot.pause(0.5)
+            await until(pilot, lambda: len(self.jobs) == 2 and app.job is None)
             self.assertEqual([args for args, _ in self.jobs],
                              [["grant", "folder", f"{data}:ro", "--session", manifest["id"]],
                               ["grant", "host", "pypi.org:443", "--session", manifest["id"]]])
@@ -342,12 +351,10 @@ class Screen(test_lab.LabCase):
             await pilot.press("ctrl+o")
             for ident in ("lab-approvals", "guide-all"):
                 options.highlighted = options.get_option_index(ident)
-                await pilot.pause(0.5)
-                self.assertTrue(use.disabled, ident)
-            self.assertIn("## Limits", editor.query_one("#guide-text", Markdown).source)
+                await until(pilot, lambda: use.disabled)
+            await until(pilot, lambda: "## Limits" in editor.query_one("#guide-text", Markdown).source)
             options.highlighted = options.get_option_index("guide-examples")
-            await pilot.pause(0.5)
-            self.assertNotIn("## Limits", editor.query_one("#guide-text", Markdown).source)
+            await until(pilot, lambda: "## Limits" not in editor.query_one("#guide-text", Markdown).source)
             await pilot.press("end")  # the last entry is reachable from the keyboard
             await pilot.pause()
             self.assertEqual(options.highlighted, options.option_count - 1)

@@ -4,6 +4,25 @@
 
 ### Added
 - `run --skills FOLDER` and the `skills` setting: your skills, copied into Claude Code, Codex or OpenCode at each start.
+- `stop` lists the Git configuration and hooks that changed in a folder shared read and write: Git may run what they name.
+- `dr-tako git` also marks every changed program, build files such as `Dockerfile`, and files that instruct or start a coding agent (`CLAUDE.md`, `AGENTS.md`, `.mcp.json`...).
+
+### Changed
+- Without Docker, `run` starts without Grafana and says so, instead of failing.
+- `doctor` only warns about the model of an agent never used, and says when the company gateway has no key.
+- The limit of 5 waiting approvals is counted for each sandbox, not for all those of one agent.
+- Arguments cut in the log are marked, with their full size.
+- `config ask` and `config chat` also work with a model on Ollama, and use the one in `lab.json` when it answers.
+- One slow tool server no longer holds up the others of the same sandbox.
+
+### Fixed
+- `git apply` and `git push` could take the commit shown from a deleted sandbox, when a new one had the same settings.
+- A stuck `sbx` no longer blocks the other commands for ever, `prune` and `uninstall` no longer block them while asking, and a command that waits for another says so.
+- The full-screen interface could fail when it closed while showing output.
+- `setup` said that a model Ollama runs on its own servers was "on this machine".
+- A tool server's code was not recognised in `--directory=/x`, `sh -c "cd /x && ..."`, `docker -v /x:/app` or a virtual environment, so its folder could be shared with an agent. Such a folder is now refused.
+- The guided mode shows an agent's words in quotes on one line, and says when they are cut: they could imitate the lab's own text.
+- The result of a Git operation is shown even if its window was closed meanwhile, and a long diff cut in the guided mode says so.
 
 ## 0.7.0 (2026-12-26)
 

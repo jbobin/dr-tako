@@ -53,12 +53,20 @@ def post_local(url, payload):
         raise ValueError("Model response exceeded limit.")
     return json.loads(raw)
 
+def local_model():
+    """(engine, model) that answers on this computer: one that lab.json uses if possible. Never one that Ollama runs
+    on its own servers: "local" promises that nothing leaves this computer."""
+    served = [(engine, model) for engine in settings.LOCAL_ENGINES for model in sandboxes.get_models(engine)
+              if not settings.leaves_computer("x.model", model)]
+    if not served:
+        raise ValueError("No model answered on this computer. Start llama.cpp or Ollama, or choose Claude.")
+    used = [(box["engine"], box["model"]) for box in settings.load()["sandboxes"].values()]
+    return next((choice for choice in used if choice in served), served[0])
+
 def ask_local(payload, system=SYSTEM, history=()):
-    models = sandboxes.get_models("llamacpp")
-    if not models:
-        raise ValueError("No local model answered. Start llama.cpp or choose Claude.")
-    response = post_local(sandboxes.ENDPOINTS["llamacpp"] + "/chat/completions", {
-        "model": models[0], "temperature": 0, "max_tokens": 4000, "stream": False,
+    engine, model = local_model()
+    response = post_local(sandboxes.ENDPOINTS[engine] + "/chat/completions", {
+        "model": model, "temperature": 0, "max_tokens": 4000, "stream": False,
         "response_format": {"type": "json_object"}, "chat_template_kwargs": {"enable_thinking": False},
         "messages": [{"role": "system", "content": system}, *history, {"role": "user", "content": payload}]})
     return parse(response["choices"][0]["message"]["content"])

@@ -18,10 +18,17 @@ from dr_tako import sandboxes
 from dr_tako import session
 
 SOURCE = "/run/sandbox/source"  # your repository, read only, as the sandbox sees it
-# Files whose content some program may run later, without being asked.
-RUNS_CODE = ("Makefile", "GNUmakefile", "package.json", ".envrc", ".gitattributes", ".gitmodules", ".lfsconfig",
-             "setup.py", "conftest.py", "pyproject.toml", "build.rs", ".pre-commit-config.yaml", ".gitlab-ci.yml")
-RUNS_CODE_FOLDERS = (".github", ".githooks", ".husky", "hooks", ".vscode", ".claude", ".devcontainer")
+# Files whose content some program may run later, without being asked. In lower case, as macOS ignores it.
+RUNS_CODE = ("makefile", "gnumakefile", "justfile", ".justfile", "taskfile.yml", "taskfile.yaml", "rakefile",
+             "cmakelists.txt", "package.json", ".envrc", ".gitattributes", ".gitmodules", ".lfsconfig", "setup.py",
+             "conftest.py", "noxfile.py", "tox.ini", "pyproject.toml", "build.rs", "build.gradle", "build.gradle.kts",
+             "dockerfile", "containerfile", "compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml",
+             ".pre-commit-config.yaml", ".gitlab-ci.yml")
+RUNS_CODE_FOLDERS = (".github", ".githooks", ".husky", "hooks", ".vscode", ".devcontainer")
+# What a coding agent on your computer obeys, or starts programs from.
+STEERS = ("claude.md", "claude.local.md", "agents.md", "agents.override.md", "gemini.md", ".cursorrules", ".mcp.json",
+          "opencode.json", "opencode.jsonc")
+STEERS_FOLDERS = (".claude", ".codex", ".cursor", ".agents", ".opencode", ".gemini")
 # A snapshot of the clone's work tree as a commit on top of HEAD, without touching its branch or index.
 SNAPSHOT = """set -e
 cd "$1"
@@ -151,18 +158,28 @@ def commits(folder, *span):
     listed = git(folder, "log", "--format=%H %s", *span, "--")
     return [(line[:40], safe(line[41:], "")) for line in listed.split("\n") if line]
 
+def reason(path, old, new):
+    """Why a changed file deserves a look, or None. `old` and `new` are Git's modes."""
+    *folders, name = path.lower().split("/")
+    if new == "160000":
+        return "submodule"
+    if new == "120000":
+        return "symbolic link"
+    if name in STEERS or any(part in STEERS_FOLDERS for part in folders):
+        return "instructs or starts an agent"
+    if new == "100755":
+        return "is a program" if old == new else "made executable"
+    if name in RUNS_CODE or name.endswith(".mk") or any(part in RUNS_CODE_FOLDERS for part in folders):
+        return "may run code"
+    return None
+
 def changes(folder, base, commit):
     """(letter, path, why it deserves a look or None) for each file that differs."""
     fields = git(folder, "diff", "--raw", "-z", "--no-renames", base, commit, "--").split("\0")
     found = []
     for header, path in zip(fields[::2], fields[1::2]):
         old, new, _, _, letter = header.lstrip(":").split()
-        parts = path.split("/")
-        why = ("submodule" if new == "160000" else "symbolic link" if new == "120000"
-               else "made executable" if new == "100755" != old
-               else "may run code" if parts[-1] in RUNS_CODE or parts[-1].endswith(".mk")
-               or any(part in RUNS_CODE_FOLDERS for part in parts[:-1]) else None)
-        found.append((letter, safe(path, ""), why))
+        found.append((letter, safe(path, ""), reason(path, old, new)))
     return found
 
 def diff_text(folder, base, commit):
@@ -250,7 +267,7 @@ def review_text(shown):
         return "\n".join([*lines, "No file differs."])
     lines += ["Files:", *file_lines(shown["files"])]
     if any(why for _, _, why in shown["files"]):
-        lines.append("Read the marked files with care: they can run code on your computer later.")
+        lines.append("Read the marked files with care: they can run code on your computer later, or steer an agent there.")
     return "\n".join(lines)
 
 # --- commit and discard -----------------------------------------------------
@@ -335,7 +352,7 @@ def plan_apply(folder, name, branch=None, commit_id=None):
 def plan_text(planned):
     lines = ["Commits:", *commit_lines(planned["commits"]), "Files:", *file_lines(planned["files"])]
     if any(why for _, _, why in planned["files"]):
-        lines.append("Read the marked files with care: they can run code on your computer later.")
+        lines.append("Read the marked files with care: they can run code on your computer later, or steer an agent there.")
     if planned["newer"]:
         lines.append(f"The agent made {planned['newer']} newer commit(s) you have not seen: they are not included. "
                      "`dr-tako git diff` shows them.")

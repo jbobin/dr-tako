@@ -107,6 +107,7 @@ In the agent (or `shell`) of a running sandbox:
 
 | F19 | `dr-tako run claude --skills ~/my-skills`, then the same with `codex` and `opencode`; sign in and ask each to list its skills and use one | The skills are listed and used | |
 | F20 | Remove one skill from the folder; `dr-tako stop`; run again | It is gone from the sandbox; the sandbox is reused | |
+| F21 | In a repository, `dr-tako run shell --rw`; in the sandbox `git config core.fsmonitor /tmp/x`; `dr-tako stop` | `Git files changed in ...` with `.git/config` and the new line; undo it with `git config --unset core.fsmonitor` | |
 
 ## G. Own image and published ports (P2)
 | ID | Steps | Expect | Result |

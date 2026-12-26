@@ -9,6 +9,7 @@ from dr_tako import gateway
 from dr_tako import images
 from dr_tako import reconcile
 from dr_tako import sandboxes
+from dr_tako import session
 from dr_tako import settings
 
 TESTED_SBX = "0.57"  # the sbx major.minor the lab was last verified against
@@ -48,10 +49,12 @@ def docker_checks(document):
             done = sandboxes.cli(*command, capture=True, check=False, timeout=60).returncode == 0
         except (OSError, ValueError):
             done = False
-        yield ("ok", " ".join(command) + " works") if done else ("fail", problem)
+        yield ("ok", " ".join(command) + " works") if done else ("warn", problem + ". Until then `run` starts without Grafana")
 
 def model_checks(document):
     served = {}
+    # Before the first run, the agent that a plain `dr-tako run` starts.
+    used = {origin["agent"] for origin in session.origins().values()} or {session.DEFAULT_AGENT}
     for agent, box in document["sandboxes"].items():
         engine, model = box["engine"], box["model"]
         if engine == "builtin":
@@ -61,10 +64,13 @@ def model_checks(document):
             if model in served[engine] or f"{model}:latest" in served[engine]:
                 yield "ok", f"{agent}: {model} is served at {sandboxes.ENDPOINTS[engine]}"
             else:
-                yield "fail", (f"{agent}: {model} is not served at {sandboxes.ENDPOINTS[engine]}: start it, "
+                yield "fail" if agent in used else "warn", (
+                               f"{agent}: {model} is not served at {sandboxes.ENDPOINTS[engine]}: start it, "
                                "or run `dr-tako setup`")
         elif engine == "gateway":
-            yield "ok", f"{agent}: company gateway (its key: sbx secret set {sandboxes.gateway_provider()})"
+            key = sandboxes.gateway_provider()
+            yield (("ok", f"{agent}: company gateway, with a key") if sandboxes.has_secret(key) else
+                   ("warn", f"{agent}: no key for the company gateway. If it needs one: sbx secret set {key}"))
         else:
             yield "ok", (f"{agent}: your {engine} account. Sign in inside the agent, or once: "
                          f"sbx secret set {engine}")

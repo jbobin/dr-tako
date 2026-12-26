@@ -22,7 +22,7 @@ from dr_tako import settings
 STATE = paths.STATE
 DB = STATE / "lab.sqlite"
 PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
-MAX_PENDING = 5            # gateway approvals waiting, per agent
+MAX_PENDING = 5            # gateway approvals waiting, per sandbox
 MAX_CALLS = 16             # requests of one sandbox being worked on at once
 MAX_MESSAGE = 65536        # bytes of one message from the sandbox
 MAX_APPROVAL_ARGS = 8000   # a supervisor must be able to read what they approve
@@ -173,8 +173,10 @@ def _new_request(c, tool, args, session, agent):
 
 def _record(c, tool, args, session, revision, **outcome):
     """Audit a gateway call: capped arguments and result size, never result contents."""
+    text = json.dumps(args)
+    cut = {"arguments_cut": True, "arguments_size": len(text)} if len(text) > MAX_LOGGED_ARGS else {}
     event(c, "agent", tool, {"revision": revision, "session": session,
-                             "arguments": json.dumps(args)[:MAX_LOGGED_ARGS], **outcome})
+                             "arguments": text[:MAX_LOGGED_ARGS], **cut, **outcome})
 
 class Refused(Exception):
     """Permission was lost while the call waited. Not the server's fault, so the pool keeps it."""
@@ -253,8 +255,8 @@ def external(tool, args, pool, session, agent):
         elif c.execute("SELECT halted FROM state").fetchone()[0]:
             refused = "the lab is halted"
         elif mode == "approval":
-            waiting = c.execute("SELECT COUNT(*) FROM requests WHERE status='pending' AND agent=?",
-                                (agent,)).fetchone()[0]
+            waiting = c.execute("SELECT COUNT(*) FROM requests WHERE status='pending' AND session IS ?",
+                                (session,)).fetchone()[0]
             if waiting >= MAX_PENDING:
                 refused = "too many requests are waiting for approval"
             elif len(json.dumps(args)) > MAX_APPROVAL_ARGS:

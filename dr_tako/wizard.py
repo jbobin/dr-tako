@@ -10,7 +10,8 @@ def choices():
     """(label, {agent: (engine, model)}) for every option that can work on this machine."""
     found = [(engine, model) for engine in sandboxes.ENDPOINTS for model in sandboxes.get_models(engine)]
     names = {"llamacpp": "llama.cpp", "ollama": "Ollama"}
-    options = [(f"{model} on {names[engine]}, on this machine", {a: (engine, model) for a in settings.MODEL_AGENTS})
+    options = [(f"{model} on Ollama's servers, over the internet" if settings.leaves_computer("x.model", model)
+                else f"{model} on {names[engine]}, on this machine", {a: (engine, model) for a in settings.MODEL_AGENTS})
                for engine, model in found]
     for other, vendor in (("anthropic", "Anthropic"), ("openai", "OpenAI")):
         options.append((f"your accounts: Claude Code with Anthropic, Codex with OpenAI, OpenCode with {vendor}",
@@ -29,7 +30,8 @@ def apply(document, picked):
 def choose_model(ask=input):
     options = choices()
     print("Which model should the agents use?")
-    if not any(engine in settings.LOCAL_ENGINES for _, picked in options for engine, _ in picked.values()):
+    if not any(engine in settings.LOCAL_ENGINES and not settings.leaves_computer("x.model", model)
+               for _, picked in options for engine, model in picked.values()):
         print("  (No local model answered: start llama.cpp or Ollama to see it here.)")
     for number, (label, _) in enumerate(options, 1):
         print(f"  {number}. {label}")

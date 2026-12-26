@@ -5,6 +5,7 @@ import importlib.util
 import io
 import os
 import subprocess
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -128,6 +129,17 @@ class Looking(CloneCase):
         with self.assertRaisesRegex(ValueError, "No sandbox"):
             gitflow.choose(str(self.clone))
 
+class Marks(unittest.TestCase):
+    def test_what_deserves_a_look(self):
+        for path, old, new, why in (
+                ("build.sh", "100755", "100755", "is a program"), ("new.sh", "000000", "100755", "made executable"),
+                ("sub/Dockerfile", "100644", "100644", "may run code"), ("makefile", "100644", "100644", "may run code"),
+                (".mcp.json", "000000", "100644", "agent"), ("docs/CLAUDE.md", "100644", "100644", "agent"),
+                (".codex/config.toml", "000000", "100644", "agent"), (".github/x.yml", "100644", "100644", "may run"),
+                ("a", "100644", "120000", "symbolic link")):
+            self.assertIn(why, gitflow.reason(path, old, new) or "", path)
+        self.assertIsNone(gitflow.reason("src/main.py", "100644", "100644"))
+
 class Committing(CloneCase):
     def test_commit_takes_exactly_what_was_shown(self):
         self.write(self.clone, "b.txt", "seen\n")
@@ -169,6 +181,15 @@ class Applying(CloneCase):
         self.command("apply", "--yes")  # what was seen is in: now the rest, shown first
         self.assertTrue((self.repo / "later.txt").exists())
         self.assertIn("already has", self.command("apply", "--yes"))
+
+    def test_a_new_sandbox_of_the_same_name_starts_unseen(self):
+        old = self.commit(self.clone, "old.txt", "o\n", "old work")
+        self.command("diff")
+        session.remove_sandboxes([], [NAME])
+        self.git(self.clone, "reset", "-q", "--hard", "HEAD~1")
+        new = self.commit(self.clone, "new.txt", "n\n", "new work")
+        self.assertNotEqual(old, new)
+        self.assertEqual(gitflow.plan_apply(self.folder, NAME)["commit"], new)
 
     def test_looking_at_another_branch_does_not_change_what_apply_takes(self):
         self.git(self.clone, "checkout", "-qb", "side")
@@ -320,6 +341,43 @@ class Screen(CloneCase):
         self.drive(steps)
         self.assertEqual((self.repo / "b.txt").read_text(), "from the agent\n")
         self.assertIn("add b", self.git(self.repo, "log", "--format=%s"))
+
+    def test_the_result_is_shown_even_if_the_window_was_closed(self):
+        self.commit(self.clone, "b.txt", "two\n", "add b")
+
+        async def steps(app, pilot):
+            for screen in (tui_git.Changes(self.folder), tui_git.Keep(NAME, self.folder)):
+                app.push_screen(screen)
+                for _ in range(200):  # its first look at the clone
+                    await pilot.pause(0.05)
+                    if screen.is_attached and not screen.busy:
+                        break
+                for fails in (True, False):
+                    said, seen, go = [], [], threading.Event()
+
+                    def action(folder, name):
+                        go.wait(10)
+                        if fails:
+                            raise ValueError("not merged")
+
+                    with patch.object(app, "say", lambda text, severity="information": said.append((text, severity))):
+                        screen.work(action, seen.append, lambda _: "merged")
+                        if screen.is_attached:
+                            screen.dismiss(None)
+                            await pilot.pause()
+                        self.assertFalse(screen.is_attached)
+                        go.set()
+                        for _ in range(200):
+                            await pilot.pause(0.05)
+                            if not screen.busy:
+                                break
+                    self.assertEqual(said, [("not merged", "error") if fails else ("merged", "information")])
+                    self.assertEqual(seen, [])
+        self.drive(steps)
+
+    def test_a_cut_diff_says_so(self):
+        self.assertEqual(tui_git.cut("short"), "short")
+        self.assertIn("cut here", tui_git.cut("x" * (tui_git.SHOWN + 1)))
 
 class Guided(CloneCase):
     def everything(self):
