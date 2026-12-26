@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changed
+- The Grafana dashboard opens with no login, read only. Editing it still needs the `admin` password.
+
 ### Added
 - `dr-tako git status` and `diff`: the commits and uncommitted work of a clone, seen from your computer.
 - `dr-tako git commit` and `discard` for the clone's uncommitted work.

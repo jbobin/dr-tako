@@ -118,7 +118,7 @@ In the agent (or `shell`) of a running sandbox:
 | G8 | Same settings reuse the same sandbox; changing `image` or `ports` creates a new one | `dr-tako sandboxes ls` shows both | |
 
 ## H. Grafana (P2)
-Open `http://127.0.0.1:3001/d/dr-tako-supervision` (user `admin`, password in `$DR_TAKO_HOME/grafana-password`). **If port 3001 is taken by something of yours, set `"grafana": {"port": 3091}` first.**
+Open `http://127.0.0.1:3001/d/dr-tako-supervision` (no login; to edit, user `admin`, password in `$DR_TAKO_HOME/grafana-password`). **If port 3001 is taken by something of yours, set `"grafana": {"port": 3091}` first.**
 | ID | Check | Expect | Result |
 |---|---|---|---|
 | H1 | Opens after `run`; every panel loads (no "No data" error banners; empty is fine when idle) | Sandbox, Published ports, Blocked destinations, Pending decisions, Data in/out, Requests per destination, Allowed destinations, Blocked attempts, Allowed outbound rules, Published ports (into the sandbox), Listening inside, Shared folders, Tool calls by tool, Firing alerts | |
@@ -127,7 +127,7 @@ Open `http://127.0.0.1:3001/d/dr-tako-supervision` (user `admin`, password in `$
 | H4 | `DrTakoPolicyErrors`: deny or refuse 3 calls in 5 minutes | Fires | |
 | H5 | Start a server inside the sandbox on port 9100 | Appears in "Listening inside the sandbox" | |
 | H6 | `dr-tako halt` | The halted indicator shows; `resume` clears it | |
-| H7 | Wrong password / password file missing | Clear message, no password printed in the terminal | |
+| H7 | Open the dashboard in a private window; try to edit and save it; open `http://localhost:3001` | It shows with no login; it cannot be saved; `localhost` is redirected to `127.0.0.1`; no password is printed in the terminal | |
 | H8 | Reads: nothing in Grafana is editable by the agent (Grafana only on 127.0.0.1) | `curl http://127.0.0.1:3001` from inside a sandbox is blocked | |
 
 ## I. Notifications (P2, only you can check)

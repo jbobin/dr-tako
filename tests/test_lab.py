@@ -948,6 +948,13 @@ class Generic(LabCase):
         for folder in (str(inner), linked):  # only a clone is refused
             self.assertEqual(settings.shared_folder(f"{folder}:ro", servers)[1], "ro")
 
+    def test_grafana_shows_without_login_only_to_this_computer_and_only_to_view(self):
+        compose = (ROOT / "dr_tako" / "monitoring" / "compose.yaml").read_text()
+        for line in ('"127.0.0.1:${GRAFANA_PORT:-3001}:3000"', 'GF_AUTH_ANONYMOUS_ENABLED: "true"',
+                     "GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer\n", 'GF_SERVER_ENFORCE_DOMAIN: "true"',
+                     "GF_SERVER_DOMAIN: 127.0.0.1\n"):
+            self.assertIn(line, compose)
+
     def test_older_files_load_and_stay_short(self):
         document = copy.deepcopy(self.document)
         for box in document["sandboxes"].values():

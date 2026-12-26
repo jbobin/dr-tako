@@ -390,7 +390,8 @@ def _start(agent, terminals, browser, model, network, project, share, monitoring
             manifest["monitoring"] = True
             save_manifest(manifest)
             url = f"http://{monitoring_up(grafana)}/d/dr-tako-supervision"
-            print(f"Grafana: {url}  (user admin, password in {paths.HOME / 'grafana-password'})")
+            print(f"Grafana: {url}  (no login to view; to edit: user admin, password in "
+                  f"{paths.HOME / 'grafana-password'})")
             if browser and not shown:
                 desktop.open_browser(url)
         if project and share:

@@ -580,7 +580,7 @@ class Lab(App):
             return
         url = f"http://127.0.0.1:{manifest['grafana']['port']}/d/dr-tako-supervision"
         desktop.open_browser(url)
-        self.say(f"{url}  (user admin, password in {paths.HOME / 'grafana-password'})")
+        self.say(f"{url}  (no login to view; to edit: user admin, password in {paths.HOME / 'grafana-password'})")
 
     def action_doctor(self):
         self.start_job(["doctor"])

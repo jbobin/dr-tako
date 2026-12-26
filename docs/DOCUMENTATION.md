@@ -444,7 +444,7 @@ changes.
 
 ## 9. Monitoring
 
-Grafana: `http://127.0.0.1:3001`, user `admin`, password in `~/.dr-tako/grafana-password`. `dr-tako run` opens the Dr.Tako dashboard in your browser; sign in once and let the browser remember. With several sessions, choose sandboxes with the **Sandbox** selector at the top; approval and tool-call panels cover all sessions. Grafana only reads: it shows how many requests wait, and you answer in the approvals view. It shows no arguments or request IDs.
+Grafana: `http://127.0.0.1:3001`. `dr-tako run` opens the Dr.Tako dashboard in your browser, with no login: a visitor can only view. To edit, sign in as `admin` with the password in `~/.dr-tako/grafana-password`. Use `127.0.0.1`: other names, `localhost` included, are redirected to it. With several sessions, choose sandboxes with the **Sandbox** selector at the top; approval and tool-call panels cover all sessions. Grafana only reads: it shows how many requests wait, and you answer in the approvals view. It shows no arguments or request IDs.
 
 **Panels:** Sandbox, Published ports, Blocked destinations, Pending decisions, Data in and out, Requests per destination, Allowed destinations, Blocked attempts, Allowed outbound rules, Published ports (into the sandbox), Listening inside the sandbox, Shared folders, Tool calls by tool, Firing alerts.
 
@@ -544,6 +544,7 @@ To reset the audit history, stop the lab and delete `~/.dr-tako/state/`. Session
 - A public `egress` name that resolves to a private address is not detected.
 - The audit log is not tamper-proof.
 - Single user.
+- The Grafana dashboard needs no login to view. Every program and user on this computer can read it (sessions, sandboxes, tool names, approval counts), and so can a gateway server that fetches local addresses, whose answers reach the agent. Set `grafana.enabled` to false if that matters.
 
 **Verified live** (macOS, `sbx` 0.57.0, dates in December 2026):
 
