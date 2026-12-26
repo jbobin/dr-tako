@@ -43,8 +43,9 @@ one screen.
 ## Before you use it on real work
 
 - **`run` shares the folder you are in with the agent, read and write**, unless your settings say otherwise. Use
-  `--clone` for a private copy of a Git repository (safest), `--ro` for read only, or `--no-folder`. Read what the agent
-  changed before you run any of it, including hooks and scripts.
+  `--clone` for a private copy of a Git repository (safest for your files, though the agent can still read them all,
+  `.env` included), `--ro` for read only, or `--no-folder`. Read what the agent changed before you run any of it,
+  including hooks and scripts.
 - Only tool calls are supervised and logged. Commands and file edits inside the sandbox are not.
 - With a hosted or gateway model, your prompts and what the agent reads leave your computer.
 - Only OpenCode with a local model is checked end to end. See [what is verified](docs/GUIDE.md#limits).
@@ -57,6 +58,7 @@ one screen.
 | `dr-tako` | guided mode or full-screen interface |
 | `dr-tako run [agent]`, `stop` | start an agent on this folder; stop it and write the session log |
 | `dr-tako attach <agent>` | open a running agent in this terminal |
+| `dr-tako git status`, `diff`, `commit`, `apply`, `sync`, `push` | review and take over what an agent did in its `--clone` |
 | `dr-tako approve`, `status`, `halt`, `resume` | supervise |
 | `dr-tako grant`, `revoke` | add or take back a folder or website while running |
 | `dr-tako setup`, `project`, `config` | settings |

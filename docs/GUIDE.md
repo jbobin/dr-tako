@@ -48,6 +48,7 @@ have the two account choices.
 | Try it safely | a fresh sample project in `~/Dr-Tako/demo`, read and write | none | those in `lab.json`, except GitHub and added ones |
 | Research and bibliography | `~/Dr-Tako/research`, read and write | none | OpenAlex, arXiv, BibTeX, references and citations |
 | Look at my project | your folder, read only | none | those in `lab.json`, except GitHub and added ones |
+| Work on a copy of my project | its own copy of your Git repository; your folder, read only | none | those in `lab.json`, except GitHub and added ones |
 | Python project | your folder, read and write | Debian, `dhi.io`, PyPI; GitHub if ticked | your GitHub, if ticked |
 | Rust project | your folder, read and write | Debian, `dhi.io`, crates.io; GitHub if ticked | your GitHub, if ticked |
 | Analyse private data | your data read only, `~/Dr-Tako/results` read and write | none | none; **local model only** |
@@ -294,6 +295,7 @@ different project.
 
 The safest way to let an agent change a Git repository. It works on its own copy at the same path; your folder is
 mounted read only.
+The agent cannot change it, but it can **read all of it**, including untracked and ignored files such as `.env`.
 
 ```sh
 cd ~/code/my-project
@@ -307,8 +309,37 @@ git log --oneline HEAD..refs/sandboxes/<sandbox>/main     # printed by stop; rev
   commits on no branch is not deleted; `dr-tako sandboxes rm --discard <name>` deletes it anyway. Files that Git
   ignores are not protected.
 - Commits are fetched by `dr-tako stop`, not by `sbx stop`.
+- A reused sandbox keeps its old clone: commits you made since it was created are not in it until you run
+  `dr-tako git sync` ([below](#review-and-take-over-the-agents-work)).
+- Run `--clone` from the repository's top folder. A subfolder, a Git worktree or a submodule is refused.
 - To clone by default, put `"folders": ["/path/to/project:clone"]` in the project file. The clone must be the first
   folder, and only one is allowed.
+
+### Review and take over the agent's work
+
+`dr-tako git`, run in your repository, works with a clone while its session runs or after it. You drive each step; the
+agent gets no new tool or credential. Add `--sandbox <name>` if several sandboxes have a clone of the repository.
+
+| Command | Does |
+|---|---|
+| `dr-tako git status` | the agent's commits that are not in your branch, its uncommitted files, how far it is behind you |
+| `dr-tako git diff` | those commits, as one diff; `--from BRANCH` for another of its branches |
+| `dr-tako git diff --uncommitted` | what it has not committed, without touching its branch |
+| `dr-tako git commit -m "..."` | commits that uncommitted work in the clone, with your name: exactly what `diff --uncommitted` showed |
+| `dr-tako git apply` | merges the commits you were shown into your branch; `--pick` cherry-picks, `--branch NAME` only makes a branch |
+| `dr-tako git sync` | brings your new commits into the clone, as a fast-forward; `--merge` if the agent has commits of its own |
+| `dr-tako git push` | pushes the commits you were shown to `dr-tako/<sandbox>` on `origin`, never forced, never to the default branch; `--pr` then opens a pull request with `gh` |
+| `dr-tako git discard` | drops it from the clone; a copy stays under `refs/dr-tako/` in your repository |
+
+Files that can run code later (hooks, CI workflows, `Makefile`, `package.json` and the like) are marked. Control
+characters in what the agent wrote are shown, not obeyed.
+
+On the full-screen interface, **Git** (`c`) shows the same, with buttons for each step. In the guided mode, after
+*Work on a copy of my project*, **Review the changes in its copy** lists what the assistant changed and offers **Keep** (commit what it had not,
+then merge) or **Throw away** (put its copy back where your branch is; a copy of its work stays under `refs/dr-tako/`).
+
+`apply` needs a repository without uncommitted changes and runs no Git hook. A conflict leaves your branch as it was and
+prints the command to do it by hand, which does run your hooks.
 
 ## Network
 

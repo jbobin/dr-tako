@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.7.0 (2026-12-26)
+
+### Changed
+- The Grafana dashboard opens with no login, read only. Editing it still needs the `admin` password.
+
+### Added
+- `dr-tako git status` and `diff`: the commits and uncommitted work of a clone, seen from your computer.
+- `dr-tako git commit` and `discard` for the clone's uncommitted work.
+- `dr-tako git apply`: merge, cherry-pick or branch the reviewed commits, with Git hooks off.
+- `dr-tako git sync`: your new commits into a clone, which otherwise keeps those it started with.
+- `dr-tako git push [--pr]`: the reviewed commits to a branch of their own, with your credentials.
+- On the full-screen interface, **Git** (`c`): the same review and steps.
+- In the guided mode, a task *Work on a copy of my project*, and **Review the changes in its copy** to keep or throw away what was done.
+
+### Fixed
+- A clone from a subfolder of a repository, a Git worktree or a submodule, which `sbx` rejects, is refused before anything is started.
+- `stop` says that uncommitted work is not fetched when a clone has no new commits.
+- The documentation says that the agent of a clone can read the whole source folder, and that a reused clone does not receive your newer commits.
+
 ## 0.6.0 (2026-12-25)
 
 ### Renamed

@@ -1,6 +1,6 @@
 # Manual test plan
 
-For Dr.Tako 0.6.0. Unit tests: `python3 -m unittest discover tests`; live smoke test: `python3 tests/live_smoke.py`. This file is the part only a person can run.
+For Dr.Tako 0.7.0. Unit tests: `python3 -m unittest discover tests`; live smoke test: `python3 tests/live_smoke.py`. This file is the part only a person can run.
 
 ## Purpose
 Unit tests (111) and a live smoke test pass, but the things only you can judge are untested: real agents (Claude Code, Codex, Copilot, Cursor), the desktop banner, the look of Grafana, sign-in flows, and your own projects. This plan covers every feature, in an order where each step builds on the last. About 2 to 3 hours in total; sections can be run on separate days. A failure becomes the next fix.
@@ -13,7 +13,7 @@ Unit tests (111) and a live smoke test pass, but the things only you can judge a
 
 ## 0. Preparation (once)
 ```sh
-cd ~/Downloads/Test_isolation/agent-lab && pip install -e '.[tui]' && dr-tako --version      # dr-tako 0.6.0
+cd ~/Downloads/Test_isolation/dr-tako && pip install -e '.[tui]' && dr-tako --version      # dr-tako 0.7.0
 export DR_TAKO_HOME=~/dr-tako-t            # every terminal of this test needs this line
 mkdir -p $DR_TAKO_HOME && cp ~/.dr-tako/grafana-password $DR_TAKO_HOME/    # the Grafana volume keeps its first password
 mkdir -p ~/dr-tako-t-proj && cd ~/dr-tako-t-proj && git init -q . && echo one > a.txt && git add a.txt && git commit -qm first
@@ -98,6 +98,13 @@ In the agent (or `shell`) of a running sandbox:
 | F11 | A second folder: `"folders": ["/Users/<you>/dr-tako-t-out:rw"]` (create it) | Visible in the sandbox, writable; Grafana "Shared folders" lists both with access | |
 | F12 | `dr-tako project` in the project | Creates a per-project settings file and prints where; a setting in it overrides `lab.json` for this folder only; another folder is unaffected | |
 
+| F13 | In a session with `--clone`, make the agent commit one file and leave another uncommitted; on the host `dr-tako git status`, `diff`, `diff --uncommitted` | Both are shown; your work tree is unchanged | |
+| F14 | `dr-tako git commit -m x`, then `apply` | The commit has your name; it is merged into your branch | |
+| F15 | Commit on the host, then `dr-tako git sync` | The new commit is in the clone | |
+| F16 | Leave a file uncommitted in the clone; `dr-tako git discard` | Gone from the clone; `git show` of the printed ref has it | |
+| F17 | `dr-tako git push --pr` on a repository on GitHub (with and without `gh`) | Branch `dr-tako/<sandbox>` is pushed; a pull request opens, or its address is printed | |
+| F18 | Full screen: `c`. Guided: task *Work on a copy of my project*, then **Review the changes in its copy** | The same steps; **Keep** merges, **Throw away** empties the copy | |
+
 ## G. Own image and published ports (P2)
 | ID | Steps | Expect | Result |
 |---|---|---|---|
@@ -111,7 +118,7 @@ In the agent (or `shell`) of a running sandbox:
 | G8 | Same settings reuse the same sandbox; changing `image` or `ports` creates a new one | `dr-tako sandboxes ls` shows both | |
 
 ## H. Grafana (P2)
-Open `http://127.0.0.1:3001/d/dr-tako-supervision` (user `admin`, password in `$DR_TAKO_HOME/grafana-password`). **If port 3001 is taken by something of yours, set `"grafana": {"port": 3091}` first.**
+Open `http://127.0.0.1:3001/d/dr-tako-supervision` (no login; to edit, user `admin`, password in `$DR_TAKO_HOME/grafana-password`). **If port 3001 is taken by something of yours, set `"grafana": {"port": 3091}` first.**
 | ID | Check | Expect | Result |
 |---|---|---|---|
 | H1 | Opens after `run`; every panel loads (no "No data" error banners; empty is fine when idle) | Sandbox, Published ports, Blocked destinations, Pending decisions, Data in/out, Requests per destination, Allowed destinations, Blocked attempts, Allowed outbound rules, Published ports (into the sandbox), Listening inside, Shared folders, Tool calls by tool, Firing alerts | |
@@ -120,7 +127,7 @@ Open `http://127.0.0.1:3001/d/dr-tako-supervision` (user `admin`, password in `$
 | H4 | `DrTakoPolicyErrors`: deny or refuse 3 calls in 5 minutes | Fires | |
 | H5 | Start a server inside the sandbox on port 9100 | Appears in "Listening inside the sandbox" | |
 | H6 | `dr-tako halt` | The halted indicator shows; `resume` clears it | |
-| H7 | Wrong password / password file missing | Clear message, no password printed in the terminal | |
+| H7 | Open the dashboard in a private window; try to edit and save it; open `http://localhost:3001` | It shows with no login; it cannot be saved; `localhost` is redirected to `127.0.0.1`; no password is printed in the terminal | |
 | H8 | Reads: nothing in Grafana is editable by the agent (Grafana only on 127.0.0.1) | `curl http://127.0.0.1:3001` from inside a sandbox is blocked | |
 
 ## I. Notifications (P2, only you can check)

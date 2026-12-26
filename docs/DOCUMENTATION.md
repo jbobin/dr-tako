@@ -107,6 +107,7 @@ dr-tako config ask "…" | chat | apply      # section 8
 dr-tako tools <server>                     # what a gateway server offers
 dr-tako connect github|bibliography|openalex   # add a ready-made server, each tool asking
 dr-tako sandboxes ls | prune | rm <name>
+dr-tako git status | diff | commit | apply | sync | discard | push   # in a repository with a clone
 dr-tako update [agent]                     # download newer agent images
 dr-tako doctor
 dr-tako uninstall                          # section 13
@@ -182,6 +183,17 @@ commits, and keep the sandbox if it has changed or new files, stashes, commits o
 `sandboxes rm --discard <name>` deletes it anyway; if fetching itself fails, run `sbx rm --force <name>`, then
 `sandboxes rm <name>`. Files that Git ignores, other worktrees and files outside the clone are not looked at. A clone
 made by an earlier version from a `:clone` setting that changed since cannot be traced: fetch from it yourself.
+
+### Working with a clone's commits
+
+`dr-tako git` ([guide](GUIDE.md#review-and-take-over-the-agents-work)) fetches from the sandbox when you ask, starting
+it if needed and stopping it again if it was stopped. Options: `--sandbox NAME`; `diff --uncommitted | --from BRANCH`;
+`commit -m MSG`; `apply --pick | --branch NAME | --from BRANCH`; `sync --merge`;
+`push --remote NAME --branch NAME --pr`; `--yes` where it asks.
+
+It keeps in your repository: `refs/sandboxes/<sandbox>/` (the clone's branches) and `refs/dr-tako/<sandbox>/`
+(`head`, `snapshot`, `commit`, and `discarded/…`, the copies of what you threw away). Git never deletes these on its
+own: `git update-ref -d <ref>` removes one.
 
 ### Agent images
 
@@ -432,7 +444,7 @@ changes.
 
 ## 9. Monitoring
 
-Grafana: `http://127.0.0.1:3001`, user `admin`, password in `~/.dr-tako/grafana-password`. `dr-tako run` opens the Dr.Tako dashboard in your browser; sign in once and let the browser remember. With several sessions, choose sandboxes with the **Sandbox** selector at the top; approval and tool-call panels cover all sessions. Grafana only reads: it shows how many requests wait, and you answer in the approvals view. It shows no arguments or request IDs.
+Grafana: `http://127.0.0.1:3001`. `dr-tako run` opens the Dr.Tako dashboard in your browser, with no login: a visitor can only view. To edit, sign in as `admin` with the password in `~/.dr-tako/grafana-password`. Use `127.0.0.1`: other names, `localhost` included, are redirected to it. With several sessions, choose sandboxes with the **Sandbox** selector at the top; approval and tool-call panels cover all sessions. Grafana only reads: it shows how many requests wait, and you answer in the approvals view. It shows no arguments or request IDs.
 
 **Panels:** Sandbox, Published ports, Blocked destinations, Pending decisions, Data in and out, Requests per destination, Allowed destinations, Blocked attempts, Allowed outbound rules, Published ports (into the sandbox), Listening inside the sandbox, Shared folders, Tool calls by tool, Firing alerts.
 
@@ -507,6 +519,11 @@ To reset the audit history, stop the lab and delete `~/.dr-tako/state/`. Session
 - Agents cannot reach Grafana through `egress`, which refuses local addresses.
 - A sandbox with more access than its settings give is not reused.
 - A clone with work that a fetch would not bring is not deleted unless you ask.
+- `dr-tako git` shows what a clone holds from objects fetched to your computer, with control characters made visible,
+  no external diff program and no text conversion. `apply` and `push` take the commit that was shown, by its id.
+  `commit` makes the commit on your computer; the sandbox only takes it.
+- `dr-tako git apply` runs no Git hook, and marks files that can run code later. The list of those is by name and
+  cannot be complete: read the diff.
 - A tool server whose code is in a folder an agent can see is refused, so an agent cannot rewrite what runs on your computer.
 - Server commands can be changed only by you: in `lab.json`, or on the full-screen interface, which shows the command and asks before running it. The configuration assistant cannot touch them.
 - Access is added while running only by you, from your computer; agents have no tool for it. Each addition is confirmed, recorded, and removed when the session stops.
@@ -527,12 +544,14 @@ To reset the audit history, stop the lab and delete `~/.dr-tako/state/`. Session
 - A public `egress` name that resolves to a private address is not detected.
 - The audit log is not tamper-proof.
 - Single user.
+- The Grafana dashboard needs no login to view. Every program and user on this computer can read it (sessions, sandboxes, tool names, approval counts), and so can a gateway server that fetches local addresses, whose answers reach the agent. Set `grafana.enabled` to false if that matters.
 
 **Verified live** (macOS, `sbx` 0.57.0, dates in December 2026):
 
 - OpenCode with a local model (devstral through llama.cpp) called the OpenAlex tool through the gateway. An approval 10 s after the request returned the result directly; an approval 55 s after returned a pending id, and the agent's `request_status` call then collected the result. Both are in the session log. The model took 15 to 20 s to issue the call, so it adds to the wait.
 - Shared folders: `--ro` (reads work, writes fail with "Read-only file system"), `:clone` (commits come back at `stop`, the working tree is untouched), a read-only project with a scratch folder for `shell`, `opencode`, `claude` and `codex` sandboxes.
 - Network: an unlisted host is refused; an `egress` entry opens its host in a new sandbox, and removing it closes it again.
+- `dr-tako git` in a `shell` sandbox with a clone: `status`, `diff`, `commit`, `apply`, `sync`, `discard` and `push` to a local bare remote.
 - Published ports (and the alert for one not in `lab.json`), a custom image, and `config chat` with a local model on five scenarios.
 
 **Not verified:** Claude Code, Codex, Copilot and Cursor calling a tool in a real session, and how long each waits (Copilot's and Cursor's connection was checked in their sandboxes, without signing in); the GitHub server; opening an assistant from the guided mode and getting an answer, and its account choices; gateway servers over HTTP (tested against a local test server only); a web-fetch server. Linux: unit tests only. The [manual test plan](MANUAL_TESTS.md) lists what to run by hand.
@@ -600,6 +619,7 @@ rm -r ~/.dr-tako         # settings, logs, secrets, audit database
 | `dr_tako/logo.py` | The octopus as pixels, drawn with text characters |
 | `dr_tako/tui_access.py`, `dr_tako/tui_widgets.py` | The interface's screens for access, servers and project settings, and shared pieces |
 | `dr_tako/grants.py` | Folders and websites added to a running sandbox |
+| `dr_tako/gitflow.py`, `dr_tako/tui_git.py` | `dr-tako git`: review and take over a clone's work, and its dialogs |
 | `dr_tako/session.py` | Start, stop, attach, grant and revoke |
 | `dr_tako/configure.py` | `config apply`, `config ask` and the `config chat` conversation |
 | `dr_tako/sessionlog.py` | Collects and writes the session log |

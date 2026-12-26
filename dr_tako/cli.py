@@ -11,6 +11,7 @@ from dr_tako import __version__
 from dr_tako import configure
 from dr_tako import desktop
 from dr_tako import doctor
+from dr_tako import gitflow
 from dr_tako import grants
 from dr_tako import guided
 from dr_tako import images
@@ -96,6 +97,40 @@ def parser():
     command(commands, "uninstall", "Remove the lab's sandboxes, volumes and sbx providers").add_argument(
         "--yes", action="store_true", help="do not ask")
 
+    work = command(commands, "git", "Review and take over what an agent did in its clone of this repository")
+    steps = work.add_subparsers(dest="action", metavar="action", required=True)
+
+    def step(name, help):
+        added = command(steps, name, help)
+        added.add_argument("--sandbox", help="which one, if several have a clone of this repository")
+        return added
+
+    step("status", "The agent's commits and uncommitted files")
+    look = step("diff", "Show the agent's commits, or its uncommitted work")
+    look.add_argument("--uncommitted", action="store_true", help="what it has not committed")
+    look.add_argument("--from", dest="source", metavar="BRANCH", help="another branch of the clone")
+    save = step("commit", "Commit the agent's uncommitted work in its clone, with your name")
+    save.add_argument("-m", "--message", required=True)
+    save.add_argument("--yes", action="store_true", help="do not ask")
+    step("discard", "Drop the agent's uncommitted work; a copy stays in your repository").add_argument(
+        "--yes", action="store_true", help="do not ask")
+
+    take = step("apply", "Bring the agent's commits into your branch (merge by default)")
+    how = take.add_mutually_exclusive_group()
+    how.add_argument("--pick", action="store_true", help="cherry-pick them")
+    how.add_argument("--branch", metavar="NAME", help="only make this branch, your work tree untouched")
+    take.add_argument("--from", dest="source", metavar="BRANCH", help="another branch of the clone")
+    take.add_argument("--yes", action="store_true", help="do not ask")
+
+    step("sync", "Bring your new commits into the clone").add_argument(
+        "--merge", action="store_true", help="merge if the agent has commits of its own")
+
+    send = step("push", "Push the commits you were shown to a branch of their own, with your credentials")
+    send.add_argument("--remote", default="origin")
+    send.add_argument("--branch", metavar="NAME", help="default: dr-tako/<sandbox>")
+    send.add_argument("--pr", action="store_true", help="then open a pull request (with gh, else print where)")
+    send.add_argument("--yes", action="store_true", help="do not ask")
+
     config = command(commands, "config", "Change lab.json")
     actions = config.add_subparsers(dest="action", metavar="action", required=True)
     ask = command(actions, "ask", "Describe a change in plain language")
@@ -160,6 +195,8 @@ def dispatch(args):
             session.prune(args.yes)
         else:
             session.remove_named(args.names, args.discard)
+    elif name == "git":
+        git_command(args)
     elif name == "uninstall":
         session.uninstall(args.yes)
     elif name == "setup":
@@ -231,6 +268,73 @@ def dispatch(args):
         configure.ask(args.request, "claude" if args.claude else "local")
     else:
         configure.apply()
+
+def git_command(args):
+    folder = gitflow.repository(os.getcwd())
+    name = gitflow.choose(folder, args.sandbox)
+    with gitflow.opened(name):
+        if args.action == "status":
+            print(gitflow.status_text(gitflow.status(folder, name)))
+        elif args.action == "diff":
+            shown = gitflow.review(folder, name, "uncommitted" if args.uncommitted else "commits", args.source)
+            print(gitflow.review_text(shown))
+            if shown["diff"]:
+                print("\n" + shown["diff"])
+        elif args.action == "commit":
+            planned = gitflow.pending(folder, name)
+            if not planned:
+                print("Nothing to commit.")
+                return
+            print("\n".join(["To commit:", *gitflow.file_lines(planned["files"])]))
+            if planned["later"]:
+                print("The clone has changed since you looked: only what you saw is committed.")
+            if session.confirmed("Commit this?", args.yes):
+                made = gitflow.commit(folder, name, planned, args.message)
+                print(f"Committed {made[:10]} in the clone. Take it over with `dr-tako git apply`.")
+            else:
+                print("Nothing committed.")
+        elif args.action == "apply":
+            planned = gitflow.plan_apply(folder, name, args.source)
+            if not planned:
+                print("Your branch already has the agent's commits.")
+                return
+            print(gitflow.plan_text(planned))
+            kind = "branch" if args.branch else "pick" if args.pick else "merge"
+            question = {"branch": f"Make the branch {args.branch}?", "pick": "Cherry-pick these into your branch?",
+                        "merge": "Merge these into your branch?"}[kind]
+            if session.confirmed(question, args.yes):
+                gitflow.apply(folder, planned, kind, args.branch)
+                print(f"Done: {planned['commit'][:10]}.")
+            else:
+                print("Nothing changed.")
+        elif args.action == "sync":
+            count = gitflow.sync(folder, name, args.merge)
+            print(f"The clone got {count} of your commits." if count else "The clone already has your commits.")
+        elif args.action == "push":
+            planned = gitflow.plan_push(folder, name, args.remote, args.branch)
+            if not planned:
+                print(f"{args.remote} already has these commits.")
+                return
+            print(gitflow.push_text(planned))
+            question = "Push, and open a pull request with these as its description?" if args.pr else "Push?"
+            if session.confirmed(question, args.yes):
+                gitflow.push(folder, planned)
+                print(f"Pushed {planned['commit'][:10]} to {planned['branch']}.")
+                if args.pr:
+                    print(gitflow.pull_request(planned))
+            else:
+                print("Nothing pushed.")
+        elif args.action == "discard":
+            found = gitflow.status(folder, name)
+            if not found["files"]:
+                print("Nothing uncommitted.")
+                return
+            print("\n".join(["To throw away:", *(f"  {code} {path}" for code, path in found["files"])]))
+            if session.confirmed("Drop this from the clone?", args.yes):
+                ref = gitflow.discard(folder, name)
+                print(f"Dropped. A copy is kept: git show {ref}")
+            else:
+                print("Nothing changed.")
 
 def screen_available():
     """The TUI needs a terminal, and Textual, which is an optional dependency."""

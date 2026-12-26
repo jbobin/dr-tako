@@ -31,8 +31,10 @@ TASKS = {
     "rust": ("Rust project", "It changes the folder you choose, and can download Rust and its crates.", "rw"),
     "data": ("Analyse private data", "It reads the folder you choose and writes to ~/Dr-Tako/results. Local model "
              "only: nothing leaves this computer.", "ro"),
+    "copy": ("Work on a copy of my project", "It changes its own copy of your Git project. You read what it did, then "
+             "keep it or throw it away. It can read every file in the folder.", "clone"),
 }
-CHOSEN = ("look", "python", "rust", "data")  # tasks on a folder of yours
+CHOSEN = ("look", "copy", "python", "rust", "data")  # tasks on a folder of yours
 CODING = ("python", "rust")
 # The sandbox has neither Python, Cargo nor a C compiler. They come from Debian, and from Docker's repository of the
 # base image: without it, a compiler does not install.

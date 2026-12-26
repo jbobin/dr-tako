@@ -94,6 +94,12 @@ class Guided(LabCase):
         self.assertIn("Anthropic, over the internet", guided.plan("research", CLAUDE)["preview"])
         with self.assertRaisesRegex(ValueError, "existing folder"):
             guided.plan("look", LOCAL, "nowhere")
+        with self.assertRaisesRegex(ValueError, "Git repository"):
+            guided.plan("copy", LOCAL, mine)
+        (self.tmp / "mine" / ".git").mkdir()
+        planned = guided.plan("copy", LOCAL, mine)
+        self.assertEqual(planned["args"], ["run", "opencode", "--clone", "--no-grafana"])
+        self.assertIn(f"separate copy of {mine}", planned["preview"])
 
     def test_the_choice_goes_to_the_folders_settings_only(self):
         before = settings.PATH.read_text()
