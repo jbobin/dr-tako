@@ -366,3 +366,31 @@ def apply(folder, planned, how="merge", new_branch=None):
             raise ValueError(f"Not applied, your repository is as it was: {why}. To sort it out yourself: "
                              f"git {command} {' '.join(args)}")
     audit("apply", name, commit=sha, how=how, branch=new_branch)
+
+# --- sync -------------------------------------------------------------------
+
+def sync(folder, name, merge=False):
+    """Bring your branch's new commits into the clone. Returns how many came in. A fast-forward unless `merge`."""
+    if clone_git(name, folder, "status", "--porcelain").strip():
+        raise ValueError("The clone has uncommitted work: `dr-tako git commit` or `discard` it first.")
+    mine = git(folder, "rev-parse", "HEAD")
+    clone_git(name, folder, "fetch", "--quiet", "--no-tags", SOURCE, "HEAD")
+    if clone_git(name, folder, "rev-parse", "FETCH_HEAD") != mine:
+        raise ValueError("The sandbox does not see your newest commit. Stop it and try again.")
+    count = int(clone_git(name, folder, "rev-list", "--count", "HEAD..FETCH_HEAD"))
+    if not count:
+        return 0
+    if clone_git(name, folder, "merge", "--ff-only", "--quiet", "FETCH_HEAD", check=False).returncode:
+        if not merge:
+            raise ValueError("The clone and your branch have both moved on: `dr-tako git sync --merge` merges yours "
+                             "into the clone.")
+        who = [part for key in ("user.name", "user.email")
+               for part in ("-c", f"{key}={git(folder, 'config', key, check=False).stdout.strip() or 'dr-tako'}")]
+        done = inside(name, "git", "-C", folder, *who, "merge", "--no-edit", "--quiet", "FETCH_HEAD", check=False)
+        if done.returncode:
+            clone_git(name, folder, "merge", "--abort", check=False)
+            raise ValueError("Your commits conflict with the agent's: the clone is as it was. `dr-tako git apply` "
+                             "them on your side first, or ask the agent to merge.")
+    session.fetch_branches(folder, name)
+    audit("sync", name, commit=mine)
+    return count

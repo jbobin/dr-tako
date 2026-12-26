@@ -122,6 +122,9 @@ def parser():
     take.add_argument("--from", dest="source", metavar="BRANCH", help="another branch of the clone")
     take.add_argument("--yes", action="store_true", help="do not ask")
 
+    step("sync", "Bring your new commits into the clone").add_argument(
+        "--merge", action="store_true", help="merge if the agent has commits of its own")
+
     config = command(commands, "config", "Change lab.json")
     actions = config.add_subparsers(dest="action", metavar="action", required=True)
     ask = command(actions, "ask", "Describe a change in plain language")
@@ -298,6 +301,9 @@ def git_command(args):
                 print(f"Done: {planned['commit'][:10]}.")
             else:
                 print("Nothing changed.")
+        elif args.action == "sync":
+            count = gitflow.sync(folder, name, args.merge)
+            print(f"The clone got {count} of your commits." if count else "The clone already has your commits.")
         elif args.action == "discard":
             found = gitflow.status(folder, name)
             if not found["files"]:

@@ -6,6 +6,7 @@
 - `dr-tako git status` and `diff`: the commits and uncommitted work of a clone, seen from your computer.
 - `dr-tako git commit` and `discard` for the clone's uncommitted work.
 - `dr-tako git apply`: merge, cherry-pick or branch the reviewed commits, with Git hooks off.
+- `dr-tako git sync`: your new commits into a clone, which otherwise keeps those it started with.
 
 ### Fixed
 - A clone from a subfolder of a repository, a Git worktree or a submodule, which `sbx` rejects, is refused before anything is started.

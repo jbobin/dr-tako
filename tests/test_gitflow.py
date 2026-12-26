@@ -198,3 +198,27 @@ class Applying(CloneCase):
         self.commit(self.repo, "c.txt", "c\n", "mine")
         self.command("apply", "--pick", "--yes")
         self.assertEqual(self.git(self.repo, "log", "--format=%s", "-3").split("\n"), ["add b", "mine", "first"])
+
+class Syncing(CloneCase):
+    def test_fast_forward_merge_and_conflict(self):
+        self.assertIn("already has", self.command("sync"))
+        mine = self.commit(self.repo, "c.txt", "c\n", "mine")
+        self.assertIn("got 1", self.command("sync"))
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), mine)
+        self.commit(self.clone, "b.txt", "b\n", "agent")
+        self.commit(self.repo, "d.txt", "d\n", "more")
+        with self.assertRaisesRegex(ValueError, "--merge"):
+            gitflow.sync(self.folder, NAME)
+        self.assertEqual(gitflow.sync(self.folder, NAME, merge=True), 1)
+        self.assertTrue((self.clone / "d.txt").exists())
+        theirs = self.commit(self.clone, "a.txt", "agent\n", "clash")
+        self.commit(self.repo, "a.txt", "you\n", "clash too")
+        with self.assertRaisesRegex(ValueError, "conflict"):
+            gitflow.sync(self.folder, NAME, merge=True)
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), theirs)
+        self.assertEqual(self.git(self.clone, "status", "--porcelain"), "")
+
+    def test_uncommitted_work_is_not_merged_over(self):
+        self.write(self.clone, "a.txt", "wip\n")
+        with self.assertRaisesRegex(ValueError, "uncommitted"):
+            gitflow.sync(self.folder, NAME)
