@@ -36,6 +36,7 @@ settings, the lab validates them, and the person confirms each one. This file is
 | `host_services` | `["localhost:17434"]` or `[]` | Lets the agent use the local model service, or not. No other value. | none |
 | `block` | hosts: `host`, `host:port`, `*.domain` | Extra hosts to deny | narrows only |
 | `folders` | up to 8 strings `"/absolute/path:ro"`, `":rw"` or `":clone"` | Extra folders shared, at the same path. `:ro` read only. `:rw` read and write. `:clone` a private copy of a Git repository, first in the list, only one; the agent's commits come back at `dr-tako stop`. | `:rw` lets the agent change that folder; every folder is readable by the agent |
+| `skills` | null, or a folder | The person's folder of skills, copied into the sandbox at each start (claude, codex, opencode). Only they set it: never propose it; `dr-tako run --skills FOLDER` or editing lab.json does it. | The agent can read those files |
 | `image` | null, or an image name | A custom container image. It REPLACES the agent's image and must contain the agent. Almost never needed. | Runs that image's code |
 | `ports` | up to 8 integers, 1024-65535 | Sandbox ports published on the person's own computer (127.0.0.1) with the same number, to open a dev server the agent starts | Exposes that server to every program on the computer |
 | `servers` | null, or a list of tool server names | Which of `lab.json`'s tool servers the sandbox may use. null: all of them; `[]`: none. For data that must not leave, `[]`. | A tool can send out what the agent gives it |

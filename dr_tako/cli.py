@@ -43,6 +43,8 @@ def parser():
     folder.add_argument("--clone", action="store_true",
                         help="the agent works on a private clone of this Git repository; commits come back at `stop`")
     folder.add_argument("--no-folder", action="store_true", help="do not share the current folder")
+    run.add_argument("--skills", metavar="FOLDER",
+                     help="copy the skills in this folder into the sandbox (claude, codex, opencode)")
     run.add_argument("--plan", help=argparse.SUPPRESS)  # from the guided mode: what was confirmed there
     run.add_argument("--no-terminals", action="store_true", help="do not open the agent window")
     run.add_argument("--no-browser", action="store_true", help="do not open Grafana")
@@ -217,7 +219,8 @@ def dispatch(args):
                       monitoring=not args.no_grafana,
                       share=None if args.no_folder else "clone" if args.clone else "ro" if args.ro
                       else "rw" if args.rw else "default",
-                      extra=plan and plan["values"], expect=plan and plan["expect"])
+                      extra=plan and plan["values"], expect=plan and plan["expect"],
+                      skills=args.skills and os.path.abspath(os.path.expanduser(args.skills)))
         if plan:  # only now that it has started
             try:
                 guided.save(plan["folder"], args.agent, plan["values"])

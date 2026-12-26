@@ -34,9 +34,9 @@ BUILTIN_TOOLS = ("request_status",)  # every other tool comes from a server in l
 POLICY_VERSION = 2
 MODES = ("allow", "approval", "deny")
 SANDBOX_FIELDS = ("engine", "model", "cpus", "memory_mb", "context_tokens", "egress", "host_services", "kit_hosts",
-                  "block", "folders", "image", "ports", "servers")
+                  "block", "folders", "image", "ports", "servers", "skills")
 # Fields added later: a file without them means these values, and they are left out of the file when they are these.
-OPTIONAL_FIELDS = {"image": None, "ports": [], "servers": None}  # servers None: every tool server
+OPTIONAL_FIELDS = {"image": None, "ports": [], "servers": None, "skills": None}  # servers None: every tool server
 # A gateway tool is "<server>__<tool>". Server names have no "_", so the split is unambiguous.
 SERVER_NAME = r"[a-z0-9][a-z0-9-]{0,23}"
 EXTERNAL_TOOL = SERVER_NAME + r"__[A-Za-z0-9_-]{1,64}"
@@ -241,6 +241,10 @@ def validate_sandbox(agent, box, servers):
     if listed is not None and not (isinstance(listed, list) and len(listed) <= 16
                                    and all(isinstance(n, str) and re.fullmatch(SERVER_NAME, n) for n in listed)):
         raise ValueError(f"{where}.servers must be null (every tool server) or a list of server names.")
+    folder = box["skills"]
+    if folder is not None and not (isinstance(folder, str) and len(folder) <= 1024 and folder.isprintable()
+                                   and folder.startswith(("/", "~/"))):
+        raise ValueError(f'{where}.skills must be null or the folder that holds your skills, such as "~/my-skills".')
     image = box["image"]
     if image is not None and not (isinstance(image, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}", image)):
         raise ValueError(f"{where}.image must be null or an image reference such as myteam/tools:1.")
@@ -496,7 +500,7 @@ def leaves(document, prefix=""):
 
 def sensitive(path):
     """Settings that change what an agent can reach or do."""
-    return path.startswith(("policy.", "servers.", "gateway")) or path.endswith((".egress", ".folders", ".block", ".kit_hosts", ".host_services", ".image", ".ports", ".servers"))
+    return path.startswith(("policy.", "servers.", "gateway")) or path.endswith((".egress", ".folders", ".block", ".kit_hosts", ".host_services", ".image", ".ports", ".servers", ".skills"))
 
 def leaves_computer(path, value):
     """Would this value of an engine or a model send what the agent reads to someone else?"""

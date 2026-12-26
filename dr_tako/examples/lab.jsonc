@@ -33,6 +33,9 @@
     // Extra folders to share, up to 8: "/full/path:ro" (read only), ":rw" (read and write) or ":clone" (a private
     // Git copy). The folder you run from is shared without listing it. Example: ["/Users/you/data:ro"]
     "folders": [],
+    // A folder of your skills (each in its own subfolder, with a SKILL.md), copied into the sandbox at each start, for
+    // claude, codex and opencode. The agent can read them all. null: none. Example: "~/my-skills"
+    "skills": null,
     // Your own container image, which must contain the agent. null: the agent's usual image.
     "image": null,
     // Ports of the sandbox to publish on 127.0.0.1, 1024 to 65535. Example: [3000]

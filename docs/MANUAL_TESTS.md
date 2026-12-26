@@ -105,6 +105,9 @@ In the agent (or `shell`) of a running sandbox:
 | F17 | `dr-tako git push --pr` on a repository on GitHub (with and without `gh`) | Branch `dr-tako/<sandbox>` is pushed; a pull request opens, or its address is printed | |
 | F18 | Full screen: `c`. Guided: task *Work on a copy of my project*, then **Review the changes in its copy** | The same steps; **Keep** merges, **Throw away** empties the copy | |
 
+| F19 | `dr-tako run claude --skills ~/my-skills`, then the same with `codex` and `opencode`; sign in and ask each to list its skills and use one | The skills are listed and used | |
+| F20 | Remove one skill from the folder; `dr-tako stop`; run again | It is gone from the sandbox; the sandbox is reused | |
+
 ## G. Own image and published ports (P2)
 | ID | Steps | Expect | Result |
 |---|---|---|---|

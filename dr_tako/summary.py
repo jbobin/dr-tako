@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import urllib.parse
 
+from dr_tako import skills
 from dr_tako import lab
 from dr_tako import settings
 
@@ -60,6 +61,9 @@ def rows(box, agent, document, grants=(), project=None, kit=(), network=None):
             add("Folder", f"{FILES[access]} (added)", path, f"added:{number}")
     if not any(row[1] == "Folder" for row in found):
         add("Folder", "none", "none of your files", "set:none")
+    if box.get("skills") and agent in skills.DESTINATIONS:
+        for skill in skills.names(box["skills"]) or [f"none found in {box['skills']}"]:
+            add("Skill", "given a copy of", skill)
     add("Your text", "is sent to", destination(box, document) or "nobody: the model runs on this computer")
     for site in box["egress"]:
         add("Website", "open (settings)", site)
