@@ -324,6 +324,8 @@ agent gets no new tool or credential. Add `--sandbox <name>` if several sandboxe
 | `dr-tako git status` | the agent's commits that are not in your branch, its uncommitted files, how far it is behind you |
 | `dr-tako git diff` | those commits, as one diff; `--from BRANCH` for another of its branches |
 | `dr-tako git diff --uncommitted` | what it has not committed, without touching its branch |
+| `dr-tako git commit -m "..."` | commits that uncommitted work in the clone, with your name: exactly what `diff --uncommitted` showed |
+| `dr-tako git discard` | drops it from the clone; a copy stays under `refs/dr-tako/` in your repository |
 
 Files that can run code later (hooks, CI workflows, `Makefile`, `package.json` and the like) are marked. Control
 characters in what the agent wrote are shown, not obeyed.

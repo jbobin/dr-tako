@@ -242,3 +242,57 @@ def review_text(shown):
     if any(why for _, _, why in shown["files"]):
         lines.append("Read the marked files with care: they can run code on your computer later.")
     return "\n".join(lines)
+
+# --- commit and discard -----------------------------------------------------
+
+def audit(action, name, **detail):
+    lab.runtime_event(f"git_{action}", {"session": name, **detail})
+
+def pending(folder, name):
+    """What `commit` would commit: the snapshot you were shown, if the clone's branch is still where it was then,
+    else a new one. Returns None if there is nothing. Call it inside `opened`, like `commit`."""
+    head, _ = fetch(folder, name)
+    seen, now = record_of(name).get("snapshot"), snapshot(folder, name)
+    if not (seen and git(folder, "rev-parse", "-q", "--verify", f"{seen}^", check=False).stdout.strip() == head):
+        seen = now
+    if tree(folder, seen) == tree(folder, head):
+        return None
+    return {"head": head, "snapshot": seen, "files": changes(folder, head, seen),
+            "later": tree(folder, seen) != tree(folder, now)}
+
+def commit(folder, name, planned, message):
+    """Commit that snapshot in the clone. The commit is made here, with your name, and the clone takes it from your
+    repository: the sandbox has no say in what it contains."""
+    if not message.strip():
+        raise ValueError("Give a commit message.")
+    head = planned["head"]
+    made = git(folder, "commit-tree", tree(folder, planned["snapshot"]), "-p", head, "-m", message)
+    ref = f"refs/dr-tako/{name}/commit"
+    git(folder, "update-ref", ref, made)
+    clone_git(name, folder, "fetch", "--quiet", "--no-tags", SOURCE, ref)
+    if clone_git(name, folder, "update-ref", "HEAD", made, head, check=False).returncode:
+        raise ValueError("The agent committed in the meantime: nothing was committed. Look again.")
+    clone_git(name, folder, "reset", "--quiet")  # the index only: files changed since stay changed
+    session.fetch_branches(folder, name)
+    if record_of(name).get("commits") == head:
+        remember(name, commits=made)
+    audit("commit", name, commit=made)
+    return made
+
+def keep_copy(folder, name, commit_id):
+    """A ref of yours to what is about to be thrown away. Returns its name."""
+    ref = f"refs/dr-tako/{name}/discarded/{time.strftime('%Y%m%d-%H%M%S')}-{commit_id[:8]}"
+    git(folder, "update-ref", ref, commit_id)
+    return ref
+
+def discard(folder, name):
+    """Drop the clone's uncommitted work, after keeping a copy of it. Returns the copy's ref, or None."""
+    head, _ = fetch(folder, name)
+    work = snapshot(folder, name)
+    if tree(folder, work) == tree(folder, head):
+        return None
+    ref = keep_copy(folder, name, work)
+    clone_git(name, folder, "reset", "--quiet", "--hard")
+    clone_git(name, folder, "clean", "--quiet", "-fd")  # not -x: what Git ignores stays
+    audit("discard", name, kept=ref)
+    return ref

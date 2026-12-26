@@ -109,6 +109,11 @@ def parser():
     look = step("diff", "Show the agent's commits, or its uncommitted work")
     look.add_argument("--uncommitted", action="store_true", help="what it has not committed")
     look.add_argument("--from", dest="source", metavar="BRANCH", help="another branch of the clone")
+    save = step("commit", "Commit the agent's uncommitted work in its clone, with your name")
+    save.add_argument("-m", "--message", required=True)
+    save.add_argument("--yes", action="store_true", help="do not ask")
+    step("discard", "Drop the agent's uncommitted work; a copy stays in your repository").add_argument(
+        "--yes", action="store_true", help="do not ask")
 
     config = command(commands, "config", "Change lab.json")
     actions = config.add_subparsers(dest="action", metavar="action", required=True)
@@ -259,6 +264,30 @@ def git_command(args):
             print(gitflow.review_text(shown))
             if shown["diff"]:
                 print("\n" + shown["diff"])
+        elif args.action == "commit":
+            planned = gitflow.pending(folder, name)
+            if not planned:
+                print("Nothing to commit.")
+                return
+            print("\n".join(["To commit:", *gitflow.file_lines(planned["files"])]))
+            if planned["later"]:
+                print("The clone has changed since you looked: only what you saw is committed.")
+            if session.confirmed("Commit this?", args.yes):
+                made = gitflow.commit(folder, name, planned, args.message)
+                print(f"Committed {made[:10]} in the clone. Take it over with `dr-tako git apply`.")
+            else:
+                print("Nothing committed.")
+        elif args.action == "discard":
+            found = gitflow.status(folder, name)
+            if not found["files"]:
+                print("Nothing uncommitted.")
+                return
+            print("\n".join(["To throw away:", *(f"  {code} {path}" for code, path in found["files"])]))
+            if session.confirmed("Drop this from the clone?", args.yes):
+                ref = gitflow.discard(folder, name)
+                print(f"Dropped. A copy is kept: git show {ref}")
+            else:
+                print("Nothing changed.")
 
 def screen_available():
     """The TUI needs a terminal, and Textual, which is an optional dependency."""

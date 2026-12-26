@@ -4,6 +4,7 @@
 
 ### Added
 - `dr-tako git status` and `diff`: the commits and uncommitted work of a clone, seen from your computer.
+- `dr-tako git commit` and `discard` for the clone's uncommitted work.
 
 ### Fixed
 - A clone from a subfolder of a repository, a Git worktree or a submodule, which `sbx` rejects, is refused before anything is started.

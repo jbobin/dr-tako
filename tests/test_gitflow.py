@@ -121,3 +121,33 @@ class Looking(CloneCase):
     def test_another_repository_has_no_clone(self):
         with self.assertRaisesRegex(ValueError, "No sandbox"):
             gitflow.choose(str(self.clone))
+
+class Committing(CloneCase):
+    def test_commit_takes_exactly_what_was_shown(self):
+        self.write(self.clone, "b.txt", "seen\n")
+        self.command("diff", "--uncommitted")
+        self.write(self.clone, "b.txt", "written after you looked\n")
+        self.write(self.clone, "c.txt", "also later\n")
+        self.assertIn("changed since you looked", self.command("commit", "-m", "take it", "--yes"))
+        self.assertEqual(self.git(self.clone, "show", "HEAD:b.txt"), "seen")
+        self.assertEqual(self.git(self.clone, "log", "-1", "--format=%an %s"), "You take it")
+        self.assertEqual((self.clone / "b.txt").read_text(), "written after you looked\n")
+        self.assertIn("c.txt", self.git(self.clone, "status", "--porcelain"))
+        self.assertIn("take it", self.git(self.repo, "log", "-1", "--format=%s", f"refs/sandboxes/{NAME}/main"))
+
+    def test_a_commit_of_the_agent_in_between_stops_yours(self):
+        self.write(self.clone, "b.txt", "x\n")
+        planned = gitflow.pending(self.folder, NAME)
+        theirs = self.commit(self.clone, "d.txt", "d\n", "agent")
+        with self.assertRaisesRegex(ValueError, "in the meantime"):
+            gitflow.commit(self.folder, NAME, planned, "mine")
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), theirs)
+
+    def test_discard_keeps_a_copy(self):
+        self.write(self.clone, "a.txt", "changed\n")
+        self.write(self.clone, "new.txt", "n\n")
+        out = self.command("discard", "--yes")
+        self.assertEqual(self.git(self.clone, "status", "--porcelain"), "")
+        ref = out.split("git show ")[1].strip()
+        self.assertEqual(self.git(self.repo, "show", f"{ref}:new.txt"), "n")
+        self.assertIn("Nothing uncommitted", self.command("discard", "--yes"))
