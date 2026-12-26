@@ -5,6 +5,7 @@ import importlib.util
 import io
 import os
 import subprocess
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -340,6 +341,43 @@ class Screen(CloneCase):
         self.drive(steps)
         self.assertEqual((self.repo / "b.txt").read_text(), "from the agent\n")
         self.assertIn("add b", self.git(self.repo, "log", "--format=%s"))
+
+    def test_the_result_is_shown_even_if_the_window_was_closed(self):
+        self.commit(self.clone, "b.txt", "two\n", "add b")
+
+        async def steps(app, pilot):
+            for screen in (tui_git.Changes(self.folder), tui_git.Keep(NAME, self.folder)):
+                app.push_screen(screen)
+                for _ in range(200):  # its first look at the clone
+                    await pilot.pause(0.05)
+                    if screen.is_attached and not screen.busy:
+                        break
+                for fails in (True, False):
+                    said, seen, go = [], [], threading.Event()
+
+                    def action(folder, name):
+                        go.wait(10)
+                        if fails:
+                            raise ValueError("not merged")
+
+                    with patch.object(app, "say", lambda text, severity="information": said.append((text, severity))):
+                        screen.work(action, seen.append, lambda _: "merged")
+                        if screen.is_attached:
+                            screen.dismiss(None)
+                            await pilot.pause()
+                        self.assertFalse(screen.is_attached)
+                        go.set()
+                        for _ in range(200):
+                            await pilot.pause(0.05)
+                            if not screen.busy:
+                                break
+                    self.assertEqual(said, [("not merged", "error") if fails else ("merged", "information")])
+                    self.assertEqual(seen, [])
+        self.drive(steps)
+
+    def test_a_cut_diff_says_so(self):
+        self.assertEqual(tui_git.cut("short"), "short")
+        self.assertIn("cut here", tui_git.cut("x" * (tui_git.SHOWN + 1)))
 
 class Guided(CloneCase):
     def everything(self):

@@ -375,7 +375,7 @@ and `sbx policy allow network`. Open the agent first: a folder can only be added
 
 ## 7. Gateway servers
 
-The gateway puts any stdio MCP server under the lab's policy, approval and audit. A server whose code is in a folder an agent can see is refused, before it is run to list its tools.
+The gateway puts any stdio MCP server under the lab's policy, approval and audit. A server whose code is in a folder an agent can see is refused, before it is run to list its tools. The lab finds the folders written in the server's command, also inside an option, a shell line or a Docker volume; not those that a script or a configuration file names.
 
 > **Gateway servers run on your computer with your permissions, outside the sandbox.** An allowed or approved tool can do whatever that server can. Add only servers you trust.
 

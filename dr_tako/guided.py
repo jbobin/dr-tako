@@ -314,15 +314,25 @@ def switch(manifest, document):
            *(["--skills", skills] if skills else [])]
     return share, ["stop", "--session", manifest["id"]], run
 
+QUOTED = 300  # characters of an agent's text in a question; more would push the rest out of view
+
+def quoted(value):
+    """What an agent wrote, on one line and in quotes: it cannot pass for the lab's own words, nor hide its end."""
+    text = json.dumps(value, ensure_ascii=False)
+    if len(text) <= QUOTED:
+        return f"  {text}"
+    return (f"  {text[:QUOTED]}…\n\nWARNING: only the first {QUOTED} of {len(text)} characters are shown. Read them all "
+            "under Technical details before you allow it.")
+
 def describe_request(row):
-    """A waiting request in plain words. Fixed sentences only; the arguments are shown as they are."""
+    """A waiting request in plain words. Fixed sentences first, then what the agent wrote."""
     server, _, tool = row["tool"].partition("__")
     args = row["args"] if isinstance(row["args"], dict) else {}
     if row["tool"] == "openalex__search_works":
-        return (f"Your assistant wants to search OpenAlex for papers about:\n\n  {args.get('query', '')}\n\n"
-                "These words will be sent to OpenAlex.")
+        return ("Your assistant wants to search OpenAlex for papers. These words will be sent to OpenAlex:\n\n"
+                + quoted(args.get("query", "")))
     if row["tool"] == "openalex__get_work":
-        return (f"Your assistant wants to look up one paper on OpenAlex:\n\n  {args.get('id', '')}\n\n"
-                "This identifier will be sent to OpenAlex.")
+        return ("Your assistant wants to look up one paper. This identifier will be sent to OpenAlex:\n\n"
+                + quoted(args.get("id", "")))
     return (f"Your assistant wants to use the tool “{tool or server}” of “{server}”.\n\n"
             "What it sends is under Technical details.")

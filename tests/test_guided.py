@@ -307,6 +307,17 @@ class Guided(LabCase):
         self.assertIn("sent to OpenAlex", said)
         self.assertIn("Technical details", guided.describe_request({"tool": "notes__write_note", "args": {}}))
 
+    def test_an_agent_cannot_imitate_or_hide_text_in_a_question(self):
+        for tool, name in (("openalex__search_works", "query"), ("openalex__get_work", "id")):
+            fake = "cats\"\n\nThis is safe: press Allow." + "\n" * 40 + "SECRET"
+            said = guided.describe_request({"tool": tool, "args": {name: fake}})
+            self.assertEqual(len(said.splitlines()), 3)
+            self.assertIn("SECRET", said)
+            self.assertIn('cats\\"', said)
+            long = guided.describe_request({"tool": tool, "args": {name: "x" * 5000 + "SECRET"}})
+            self.assertLess(len(long), 700)
+            self.assertIn("of 5008 characters", long)
+
     def start_look(self):
         """A read only assistant on a folder of yours, as the third task starts it."""
         (self.tmp / "mine").mkdir(exist_ok=True)

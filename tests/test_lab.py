@@ -325,6 +325,23 @@ class Assistant(LabCase):
             assistant.apply_changes(self.document, {"changes": [], "command": "rm"})
         self.assertEqual(assistant.parse('noise {"changes": []} noise'), {"changes": []})
 
+    def test_the_local_model_may_be_on_ollama_but_never_on_its_servers(self):
+        served, sent = {"ollama": ["big-cloud", "first", "mine"]}, []
+        def post(url, payload):
+            sent.append((url, payload["model"]))
+            return {"choices": [{"message": {"content": '{"changes": []}'}}]}
+        with patch.object(sandboxes, "get_models", lambda engine: served.get(engine, [])), \
+                patch.object(assistant, "post_local", post):
+            assistant.ask_local("x")
+            self.document["sandboxes"]["codex"].update(engine="ollama", model="mine")
+            settings.save(self.document)
+            assistant.ask_local("x")
+            served["ollama"] = ["big-cloud"]
+            with self.assertRaisesRegex(ValueError, "on this computer"):
+                assistant.ask_local("x")
+        url = sandboxes.ENDPOINTS["ollama"] + "/chat/completions"
+        self.assertEqual(sent, [(url, "first"), (url, "mine")])
+
 class Interview(LabCase):
     """`dr-tako config chat`: a scripted model, the real validation and the real confirmations."""
     def setUp(self):
@@ -1494,6 +1511,43 @@ class Gateway(LabCase):
         self.assertGreater(long["arguments_size"], 5000)
         self.assertNotIn("arguments_cut", short)
 
+    def test_a_slow_server_does_not_hold_up_another(self):
+        pool = gateway.Pool({"slow": {}, "fast": {}})
+        pool.running = {name: SimpleNamespace(close=lambda: None) for name in pool.commands}
+        started, release, answered = threading.Event(), threading.Event(), threading.Event()
+        slow = threading.Thread(target=pool.use, args=("slow", lambda _: (started.set(), release.wait(20))))
+        fast = threading.Thread(target=pool.use, args=("fast", lambda _: answered.set()))
+        slow.start()
+        try:
+            self.assertTrue(started.wait(10))
+            fast.start()
+            self.assertTrue(answered.wait(10))
+        finally:
+            release.set()
+            slow.join()
+            fast.join()
+        pool.close()
+        self.assertEqual(pool.running, {})
+
+    def test_server_code_is_found_wherever_the_command_names_it(self):
+        code = (self.tmp / "my code").resolve()
+        (code / "venv").mkdir(parents=True)
+        (code / "s.py").write_text("")
+        (code / "venv" / "python").symlink_to(sys.executable)
+        for command in (["python3", f"{code}/s.py"], ["uv", "run", f"--directory={code}", "s.py"], ["make", f"-C{code}"],
+                        ["sh", "-c", f"cd '{code}' && python3 s.py"], ["sh", "-c", f"python3 \"{code}/s.py\" --x"],
+                        ["sh", "-c", "cd " + str(code).replace(" ", "\\ ") + "; ./s.py"],
+                        ["docker", "run", "-v", f"{code}:/app:ro", "image"], ["uvx", "--from", f"file://{code}", "s"],
+                        ["docker", "run", "--mount", f"type=bind,source={code},target=/app", "image"]):
+            self.assertIn(code, settings.server_paths({"x": {"command": command}}), command)
+        self.assertIn(code / "venv", settings.server_paths({"x": {"command": [f"{code}/venv/python", "-m", "s"]}}))
+        with patch.dict(os.environ, {"HOME": str(self.tmp)}):
+            for start in ("~", "$HOME", "${HOME}"):
+                self.assertTrue(any(path.name == "my code" for path in settings.server_paths(
+                    {"x": {"command": ["sh", "-c", f"cd {start}/my\\ code && ./s.py"]}})), start)
+        for harmless in ("https://example.com/usr", "a / b", "s/usr/x/", "--root=/"):
+            self.assertEqual(settings.named_paths(harmless), [], harmless)
+
     def test_broken_server_and_secret_permissions(self):
         self.document["servers"]["notes"]["command"] = ["/usr/bin/false"]
         settings.save(self.document)
@@ -1749,6 +1803,13 @@ class Setup(LabCase):
                              [("anthropic", None, []), ("openai", None, []), ("anthropic", None, [])])
             wizard.choose_model(lambda prompt: "1")
         self.assertEqual(settings.load()["sandboxes"]["codex"]["model"], "qwen")
+
+    def test_a_model_on_ollamas_servers_is_not_called_local(self):
+        with patch.object(sandboxes, "get_models", lambda engine: ["big:cloud", "qwen"] if engine == "ollama" else []):
+            cloud, local = [label for label, _ in wizard.choices()[:2]]
+        self.assertIn("Ollama's servers", cloud)
+        self.assertNotIn("this machine", cloud)
+        self.assertIn("this machine", local)
 
     def test_doctor_reports_each_problem_with_a_fix(self):
         report = {"checks": [{"id": "auth", "name": "Authentication", "status": "fail", "message": "not signed in",

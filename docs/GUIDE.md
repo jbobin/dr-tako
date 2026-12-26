@@ -579,7 +579,7 @@ shows what each gives and risks, and **Add to my settings** merges it into the e
 - **A conversation:** it asks what you want, one question at a time, then proposes changes. Each change that widens
   access is confirmed on its own.
   ```sh
-  dr-tako config chat              # lab.json, with your local model
+  dr-tako config chat              # lab.json, with your local model (llama.cpp or Ollama)
   dr-tako config chat --project    # this folder's settings
   dr-tako config chat --claude     # Claude does the talking
   ```

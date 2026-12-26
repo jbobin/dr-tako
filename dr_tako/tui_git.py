@@ -10,6 +10,9 @@ from dr_tako.tui_widgets import Choice, Dialog, clean
 
 SHOWN = 200_000  # characters of a diff; more would stall the screen
 
+def cut(diff):
+    return diff[:SHOWN] + ("\n… cut here: see `dr-tako git diff`." if len(diff) > SHOWN else "")
+
 class Keep(Dialog):
     """For newcomers: what the assistant changed in its copy, then keep it or throw it away."""
     BINDINGS = [Binding("escape", "dismiss(None)", "Close")]
@@ -33,7 +36,9 @@ class Keep(Dialog):
     def on_mount(self):
         self.look()
 
-    def work(self, action, done):
+    def work(self, action, done, said=None):
+        """`action(folder, name)`, then `done(result)` if the dialog is still open. A failure, and the text
+        `said(result)`, are shown even if it was closed meanwhile."""
         self.busy = True
         for button in self.query("#keep, #throw"):
             button.disabled = True
@@ -48,13 +53,12 @@ class Keep(Dialog):
         def finish(answer):
             self.busy = False
             result, error = answer
-            if not self.is_attached:
-                return
             if error:
                 self.app.say(error, "error")
-                self.enable()
-            else:
-                done(result)
+            elif said:
+                self.app.say(said(result))
+            if self.is_attached:
+                self.enable() if error else done(result)
         self.app.in_background(run, finish)
 
     def enable(self):
@@ -81,7 +85,7 @@ class Keep(Dialog):
             lines += ["", "Your own files are as before until you press Keep."]
             text = "\n".join(lines)
             if self.details:
-                text += "\n\n" + shown["diff"][:SHOWN]
+                text += "\n\n" + cut(shown["diff"])
         self.query_one("#changes", Static).update(text)
         self.query_one("#details", Button).label = "Hide details" if self.details else "Show details"
 
@@ -97,17 +101,12 @@ class Keep(Dialog):
             self.app.push_screen(Choice(f"Put these changes into {self.folder}?", ("keep", "Keep them")),
                                  lambda yes: yes and self.work(
                                      lambda folder, name: gitflow.keep(folder, name, self.shown),
-                                     self.then("The changes are now in your project.")))
+                                     lambda _: self.look(), lambda _: "The changes are now in your project."))
         elif ident == "throw" and not self.busy:
             self.app.push_screen(Choice("Throw these changes away? Your project is not touched.\nA copy is kept in "
                                         "its Git history, under refs/dr-tako/.", ("throw", "Throw away")),
-                                 lambda yes: yes and self.work(gitflow.throw_away, self.then("Thrown away.")))
-
-    def then(self, said):
-        def done(_):
-            self.app.say(said)
-            self.look()
-        return done
+                                 lambda yes: yes and self.work(gitflow.throw_away, lambda _: self.look(),
+                                                          lambda _: "Thrown away."))
 
 class Changes(Dialog):
     BINDINGS = [Binding("escape", "dismiss(None)", "Close")]
@@ -144,8 +143,9 @@ class Changes(Dialog):
             self.current = chosen
             self.show()
 
-    def work(self, action, done):
-        """One operation at a time, with the sandbox running: `action(folder, name)`, then `done(result)`."""
+    def work(self, action, done, said=None):
+        """One operation at a time, with the sandbox running: `action(folder, name)`, then `done(result)` if the dialog
+        is still open. A failure, and the text `said(result)`, are shown even if it was closed meanwhile."""
         if self.busy:
             self.app.say("Still working on the last one.", "warning")
             return
@@ -162,11 +162,12 @@ class Changes(Dialog):
         def finish(answer):
             self.busy = False
             result, error = answer
-            if not self.is_attached:
-                return
             if error:
                 self.app.say(error, "error")
-            else:
+                return
+            if said:
+                self.app.say(said(result))
+            if self.is_attached:
                 done(result)
         self.app.in_background(run, finish)
 
@@ -177,19 +178,16 @@ class Changes(Dialog):
             text = gitflow.status_text(gitflow.status(folder, name))
             shown = gitflow.review(folder, name, part)
             heading = "Uncommitted work" if self.uncommitted else "Commits not in your branch"
-            return f"{text}\n\n== {heading} ==\n{gitflow.review_text(shown)}\n\n{shown['diff'][:SHOWN]}" + (
-                "\n… cut here: see `dr-tako git diff`." if len(shown["diff"]) > SHOWN else "")
+            return f"{text}\n\n== {heading} ==\n{gitflow.review_text(shown)}\n\n{cut(shown['diff'])}"
 
         def shown(text):
             self.query_one("#changes", Static).update(text)
         self.query_one("#view", Button).label = "Commits" if self.uncommitted else "Uncommitted"
         self.work(look, shown)
 
-    def then_show(self, message):
-        def done(result):
-            self.app.say(message(result))
-            self.show()
-        return done
+    def change(self, action, said):
+        """An operation that changes something: say what came of it, and show the clone again."""
+        self.work(action, lambda _: self.show(), said)
 
     def ask(self, question, answers, chosen):
         self.app.push_screen(Choice(question, *answers), lambda answer: answer and chosen(answer))
@@ -219,8 +217,8 @@ class Changes(Dialog):
             later = "\nThe clone has changed since you looked: only what you saw is committed." if planned["later"] else ""
             self.ask("\n".join(["Commit this in the clone?", *gitflow.file_lines(planned["files"])]) + later,
                      [("commit", "Commit")],
-                     lambda _: self.work(lambda folder, name: gitflow.commit(folder, name, planned, message),
-                                         self.then_show(lambda made: f"Committed {made[:10]} in the clone.")))
+                     lambda _: self.change(lambda folder, name: gitflow.commit(folder, name, planned, message),
+                                           lambda made: f"Committed {made[:10]} in the clone."))
         self.work(gitflow.pending, confirm)
 
     def do_discard(self):
@@ -231,13 +229,13 @@ class Changes(Dialog):
             listed = [f"  {code} {path}" for code, path in found["files"]]
             self.ask("\n".join(["Drop this from the clone? A copy stays in your repository.", *listed]),
                      [("discard", "Discard")],
-                     lambda _: self.work(gitflow.discard, self.then_show(lambda ref: f"Dropped. Copy: {ref}")))
+                     lambda _: self.change(gitflow.discard, lambda ref: f"Dropped. Copy: {ref}"))
         self.work(gitflow.status, confirm)
 
     def do_sync(self):
         def chosen(how):
-            self.work(lambda folder, name: gitflow.sync(folder, name, how == "merge"),
-                      self.then_show(lambda count: f"The clone got {count} of your commits."))
+            self.change(lambda folder, name: gitflow.sync(folder, name, how == "merge"),
+                        lambda count: f"The clone got {count} of your commits.")
         self.ask("Bring your new commits into the clone?",
                  [("forward", "Fast-forward"), ("merge", "Merge if needed")], chosen)
 
@@ -249,8 +247,8 @@ class Changes(Dialog):
             branch = f"dr-tako/{planned['name']}"
 
             def chosen(how):
-                self.work(lambda folder, name: gitflow.apply(folder, planned, how, branch),
-                          self.then_show(lambda _: f"Done: {planned['commit'][:10]}."))
+                self.change(lambda folder, name: gitflow.apply(folder, planned, how, branch),
+                            lambda _: f"Done: {planned['commit'][:10]}.")
             self.ask(gitflow.plan_text(planned) + f"\n\n“Make a branch” makes {branch} and leaves your files alone.",
                      [("merge", "Merge"), ("pick", "Cherry-pick"), ("branch", "Make a branch")], chosen)
         self.work(gitflow.plan_apply, confirm)
@@ -265,6 +263,6 @@ class Changes(Dialog):
                 def send(folder, name):
                     gitflow.push(folder, planned)
                     return gitflow.pull_request(planned) if how == "pr" else f"Pushed to {planned['branch']}."
-                self.work(send, self.then_show(lambda said: said))
+                self.change(send, lambda said: said)
             self.ask(gitflow.push_text(planned), [("push", "Push"), ("pr", "Push and open a PR")], chosen)
         self.work(gitflow.plan_push, confirm)
