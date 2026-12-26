@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added
+- `dr-tako git status` and `diff`: the commits and uncommitted work of a clone, seen from your computer.
+
 ### Fixed
 - A clone from a subfolder of a repository, a Git worktree or a submodule, which `sbx` rejects, is refused before anything is started.
 - `stop` says that uncommitted work is not fetched when a clone has no new commits.

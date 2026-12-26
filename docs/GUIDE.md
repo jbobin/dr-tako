@@ -314,6 +314,20 @@ git log --oneline HEAD..refs/sandboxes/<sandbox>/main     # printed by stop; rev
 - To clone by default, put `"folders": ["/path/to/project:clone"]` in the project file. The clone must be the first
   folder, and only one is allowed.
 
+### Review and take over the agent's work
+
+`dr-tako git`, run in your repository, works with a clone while its session runs or after it. You drive each step; the
+agent gets no new tool or credential. Add `--sandbox <name>` if several sandboxes have a clone of the repository.
+
+| Command | Does |
+|---|---|
+| `dr-tako git status` | the agent's commits that are not in your branch, its uncommitted files, how far it is behind you |
+| `dr-tako git diff` | those commits, as one diff; `--from BRANCH` for another of its branches |
+| `dr-tako git diff --uncommitted` | what it has not committed, without touching its branch |
+
+Files that can run code later (hooks, CI workflows, `Makefile`, `package.json` and the like) are marked. Control
+characters in what the agent wrote are shown, not obeyed.
+
 ## Network
 
 A sandbox starts with the network closed: the agent reaches its model and the lab's tools, nothing else. Whatever you

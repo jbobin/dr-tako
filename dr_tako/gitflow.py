@@ -1,0 +1,244 @@
+"""The git work around a clone: review, commit, apply, discard, sync and push. You drive each step from your computer;
+the agent gets nothing new.
+
+The clone is the agent's, so whatever comes out of it is untrusted. It is reviewed on your computer, from fetched
+objects, and what is applied or pushed is the commit that was shown, by its id."""
+import contextlib
+import os
+from pathlib import Path
+import subprocess
+import time
+
+from dr_tako import lab
+from dr_tako import paths
+from dr_tako import sandboxes
+from dr_tako import session
+
+SOURCE = "/run/sandbox/source"  # your repository, read only, as the sandbox sees it
+# Files whose content some program may run later, without being asked.
+RUNS_CODE = ("Makefile", "GNUmakefile", "package.json", ".envrc", ".gitattributes", ".gitmodules", ".lfsconfig",
+             "setup.py", "conftest.py", "pyproject.toml", "build.rs", ".pre-commit-config.yaml", ".gitlab-ci.yml")
+RUNS_CODE_FOLDERS = (".github", ".githooks", ".husky", "hooks", ".vscode", ".claude", ".devcontainer")
+# A snapshot of the clone's work tree as a commit on top of HEAD, without touching its branch or index.
+SNAPSHOT = """set -e
+cd "$1"
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+export GIT_INDEX_FILE="$d/index"
+git read-tree HEAD
+git add -A
+c=$(git -c user.name=dr-tako -c user.email=dr-tako@localhost -c commit.gpgsign=false \
+    commit-tree "$(git write-tree)" -p HEAD -m 'dr-tako snapshot')
+git update-ref refs/dr-tako/snapshot "$c"
+"""
+
+def safe(text, keep="\n\t"):
+    """Text from the clone, so that nothing in it acts on the terminal or reorders what is read."""
+    return "".join(c if c in keep or c.isprintable() else repr(c)[1:-1] for c in str(text))
+
+# --- running git ------------------------------------------------------------
+
+def run(command, env=None, timeout=300):
+    return subprocess.run(command, env=sandboxes.environment() if env is None else env, capture_output=True,
+                          text=True, errors="replace", timeout=timeout)
+
+def checked(done, what):
+    if done.returncode:
+        raise ValueError(f"{what}: {safe((done.stderr or done.stdout).strip()[-800:])}")
+    return done.stdout
+
+def git(repository, *args, check=True, hooks=False, env=None):
+    """git on your computer. Hooks are off: a tracked hooks folder may hold what the agent wrote."""
+    quiet = [] if hooks else ["-c", "core.hooksPath=/dev/null"]
+    done = run([sandboxes.executable("git"), "-C", repository, *quiet, "-c", "submodule.recurse=false", *args], env)
+    if check:
+        checked(done, f"git {args[0]}")
+    return done if not check else done.stdout.rstrip("\n")
+
+def inside(name, *command, check=True):
+    """A command in the sandbox."""
+    try:
+        done = sandboxes.cli("sbx", "exec", name, *command, capture=True, check=False, timeout=300)
+    except (subprocess.SubprocessError, UnicodeError) as error:
+        raise ValueError(f"{name} could not be asked: {error}") from None
+    if check:
+        checked(done, f"in {name}")
+    return done
+
+def clone_git(name, repository, *args, check=True):
+    done = inside(name, "git", "-C", repository, *args, check=check)
+    return done if not check else done.stdout.rstrip("\n")
+
+# --- which sandbox ----------------------------------------------------------
+
+def repository(folder):
+    done = run([sandboxes.executable("git"), "-C", folder, "rev-parse", "--show-toplevel"])
+    if done.returncode:
+        raise ValueError(f"{folder} is not in a Git repository.")
+    return str(Path(done.stdout.rstrip("\n")).resolve())
+
+def known_clones():
+    """(sandbox, agent, repository) for every sandbox that has a clone. Asks `sbx` nothing."""
+    made = session.origins()
+    found = []
+    for name in session.known_sandboxes():
+        folder = session.clone_of(name, made.get(name))
+        if folder:
+            found.append((name, made[name]["agent"], str(Path(folder).resolve())))
+    return found
+
+def choose(folder, name=None):
+    """The sandbox with a clone of this repository: `name`, or the only one."""
+    found = {n: agent for n, agent, clone in known_clones() if clone == folder}
+    if name:
+        if name not in found:
+            raise ValueError(f"{name} has no clone of {folder}.")
+        return name
+    if not found:
+        raise ValueError(f"No sandbox has a clone of {folder}. Make one with `dr-tako run --clone`.")
+    if len(found) > 1:
+        listed = "".join(f"\n  {n}  ({agent})" for n, agent in found.items())
+        raise ValueError(f"Several sandboxes have a clone of this repository: name one with --sandbox.{listed}")
+    return next(iter(found))
+
+@contextlib.contextmanager
+def opened(name):
+    """The sandbox running, so that it can be asked and fetched from. One that was not is stopped again."""
+    with session.lab_lock():
+        state = sandboxes.states().get(name)
+        if state is None:
+            raise ValueError(f"{name} no longer exists.")
+        if state != "running":
+            inside(name, "true")
+    try:
+        yield
+    finally:
+        if state != "running":
+            with session.lab_lock():
+                if name not in session.sandbox_names(session.sessions()):
+                    sandboxes.cli("sbx", "stop", name, check=False, capture=True, timeout=180)
+
+# --- looking ----------------------------------------------------------------
+
+def fetch(folder, name):
+    """The clone's branches, its HEAD, and the branch it is on (None if detached)."""
+    session.fetch_branches(folder, name)
+    git(folder, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", f"sandbox-{name}",
+        f"+HEAD:refs/dr-tako/{name}/head")
+    head = git(folder, "rev-parse", f"refs/dr-tako/{name}/head")
+    branch = clone_git(name, folder, "symbolic-ref", "-q", "--short", "HEAD", check=False).stdout.strip()
+    return head, branch or None
+
+def snapshot(folder, name):
+    """A commit of the clone's work tree on top of its HEAD, fetched to your repository. Returns its id."""
+    inside(name, "sh", "-c", SNAPSHOT, "sh", folder)
+    ref = f"refs/dr-tako/{name}/snapshot"
+    git(folder, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", f"sandbox-{name}",
+        f"+refs/dr-tako/snapshot:{ref}")
+    return git(folder, "rev-parse", ref)
+
+def tree(folder, commit):
+    return git(folder, "rev-parse", f"{commit}^{{tree}}")
+
+def contains(folder, commit, within="HEAD"):
+    return git(folder, "merge-base", "--is-ancestor", commit, within, check=False).returncode == 0
+
+def commits(folder, span):
+    """(id, subject) of the commits in `span`, newest first."""
+    listed = git(folder, "log", "--format=%H %s", span, "--")
+    return [(line[:40], safe(line[41:], "")) for line in listed.split("\n") if line]
+
+def changes(folder, base, commit):
+    """(letter, path, why it deserves a look or None) for each file that differs."""
+    fields = git(folder, "diff", "--raw", "-z", "--no-renames", base, commit, "--").split("\0")
+    found = []
+    for header, path in zip(fields[::2], fields[1::2]):
+        old, new, _, _, letter = header.lstrip(":").split()
+        parts = path.split("/")
+        why = ("submodule" if new == "160000" else "symbolic link" if new == "120000"
+               else "made executable" if new == "100755" != old
+               else "may run code" if parts[-1] in RUNS_CODE or parts[-1].endswith(".mk")
+               or any(part in RUNS_CODE_FOLDERS for part in parts[:-1]) else None)
+        found.append((letter, safe(path, ""), why))
+    return found
+
+def diff_text(folder, base, commit):
+    return safe(git(folder, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short",
+                    base, commit, "--"))
+
+def record_of(name):
+    """What was last shown of this clone: {"commits": id, "snapshot": id}."""
+    try:
+        return session.read_json(paths.RUN / "reviewed" / f"{name}.json") or {}
+    except (OSError, ValueError):
+        return {}
+
+def remember(name, **shown):
+    (paths.RUN / "reviewed").mkdir(mode=0o700, parents=True, exist_ok=True)
+    session.write_json(paths.RUN / "reviewed" / f"{name}.json", {**record_of(name), **shown})
+
+def review(folder, name, part="commits", branch=None):
+    """What to read before deciding. `part`: "commits" (not yet in your branch), "uncommitted", or "all" (both).
+    Call it inside `opened`."""
+    head, current = fetch(folder, name)
+    if branch:
+        head = git(folder, "rev-parse", "--verify", "--end-of-options", f"refs/sandboxes/{name}/{branch}^{{commit}}")
+    work = None if part == "commits" else snapshot(folder, name)
+    tip = work or head
+    base = head if part == "uncommitted" else git(folder, "merge-base", "HEAD", tip)
+    found = changes(folder, base, tip)
+    dirty = bool(work) and tree(folder, work) != tree(folder, head)
+    shown = {"name": name, "branch": branch or current, "head": head, "snapshot": work, "dirty": dirty, "base": base,
+             "commits": [] if part == "uncommitted" else commits(folder, f"HEAD..{head}"),
+             "files": found, "diff": diff_text(folder, base, tip)}
+    if part == "commits":
+        remember(name, commits=head)
+    elif part == "uncommitted":
+        remember(name, snapshot=work)
+    return shown
+
+def status(folder, name):
+    head, current = fetch(folder, name)
+    lines = clone_git(name, folder, "status", "--porcelain=v1", "-z", "--untracked-files=normal").split("\0")
+    files, renamed = [], False
+    for line in lines:
+        if line and not renamed:
+            files.append((line[:2], safe(line[3:], "")))
+        renamed = not renamed and line[:1] in ("R", "C")  # its old name follows on its own
+    others = {}
+    for ref, sha in session.clone_refs(folder, name).items():
+        branch = ref.removeprefix(f"refs/sandboxes/{name}/")
+        count = int(git(folder, "rev-list", "--count", f"HEAD..{sha}"))
+        if branch != current and count:
+            others[safe(branch, "")] = count
+    return {"name": name, "branch": current, "head": head, "commits": commits(folder, f"HEAD..{head}"),
+            "files": files, "behind": int(git(folder, "rev-list", "--count", f"{head}..HEAD")), "others": others}
+
+# --- as text, for every interface -------------------------------------------
+
+def file_lines(files):
+    return [f"  {letter} {path}" + (f"   <- {why}" if why else "") for letter, path, why in files]
+
+def commit_lines(listed):
+    return [f"  {sha[:10]} {subject}" for sha, subject in listed]
+
+def status_text(found):
+    lines = [f"Clone in {found['name']}, on {safe(found['branch'] or '(no branch)', '')}"]
+    lines += [f"{len(found['commits'])} commit(s) not in your branch:", *commit_lines(found["commits"])]
+    lines += [f"{len(found['files'])} uncommitted file(s):", *(f"  {code} {path}" for code, path in found["files"])]
+    for branch, count in found["others"].items():
+        lines.append(f"Also {count} commit(s) on its branch {branch} (see it with --from {branch}).")
+    if found["behind"]:
+        lines.append(f"The clone is missing {found['behind']} of your commits: `dr-tako git sync`.")
+    return "\n".join(lines)
+
+def review_text(shown):
+    lines = []
+    if shown["commits"]:
+        lines += ["Commits:", *commit_lines(shown["commits"])]
+    if not shown["files"]:
+        return "\n".join([*lines, "No file differs."])
+    lines += ["Files:", *file_lines(shown["files"])]
+    if any(why for _, _, why in shown["files"]):
+        lines.append("Read the marked files with care: they can run code on your computer later.")
+    return "\n".join(lines)

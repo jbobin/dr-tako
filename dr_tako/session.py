@@ -815,6 +815,10 @@ def clone_refs(repository, name):
                           f"refs/sandboxes/{name}/", capture=True, timeout=60).stdout
     return {line.split(" ", 1)[1]: line.split(" ", 1)[0] for line in found.splitlines() if " " in line}
 
+def fetch_branches(repository, name):
+    """The branches of a running sandbox's clone, under refs/sandboxes/. No tags: those would be yours."""
+    sandboxes.cli("git", "-C", repository, "fetch", "--quiet", "--no-tags", f"sandbox-{name}", capture=True, timeout=300)
+
 def fetch_clones(manifest):
     """Bring a clone's commits into your repository. The host's remote for a sandbox exists only while it runs, so
     this happens before it is stopped. Returns the sandboxes whose commits could not be fetched."""
@@ -830,7 +834,7 @@ def fetch_clones(manifest):
             if sandboxes.states().get(name) != "running":
                 sandboxes.cli("sbx", "exec", name, "true", capture=True, timeout=120)  # starts it, and its remote
             before = clone_refs(repository, name)
-            sandboxes.cli("git", "-C", repository, "fetch", "--quiet", f"sandbox-{name}", capture=True, timeout=300)
+            fetch_branches(repository, name)
             changed = [ref for ref, sha in clone_refs(repository, name).items() if before.get(ref) != sha]
         except Exception as error:
             failed.append(name)

@@ -1,0 +1,123 @@
+"""The git work around a clone, with real git: `sbx exec` runs in a second repository that stands for the clone."""
+import contextlib
+import io
+import os
+from pathlib import Path
+import subprocess
+from unittest.mock import patch
+
+import test_lab  # puts the source folder on sys.path
+from dr_tako import cli, gitflow, paths, sandboxes, session
+
+NAME = "dr-tako-clone"
+
+class CloneCase(test_lab.LabCase):
+    def setUp(self):
+        super().setUp()
+        base = (self.tmp / "git").resolve()
+        self.repo, self.clone = base / "repo", base / "clone"
+        self.repo.mkdir(parents=True)
+        self.git(self.repo, "init", "-q", "-b", "main")
+        self.identity(self.repo, "You")
+        self.commit(self.repo, "a.txt", "one\n", "first")
+        subprocess.run(["git", "clone", "-q", str(self.repo), str(self.clone)], check=True, capture_output=True)
+        self.identity(self.clone, "Agent")
+        remote = f"sandbox-{NAME}"
+        self.git(self.repo, "remote", "add", remote, str(self.clone))
+        self.git(self.repo, "config", "--add", f"remote.{remote}.fetch", f"+refs/heads/*:refs/sandboxes/{NAME}/*")
+        self.state, self.stopped = "running", []
+        plain = sandboxes.cli
+
+        def fake(*args, **kwargs):
+            if args[:2] == ("sbx", "exec"):
+                command = [str(a).replace("/run/sandbox/source", str(self.repo)) for a in args[3:]]
+                command = [str(self.clone) if a == str(self.repo) and command[index - 1] in ("-C", "sh") else a
+                           for index, a in enumerate(command)]
+                return subprocess.run(command, capture_output=True, text=True, check=kwargs.get("check", True))
+            if args[:2] == ("sbx", "stop"):
+                self.stopped.append(args[2])
+                return subprocess.CompletedProcess(args, 0, "", "")
+            if args[0] == "git":
+                return subprocess.run(args, capture_output=True, text=True, check=kwargs.get("check", True))
+            return plain(*args, **kwargs)
+
+        for target, name, value in ((sandboxes, "cli", fake), (sandboxes, "states", lambda: {NAME: self.state}),
+                                    (sandboxes, "executable", lambda name: name)):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        paths.RUN.mkdir(mode=0o700, parents=True, exist_ok=True)
+        session.save_known([NAME])
+        session.write_json(paths.RUN / "origins.json",
+                           {NAME: {"agent": "claude", "project": str(self.repo), "clone": str(self.repo)}})
+        self.folder = str(self.repo)
+
+    def git(self, where, *args):
+        return subprocess.run(["git", "-C", str(where), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+    def identity(self, where, who):
+        self.git(where, "config", "user.name", who)
+        self.git(where, "config", "user.email", f"{who.lower()}@example.org")
+        self.git(where, "config", "commit.gpgsign", "false")
+
+    def write(self, where, name, text):
+        (where / name).parent.mkdir(parents=True, exist_ok=True)
+        (where / name).write_text(text)
+
+    def commit(self, where, name, text, message):
+        self.write(where, name, text)
+        self.git(where, "add", "-A")
+        self.git(where, "commit", "-qm", message)
+        return self.git(where, "rev-parse", "HEAD")
+
+    def command(self, *args):
+        out = io.StringIO()
+        here = os.getcwd()
+        os.chdir(self.repo)
+        try:
+            with contextlib.redirect_stdout(out):
+                cli.main(["git", *args])
+        finally:
+            os.chdir(here)
+        return out.getvalue()
+
+class Looking(CloneCase):
+    def test_status_and_diff(self):
+        sha = self.commit(self.clone, "b.txt", "two\n", "add b")
+        self.commit(self.repo, "c.txt", "mine\n", "yours")
+        self.write(self.clone, "a.txt", "changed\n")
+        self.write(self.clone, "new.txt", "n\n")
+        found = gitflow.status(self.folder, NAME)
+        self.assertEqual(found["commits"], [(sha, "add b")])
+        self.assertEqual(sorted(path for _, path in found["files"]), ["a.txt", "new.txt"])
+        self.assertEqual((found["behind"], found["branch"]), (1, "main"))
+        self.assertIn("+two", self.command("diff"))
+        uncommitted = self.command("diff", "--uncommitted")
+        self.assertIn("+changed", uncommitted)
+        self.assertNotIn("+two", uncommitted)
+        # looking changed neither the clone's index nor yours
+        self.assertEqual(self.git(self.clone, "diff", "--cached", "--name-only"), "")
+        self.assertEqual(self.git(self.repo, "status", "--porcelain"), "")
+
+    def test_what_the_agent_writes_cannot_act_on_the_terminal(self):
+        self.commit(self.clone, "evil\x1b[2J.txt", "x\x1b]0;title\x07\u202e\n", "hi \x1b[31m")
+        self.write(self.clone, "Makefile", "all:\n")
+        shown = self.command("diff") + self.command("diff", "--uncommitted")
+        self.assertFalse(set("\x1b\x07\u202e") & set(shown))
+        self.assertIn("may run code", shown)
+
+    def test_tags_and_external_diff_stay_out(self):
+        self.commit(self.clone, "b.txt", "two\n", "add b")
+        self.git(self.clone, "tag", "v9")
+        self.git(self.repo, "config", "diff.external", "false")
+        self.command("diff")
+        self.assertEqual(self.git(self.repo, "tag"), "")
+
+    def test_a_stopped_sandbox_is_stopped_again(self):
+        self.state = "stopped"
+        self.command("status")
+        self.assertEqual(self.stopped, [NAME])
+
+    def test_another_repository_has_no_clone(self):
+        with self.assertRaisesRegex(ValueError, "No sandbox"):
+            gitflow.choose(str(self.clone))
