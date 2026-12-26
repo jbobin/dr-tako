@@ -6,8 +6,11 @@ objects, and what is applied or pushed is the commit that was shown, by its id."
 import contextlib
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import time
+import urllib.parse
 
 from dr_tako import lab
 from dr_tako import paths
@@ -143,9 +146,9 @@ def tree(folder, commit):
 def contains(folder, commit, within="HEAD"):
     return git(folder, "merge-base", "--is-ancestor", commit, within, check=False).returncode == 0
 
-def commits(folder, span):
+def commits(folder, *span):
     """(id, subject) of the commits in `span`, newest first."""
-    listed = git(folder, "log", "--format=%H %s", span, "--")
+    listed = git(folder, "log", "--format=%H %s", *span, "--")
     return [(line[:40], safe(line[41:], "")) for line in listed.split("\n") if line]
 
 def changes(folder, base, commit):
@@ -394,3 +397,67 @@ def sync(folder, name, merge=False):
     session.fetch_branches(folder, name)
     audit("sync", name, commit=mine)
     return count
+
+# --- push -------------------------------------------------------------------
+
+def push_text(planned):
+    lines = [f"Push to {planned['remote']} ({without_password(planned['url'])}), branch {planned['branch']}:",
+             *commit_lines(planned["commits"])]
+    if planned["newer"]:
+        lines.append(f"{planned['newer']} newer commit(s) you have not seen are not included.")
+    return "\n".join(lines)
+
+def yours(command, check=True):
+    """A command that needs your credentials: your whole environment, and for git your own hooks."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k in ("GIT_SSH", "GIT_SSH_COMMAND")}
+    done = run(command, env={**env, "GIT_TERMINAL_PROMPT": "0"}, timeout=600)
+    if check:
+        checked(done, " ".join(command[:2]))
+    return done
+
+def without_password(url):
+    return safe(re.sub(r"(?<=//)[^/@]*@", "", url), "")
+
+def plan_push(folder, name, remote="origin", to=None):
+    """What `push` would send, or None if the remote has it all. Call it inside `opened`."""
+    if remote.startswith(("-", "sandbox-")):
+        raise ValueError(f"{remote} is not a remote to push to.")
+    url = git(folder, "remote", "get-url", "--push", "--", remote)
+    to = to or f"dr-tako/{name}"
+    git(folder, "check-ref-format", "--branch", to)
+    found = yours(["git", "-C", folder, "ls-remote", "--symref", "--", remote, "HEAD"]).stdout
+    default = next((line.split()[1].removeprefix("refs/heads/") for line in found.split("\n")
+                    if line.startswith("ref: ")), None)
+    if to in (default, "main", "master"):
+        raise ValueError(f"{to} is not pushed to from here: push a branch of its own and open a pull request.")
+    sha, newer = target(folder, name)
+    listed = commits(folder, sha, "--not", f"--remotes={remote}")
+    if not listed:
+        return None
+    return {"name": name, "commit": sha, "commits": listed[:50], "newer": newer, "remote": remote, "url": url,
+            "branch": to, "base": default}
+
+def push(folder, planned):
+    """Never forced: a branch that has moved on refuses."""
+    yours(["git", "-C", folder, "push", "--no-follow-tags", "--", planned["remote"],
+           f"{planned['commit']}:refs/heads/{planned['branch']}"])
+    audit("push", planned["name"], commit=planned["commit"], branch=planned["branch"],
+          remote=without_password(planned["url"]))
+
+def pull_request(planned):
+    """Open one with `gh`. Returns what to tell you: its address, or where to open it yourself."""
+    title = planned["commits"][0][1] or f"Work from {planned['name']}"
+    body = "\n".join(f"- {subject}" for _, subject in reversed(planned["commits"]))
+    on_github = re.search(r"(?:^|[@/])github\.com[:/]+([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", planned["url"])
+    if not on_github:
+        return f"Open a pull request from the branch {planned['branch']} on your Git server."
+    owner, repo = on_github.groups()
+    branch = urllib.parse.quote(planned["branch"])
+    manual = f"Open the pull request at https://github.com/{owner}/{repo}/compare/{branch}?expand=1"
+    if not shutil.which("gh"):
+        return manual
+    done = yours(["gh", "pr", "create", "--repo", f"{owner}/{repo}", "--head", planned["branch"],
+                  "--title", title, "--body", body], check=False)
+    if done.returncode:
+        return f"gh could not open it: {safe(done.stderr.strip()[-300:])}\n{manual}"
+    return safe(done.stdout.strip())

@@ -222,3 +222,43 @@ class Syncing(CloneCase):
         self.write(self.clone, "a.txt", "wip\n")
         with self.assertRaisesRegex(ValueError, "uncommitted"):
             gitflow.sync(self.folder, NAME)
+
+class Pushing(CloneCase):
+    def setUp(self):
+        super().setUp()
+        self.remote = (self.tmp / "git" / "origin.git").resolve()
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.remote)], check=True)
+        self.git(self.repo, "remote", "add", "origin", str(self.remote))
+        self.git(self.repo, "push", "-q", "origin", "main")
+
+    def test_push_sends_what_was_shown_to_its_own_branch(self):
+        self.assertIn("already has", self.command("push", "--yes"))
+        seen = self.commit(self.clone, "b.txt", "two\n", "add b")
+        self.command("diff")
+        self.commit(self.clone, "later.txt", "x\n", "unseen")
+        out = self.command("push", "--pr", "--yes")
+        self.assertEqual(self.git(self.remote, "rev-parse", f"dr-tako/{NAME}"), seen)
+        self.assertIn("on your Git server", out)
+
+    def test_never_the_default_branch_or_a_forced_push(self):
+        self.commit(self.clone, "b.txt", "two\n", "add b")
+        for to in ("main", "master"):
+            with self.assertRaisesRegex(ValueError, "branch of its own"):
+                gitflow.plan_push(self.folder, NAME, to=to)
+        for remote in (f"sandbox-{NAME}", "--mirror"):
+            with self.assertRaisesRegex(ValueError, "not a remote"):
+                gitflow.plan_push(self.folder, NAME, remote)
+        theirs = self.git(self.repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "someone else")
+        self.git(self.repo, "push", "-q", "origin", f"{theirs}:refs/heads/shared")
+        planned = gitflow.plan_push(self.folder, NAME, to="shared")
+        with self.assertRaisesRegex(ValueError, "git -C"):
+            gitflow.push(self.folder, planned)
+        self.assertEqual(self.git(self.remote, "rev-parse", "shared"), theirs)
+
+    def test_pull_request_address_without_password(self):
+        planned = {"commits": [("a" * 40, "t")], "name": NAME, "branch": "dr-tako/x",
+                   "url": "https://user:secret@github.com/me/proj.git"}
+        with patch.object(gitflow.shutil, "which", lambda name: None):
+            said = gitflow.pull_request(planned)
+        self.assertIn("https://github.com/me/proj/compare/dr-tako/x", said)
+        self.assertNotIn("secret", said + gitflow.without_password(planned["url"]))

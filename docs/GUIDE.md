@@ -327,6 +327,7 @@ agent gets no new tool or credential. Add `--sandbox <name>` if several sandboxe
 | `dr-tako git commit -m "..."` | commits that uncommitted work in the clone, with your name: exactly what `diff --uncommitted` showed |
 | `dr-tako git apply` | merges the commits you were shown into your branch; `--pick` cherry-picks, `--branch NAME` only makes a branch |
 | `dr-tako git sync` | brings your new commits into the clone, as a fast-forward; `--merge` if the agent has commits of its own |
+| `dr-tako git push` | pushes the commits you were shown to `dr-tako/<sandbox>` on `origin`, never forced, never to the default branch; `--pr` then opens a pull request with `gh` |
 | `dr-tako git discard` | drops it from the clone; a copy stays under `refs/dr-tako/` in your repository |
 
 Files that can run code later (hooks, CI workflows, `Makefile`, `package.json` and the like) are marked. Control

@@ -125,6 +125,12 @@ def parser():
     step("sync", "Bring your new commits into the clone").add_argument(
         "--merge", action="store_true", help="merge if the agent has commits of its own")
 
+    send = step("push", "Push the commits you were shown to a branch of their own, with your credentials")
+    send.add_argument("--remote", default="origin")
+    send.add_argument("--branch", metavar="NAME", help="default: dr-tako/<sandbox>")
+    send.add_argument("--pr", action="store_true", help="then open a pull request (with gh, else print where)")
+    send.add_argument("--yes", action="store_true", help="do not ask")
+
     config = command(commands, "config", "Change lab.json")
     actions = config.add_subparsers(dest="action", metavar="action", required=True)
     ask = command(actions, "ask", "Describe a change in plain language")
@@ -304,6 +310,20 @@ def git_command(args):
         elif args.action == "sync":
             count = gitflow.sync(folder, name, args.merge)
             print(f"The clone got {count} of your commits." if count else "The clone already has your commits.")
+        elif args.action == "push":
+            planned = gitflow.plan_push(folder, name, args.remote, args.branch)
+            if not planned:
+                print(f"{args.remote} already has these commits.")
+                return
+            print(gitflow.push_text(planned))
+            question = "Push, and open a pull request with these as its description?" if args.pr else "Push?"
+            if session.confirmed(question, args.yes):
+                gitflow.push(folder, planned)
+                print(f"Pushed {planned['commit'][:10]} to {planned['branch']}.")
+                if args.pr:
+                    print(gitflow.pull_request(planned))
+            else:
+                print("Nothing pushed.")
         elif args.action == "discard":
             found = gitflow.status(folder, name)
             if not found["files"]:
