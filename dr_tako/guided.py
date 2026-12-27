@@ -28,6 +28,8 @@ TASKS = {
     "research": ("Research and bibliography", "Find papers with tools that ask you first; notes and BibTeX go in "
                  "~/Dr-Tako/research. No internet in its workspace.", "rw"),
     "look": ("Look at my project", "The assistant can read one folder you choose, and cannot change it.", "ro"),
+    "work": ("Work on my project", "On a folder of yours, which it only reads unless you allow changes. It can write in "
+             "a second folder, to run tests for instance.", "ro"),
     "python": ("Python project", "It changes the folder you choose, and can download Python and its packages.", "rw"),
     "rust": ("Rust project", "It changes the folder you choose, and can download Rust and its crates.", "rw"),
     "data": ("Analyse private data", "It reads the folder you choose and writes to ~/Dr-Tako/results. Local model "
@@ -35,9 +37,9 @@ TASKS = {
     "copy": ("Work on a copy of my project", "It changes its own copy of your Git project. You read what it did, then "
              "keep it or throw it away. It can read every file in the folder.", "clone"),
 }
-CHOSEN = ("look", "copy", "python", "rust", "data")  # tasks on a folder of yours
+CHOSEN = ("look", "work", "copy", "python", "rust", "data")  # tasks on a folder of yours
 CODING = ("python", "rust")
-GITHUB = (*CODING, "copy")  # tasks the GitHub tick boxes apply to
+GITHUB = (*CODING, "copy", "work")  # tasks the GitHub tick boxes apply to
 # The sandbox has neither Python, Cargo nor a C compiler. They come from Debian, and from Docker's repository of the
 # base image: without it, a compiler does not install.
 DEBIAN = ("deb.debian.org:80", "dhi.io:80")
@@ -103,6 +105,26 @@ def task_folder(task, chosen=None):
         write_sample(folder)
     return str(folder.resolve())
 
+def work_folder(text, project):
+    """The second folder of the task "work", made if only its last part is missing. It may not hold the project: the
+    assistant could then change the project through it."""
+    folder = Path(text).expanduser()
+    if not (folder.is_absolute() and folder.parent.is_dir()):
+        raise ValueError("Give the full path of the work folder, in a folder that exists.")
+    folder = folder.resolve()
+    if settings.inside(Path(project), folder):
+        raise ValueError(f"The work folder may not be the project or hold it. Give another one, such as "
+                         f"{Path(project).with_name(Path(project).name + '-work')}")
+    made = not folder.exists()
+    if made:
+        folder.mkdir()
+    try:
+        return settings.shared_folder(f"{folder}:rw", settings.load()["servers"])[0]
+    except ValueError:
+        if made:
+            folder.rmdir()
+        raise
+
 def write_sample(folder):
     for name, text in SAMPLE.items():
         (folder / name).write_text(text, encoding="utf-8")
@@ -126,9 +148,10 @@ def fresh_demo(folder):
     folder.mkdir()
     write_sample(folder)
 
-def access(task, document, github):
+def access(task, document, github, packages=(), work=None):
     """Every access a task uses, so that nothing an earlier one left in the folder's settings stays."""
-    egress, folders = list(SITES.get(task, ())), []
+    egress = list(dict.fromkeys(site for language in packages for site in SITES[language]))
+    folders = [f"{work}:rw"] if work else []
     if task in GITHUB and "public" in github:
         egress.append("github.com:443")
     if task in CODING:
@@ -150,12 +173,19 @@ class Changed(ValueError):
         super().__init__("Settings changed since this was shown: read it again.")
         self.planned = planned
 
-def plan(task, choice, chosen=None, github=(), new=None):
-    """Everything a start needs, checked, with nothing saved yet. `github`: "public" and "mine", for the tasks in GITHUB."""
+def plan(task, choice, chosen=None, github=(), options=None, new=None):
+    """Everything a start needs, checked, with nothing saved yet. `github`: "public" and "mine", for the tasks in GITHUB.
+    `options`, for "work": "change" the project, a "work" folder, and the "packages" it may download."""
     _, agent, engine, model = choice
     if task == "data" and (engine not in settings.LOCAL_ENGINES or settings.leaves_computer("x.model", model)):
         raise ValueError("Private data analysis needs a model on this computer: go back and choose one.")
     share, folder = TASKS[task][2], task_folder(task, chosen)
+    packages, work = [task] if task in CODING else [], None
+    if task == "work":
+        options = options or {}
+        share = "rw" if options.get("change") else "ro"
+        packages = [language for language in CODING if language in options.get("packages", ())]
+        work = work_folder(options["work"], folder) if options.get("work") else None
     document = settings.load()
     if engine == "builtin":  # its kit's hosts hold its models and providers
         values = {"engine": engine, "model": None, "host_services": [], "kit_hosts": "keep"}
@@ -167,7 +197,7 @@ def plan(task, choice, chosen=None, github=(), new=None):
         picked = {"sandboxes": {agent: {}}}
         wizard.apply(picked, {agent: (engine, model)})
         values = picked["sandboxes"][agent]
-    values = {"kit_hosts": "block", **values, **access(task, document, github)}
+    values = {"kit_hosts": "block", **values, **access(task, document, github, packages, work)}
     box = session.chosen_box(document, agent, project=folder, share=share, extra=values)
     network = reconcile.network_state()
     if task == "data" and network[0] != "verified":
@@ -175,10 +205,10 @@ def plan(task, choice, chosen=None, github=(), new=None):
     if network[0] == "unknown" and box["kit_hosts"] == "block":
         raise ValueError(reconcile.global_warning())
     new = [name for name in values["servers"] if name not in document["servers"]] if new is None else new
-    return {"task": task, "agent": agent, "folder": folder, "values": values, "new": new,
-            "asked": (task, choice, chosen, github),
+    return {"task": task, "agent": agent, "folder": folder, "share": share, "values": values, "new": new,
+            "asked": (task, choice, chosen, github, options),
             "expect": summary.fingerprint(document, box, agent, folder, network, new),
-            "preview": preview(document, box, agent, task, network),
+            "preview": preview(document, box, agent, task, network, packages, work),
             "args": ["run", agent, f"--{share}", "--no-grafana"]}
 
 def kit_hosts(agent, box):
@@ -208,7 +238,7 @@ def tool_lines(document, box, agent):
             lines.append(f"  {server}: asks you before each use.")
     return lines or ["  none"]
 
-def preview(document, box, agent, task=None, network=("verified", [])):
+def preview(document, box, agent, task=None, network=("verified", []), packages=(), work=None):
     """What the assistant will be able to do, from the settings as they will be used."""
     lines = [f"Your assistant: {ASSISTANTS[agent]}, in an isolated workspace.", "", "Your files:"]
     for entry in box["folders"]:
@@ -235,9 +265,15 @@ def preview(document, box, agent, task=None, network=("verified", [])):
     if network[1]:
         lines += [f"  Also opened by sbx's own global rules (`sbx policy ls`): {', '.join(network[1])}"]
     lines += ["", "Extra tools:", *tool_lines(document, box, agent)]
-    if task in CODING:
+    if work:
+        lines += ["", "Tell it where to work:"]
+        if box["folders"][0].endswith(":ro"):
+            lines.append(f"  Copy the project into {work} and run the tests there.")
+        else:
+            lines.append(f"  Run the tests in {work}.")
+    if packages:
         lines += ["", "What it downloads is other people's code. Ask it first to install what it needs:",
-                  f"  sudo apt-get update && sudo apt-get install -y {INSTALL[task]}"]
+                  f"  sudo apt-get update && sudo apt-get install -y {' '.join(INSTALL[p] for p in packages)}"]
     if task in GITHUB and "github.com:443" in box["egress"] and holds_github_key():
         lines += ["", "WARNING: sbx holds a GitHub key: the assistant could also push and change things on",
                   "github.com without asking you. To prevent it: sbx secret rm github"]
@@ -269,8 +305,7 @@ def prepare(planned):
     if planned["task"] == "try":
         fresh_demo(planned["folder"])
     document, folder, agent = settings.load(), planned["folder"], planned["agent"]
-    share = TASKS[planned["task"]][2]
-    box = session.chosen_box(document, agent, project=folder, share=share, extra=planned["values"])
+    box = session.chosen_box(document, agent, project=folder, share=planned["share"], extra=planned["values"])
     expect = summary.fingerprint(document, box, agent, folder, reconcile.network_state())
     paths.RUN.mkdir(mode=0o700, parents=True, exist_ok=True)
     handoff = paths.RUN / f"plan-{secrets.token_hex(8)}.json"

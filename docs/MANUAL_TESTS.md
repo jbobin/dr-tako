@@ -106,6 +106,7 @@ In the agent (or `shell`) of a running sandbox:
 | F18 | Full screen: `c`. Guided: task *Work on a copy of my project*, then **Review the changes in its copy** | The same steps; **Keep** merges, **Throw away** empties the copy | |
 | F20 | Guided, *Work on a copy of my project*: the address of a small public repository and a new folder; **Next**, then **Start** | Downloaded into exactly that folder; the assistant has a copy; the folder does not change until **Keep** | |
 | F21 | The same with a private repository of yours, an address that does not exist, and a folder that is not empty | The first works if `git clone` does in your terminal; the others say why; nothing hangs, no folder is left behind | |
+| F22 | Guided, *Work on my project*, read only, a new work folder, Python ticked; ask it to copy the project there and run its tests. Then again with **Let it change this folder** | The tests run in the work folder; the project changes only the second time | |
 
 | F19 | `dr-tako run claude --skills ~/my-skills`, then the same with `codex` and `opencode`; sign in and ask each to list its skills and use one | The skills are listed and used | |
 | F20 | Remove one skill from the folder; `dr-tako stop`; run again | It is gone from the sandbox; the sandbox is reused | |

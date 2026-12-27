@@ -48,6 +48,7 @@ have the two account choices.
 | Try it safely | a fresh sample project in `~/Dr-Tako/demo`, read and write | none | those in `lab.json`, except GitHub and added ones |
 | Research and bibliography | `~/Dr-Tako/research`, read and write | none | OpenAlex, arXiv, BibTeX, references and citations |
 | Look at my project | your folder, read only | none | those in `lab.json`, except GitHub and added ones |
+| Work on my project | your folder, read only, or read and write if you allow it; a work folder, read and write, if you give one | none; Debian, PyPI, crates.io, GitHub if ticked | those in `lab.json`, except added ones; your GitHub, if ticked |
 | Work on a copy of my project | its own copy of your Git repository; your folder, read only | none; GitHub if ticked | those in `lab.json`, except added ones; your GitHub, if ticked |
 | Python project | your folder, read and write | Debian, `dhi.io`, PyPI; GitHub if ticked | your GitHub, if ticked |
 | Rust project | your folder, read and write | Debian, `dhi.io`, crates.io; GitHub if ticked | your GitHub, if ticked |
@@ -56,7 +57,7 @@ have the two account choices.
 Each scenario sets all of its folders, websites and tools, so nothing is left over from an earlier one on the same
 folder. **Remove** and **Change** then work as [below](#change-what-it-can-reach).
 
-**Python and Rust.** The workspace starts without Python, Cargo or a C compiler. Ask the assistant first:
+**Python and Rust**, also when ticked for *Work on my project*. The workspace starts without Python, Cargo or a C compiler. Ask the assistant first:
 
 ```sh
 sudo apt-get update && sudo apt-get install -y python3-venv    # Python: then python3 -m venv .venv
@@ -66,12 +67,17 @@ sudo apt-get update && sudo apt-get install -y cargo           # Rust
 `apt-get update` reports an error for one blocked repository; the install still works. A new workspace starts without
 them again. This was tried with the OpenCode image only.
 
+**Your project and a folder for tests.** *Work on my project* takes a folder already on your computer, a Git repository or
+not. The work folder is optional, and is made if only its last part is missing. It may be inside the project, but not
+the project itself nor a folder that holds it. If the project is read only, ask the assistant to copy it into the work
+folder before it runs the tests: many write beside the code. The preview gives the sentence to say.
+
 **A repository that is only on GitHub.** For *Work on a copy of my project*, give its address and a new or empty folder.
 **Next** downloads it into exactly that folder, before the preview, and it stays there if you go back. A folder that
 already holds this repository is used as it is, not updated. The download uses your own git and its credentials, which
 the assistant does not get: for a private repository, `git clone` must work in your terminal without a question.
 
-**GitHub**, for a copy, Python or Rust, two tick boxes about what the assistant itself may reach:
+**GitHub**, for work on your project or a copy, Python or Rust, two tick boxes about what the assistant itself may reach:
 
 - *Read public repositories* opens `github.com`: clone and fetch. If `sbx` holds a GitHub key (`sbx secret ls`), the
   assistant could also push without asking; the preview warns you.
