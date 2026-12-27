@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 import urllib.parse
 
@@ -16,6 +17,7 @@ from dr_tako import lab
 from dr_tako import paths
 from dr_tako import sandboxes
 from dr_tako import session
+from dr_tako import settings
 
 SOURCE = "/run/sandbox/source"  # your repository, read only, as the sandbox sees it
 # Files whose content some program may run later, without being asked. In lower case, as macOS ignores it.
@@ -457,10 +459,10 @@ def push_text(planned):
         lines.append(f"{planned['newer']} newer commit(s) you have not seen are not included.")
     return "\n".join(lines)
 
-def yours(command, check=True):
+def yours(command, check=True, extra=None):
     """A command that needs your credentials: your whole environment, and for git your own hooks."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k in ("GIT_SSH", "GIT_SSH_COMMAND")}
-    done = run(command, env={**env, "GIT_TERMINAL_PROMPT": "0"}, timeout=600)
+    done = run(command, env={**env, "GIT_TERMINAL_PROMPT": "0", **(extra or {})}, timeout=600)
     if check:
         checked(done, " ".join(command[:2]))
     return done
@@ -511,3 +513,76 @@ def pull_request(planned):
     if done.returncode:
         return f"gh could not open it: {safe(done.stderr.strip()[-300:])}\n{manual}"
     return safe(done.stdout.strip())
+
+# --- a repository of GitHub, onto your computer -----------------------------
+
+def github_address(text):
+    """(url, owner, repository) from what you typed or from a remote."""
+    name = r"([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+?)(?:\.git)?/?"
+    found = re.fullmatch(rf"(https://github\.com/|github\.com/|git@github\.com:)?{name}", text.strip(), re.IGNORECASE)
+    if not found or found[3] in (".", ".."):
+        raise ValueError("Give the address of a GitHub repository, such as https://github.com/owner/project, without "
+                         "a password or token in it.")
+    start, owner, repo = found.groups()
+    start = "git@github.com:" if (start or "").lower().startswith("git@") else "https://github.com/"
+    return f"{start}{owner}/{repo}.git", owner, repo
+
+def is_download_of(folder, owner, repo):
+    """Is this folder the top of a repository whose origin is that one?"""
+    if not os.path.lexists(folder / ".git"):
+        return False
+    origin = git(str(folder), "config", "--get", "remote.origin.url", check=False).stdout.strip()
+    try:
+        return [part.lower() for part in github_address(origin)[1:]] == [owner.lower(), repo.lower()]
+    except ValueError:
+        return False
+
+def download(address, folder):
+    """Clone a GitHub repository into exactly this folder, new or empty, with your credentials. Returns (folder, was it
+    downloaded): one that already holds this repository is left as it is."""
+    url, owner, repo = github_address(address)
+    folder = Path(folder or "").expanduser()
+    if not folder.is_absolute():
+        raise ValueError("Give the full path of the folder to download into.")
+    folder = folder.resolve()
+    if not folder.parent.is_dir():
+        raise ValueError(f"{folder.parent} does not exist: make it first, or choose another folder.")
+    if folder.exists() and not folder.is_dir():
+        raise ValueError(f"{folder} is not a folder.")
+    if folder.is_dir():
+        if is_download_of(folder, owner, repo):
+            return str(folder), False
+        if any(entry.name != ".DS_Store" for entry in folder.iterdir()):  # the macOS Finder leaves that one
+            raise ValueError(f"{folder} is not empty. Give a new or empty folder, such as {folder / repo}")
+    made = not folder.exists()
+    if made:
+        folder.mkdir()
+    partial = None
+    try:
+        settings.shared_folder(f"{folder}:rw", settings.load()["servers"])  # refused before anything is downloaded
+        partial = Path(tempfile.mkdtemp(prefix=".dr-tako-", dir=folder))
+        # Nobody can answer ssh under a full screen: without an askpass program of yours, its questions are refused.
+        ask = {"SSH_ASKPASS": os.environ.get("SSH_ASKPASS") or shutil.which("false") or "false",
+               "SSH_ASKPASS_REQUIRE": "force"}
+        try:
+            yours([sandboxes.executable("git"), "-c", "core.hooksPath=/dev/null", "-c", "submodule.recurse=false",
+                   "clone", "--quiet", "--no-recurse-submodules", "--", url, str(partial / "clone")], extra=ask)
+        except subprocess.TimeoutExpired:
+            raise ValueError(f"Downloading {owner}/{repo} took too long. Clone it yourself, then choose its "
+                             "folder.") from None
+        except ValueError as error:
+            raise ValueError(f"{owner}/{repo} could not be downloaded. Check the address, and that your own git can "
+                             f"read it. {error}") from None
+        if git(str(partial / "clone"), "rev-parse", "--verify", "--quiet", "HEAD", check=False).returncode:
+            raise ValueError(f"{owner}/{repo} has no commit yet: there is nothing to work on.")
+        # .git last: until then the folder does not pass for a repository
+        for entry in sorted((partial / "clone").iterdir(), key=lambda entry: entry.name == ".git"):
+            entry.rename(folder / entry.name)
+    except BaseException:
+        if made:
+            shutil.rmtree(folder, ignore_errors=True)
+        raise
+    finally:
+        if partial:
+            shutil.rmtree(partial, ignore_errors=True)
+    return str(folder), True

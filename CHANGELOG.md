@@ -3,6 +3,7 @@
 ## 0.8.0 (unreleased)
 
 ### Added
+- Guided mode, *Work on a copy of my project*: give a GitHub address and a folder, and the repository is downloaded there first. The two GitHub tick boxes also apply to this task.
 - Dr.Tako is a package on PyPI: `uv tool install dr-tako`, or `pipx install dr-tako`.
 - `run --skills FOLDER` and the `skills` setting: your skills, copied into Claude Code, Codex or OpenCode at each start.
 - `stop` lists the Git configuration and hooks that changed in a folder shared read and write: Git may run what they name.

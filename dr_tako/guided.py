@@ -37,6 +37,7 @@ TASKS = {
 }
 CHOSEN = ("look", "copy", "python", "rust", "data")  # tasks on a folder of yours
 CODING = ("python", "rust")
+GITHUB = (*CODING, "copy")  # tasks the GitHub tick boxes apply to
 # The sandbox has neither Python, Cargo nor a C compiler. They come from Debian, and from Docker's repository of the
 # base image: without it, a compiler does not install.
 DEBIAN = ("deb.debian.org:80", "dhi.io:80")
@@ -128,8 +129,9 @@ def fresh_demo(folder):
 def access(task, document, github):
     """Every access a task uses, so that nothing an earlier one left in the folder's settings stays."""
     egress, folders = list(SITES.get(task, ())), []
+    if task in GITHUB and "public" in github:
+        egress.append("github.com:443")
     if task in CODING:
-        egress += ["github.com:443"] if "public" in github else []
         servers = ["github"] if "mine" in github else []
     elif task == "research":
         servers = list(configure.BUNDLED_SERVERS)
@@ -139,6 +141,7 @@ def access(task, document, github):
         servers, folders = [], [f"{results.resolve()}:rw"]
     else:
         servers = [name for name in settings.offered(document["servers"], None) if name != "github"]
+        servers += ["github"] if task in GITHUB and "mine" in github else []
     return {"egress": egress, "folders": folders, "servers": servers}
 
 class Changed(ValueError):
@@ -148,7 +151,7 @@ class Changed(ValueError):
         self.planned = planned
 
 def plan(task, choice, chosen=None, github=(), new=None):
-    """Everything a start needs, checked, with nothing saved yet. `github`: "public" and "mine", for coding."""
+    """Everything a start needs, checked, with nothing saved yet. `github`: "public" and "mine", for the tasks in GITHUB."""
     _, agent, engine, model = choice
     if task == "data" and (engine not in settings.LOCAL_ENGINES or settings.leaves_computer("x.model", model)):
         raise ValueError("Private data analysis needs a model on this computer: go back and choose one.")
@@ -235,9 +238,9 @@ def preview(document, box, agent, task=None, network=("verified", [])):
     if task in CODING:
         lines += ["", "What it downloads is other people's code. Ask it first to install what it needs:",
                   f"  sudo apt-get update && sudo apt-get install -y {INSTALL[task]}"]
-        if "github.com:443" in box["egress"] and holds_github_key():
-            lines += ["", "WARNING: sbx holds a GitHub key: the assistant could also push and change things on",
-                      "github.com without asking you. To prevent it: sbx secret rm github"]
+    if task in GITHUB and "github.com:443" in box["egress"] and holds_github_key():
+        lines += ["", "WARNING: sbx holds a GitHub key: the assistant could also push and change things on",
+                  "github.com without asking you. To prevent it: sbx secret rm github"]
     if task == "try" and demo_used():
         lines += ["", "It starts from a fresh sample: what is in the demo folder now is moved to a demo-<date> folder."]
     lines += ["", "Saved for this folder once the assistant has started."]

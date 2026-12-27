@@ -261,6 +261,70 @@ class Syncing(CloneCase):
         with self.assertRaisesRegex(ValueError, "uncommitted"):
             gitflow.sync(self.folder, NAME)
 
+class Downloading(CloneCase):
+    """The address of GitHub leads to a repository on this computer, by a Git setting."""
+    ADDRESS = "https://github.com/me/project"
+
+    def setUp(self):
+        super().setUp()
+        home = self.tmp / "git-home"
+        home.mkdir()
+        (home / ".gitconfig").write_text(f'[url "file://{self.repo}"]\n\tinsteadOf = {self.ADDRESS}.git\n'
+                                         f'[url "file://{home}/none"]\n\tinsteadOf = https://github.com/me/none.git\n')
+        patcher = patch.dict(os.environ, {"HOME": str(home), "XDG_CONFIG_HOME": str(home)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.into = (self.tmp / "downloaded").resolve()
+
+    def test_which_addresses_are_accepted(self):
+        for text in (self.ADDRESS, self.ADDRESS + ".git", self.ADDRESS + "/", " me/project ", "github.com/me/project"):
+            self.assertEqual(gitflow.github_address(text), (self.ADDRESS + ".git", "me", "project"), text)
+        self.assertEqual(gitflow.github_address("git@github.com:me/a.b.git")[0], "git@github.com:me/a.b.git")
+        for text in ("", "project", "https://tok@github.com/me/project", "https://example.com/me/project",
+                     "--upload-pack=x/y", "ext::sh/x", "me/..", "https://github.com/me/project/tree/main", "/tmp/x"):
+            with self.subTest(text), self.assertRaises(ValueError):
+                gitflow.github_address(text)
+
+    def test_into_a_new_or_an_empty_folder_and_then_reused(self):
+        empty = self.into.with_name("empty")
+        empty.mkdir()
+        for folder in (self.into, empty):
+            self.assertEqual(gitflow.download(self.ADDRESS, str(folder)), (str(folder), True))
+            self.assertEqual(sorted(p.name for p in folder.iterdir()), [".git", "a.txt"])
+            self.assertEqual(self.git(folder, "status", "--porcelain"), "")
+        with patch.object(gitflow, "yours", side_effect=AssertionError("downloaded again")):
+            self.assertEqual(gitflow.download("git@github.com:Me/project", str(self.into)), (str(self.into), False))
+            with self.assertRaisesRegex(ValueError, "not empty.*other"):
+                gitflow.download("me/other", str(self.into))
+
+    def test_a_folder_in_use_is_left_alone(self):
+        self.into.mkdir()
+        (self.into / "mine.txt").write_text("mine")
+        with self.assertRaisesRegex(ValueError, "not empty"):
+            gitflow.download(self.ADDRESS, str(self.into))
+        self.assertEqual([p.name for p in self.into.iterdir()], ["mine.txt"])
+        for folder in ("", "relative", str(self.tmp / "no" / "parent")):
+            with self.assertRaises(ValueError):
+                gitflow.download(self.ADDRESS, folder)
+
+    def test_a_failed_download_leaves_nothing(self):
+        with self.assertRaisesRegex(ValueError, "could not be downloaded"):
+            gitflow.download("me/none", str(self.into))
+        self.assertFalse(self.into.exists())
+        self.into.mkdir()
+        with patch.object(gitflow, "yours", side_effect=subprocess.TimeoutExpired("git", 600)):
+            with self.assertRaisesRegex(ValueError, "too long"):
+                gitflow.download(self.ADDRESS, str(self.into))
+        self.assertEqual(list(self.into.iterdir()), [])
+
+    def test_a_protected_folder_is_refused_before_downloading(self):
+        paths.HOME.mkdir(parents=True, exist_ok=True)
+        folder = paths.HOME / "inside"
+        with patch.object(gitflow, "yours", side_effect=AssertionError("downloaded")):
+            with self.assertRaisesRegex(ValueError, "may not be shared"):
+                gitflow.download(self.ADDRESS, str(folder))
+        self.assertFalse(folder.exists())
+
 class Pushing(CloneCase):
     def setUp(self):
         super().setUp()

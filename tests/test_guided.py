@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from test_lab import LabCase, newest, until  # first: it puts the source folder on sys.path
 from dr_tako import configure, guided, lab, logo, sandboxes, session, settings, wizard
-from dr_tako import cli, reconcile
+from dr_tako import cli, gitflow, reconcile
 
 HAS_TEXTUAL = bool(importlib.util.find_spec("textual"))
 if HAS_TEXTUAL:
@@ -239,6 +239,20 @@ class Guided(LabCase):
             with self.assertRaises(ValueError):
                 guided.plan("data", choice, mine)
 
+    def test_a_copy_reaches_github_only_if_ticked(self):
+        (self.tmp / "mine" / ".git").mkdir(parents=True)
+        mine = str((self.tmp / "mine").resolve())
+        plain = guided.plan("copy", LOCAL, mine)["values"]
+        self.assertEqual((plain["egress"], "github" in plain["servers"]), ([], False))
+        with patch.object(sandboxes, "has_secret", lambda name: True):
+            public = guided.plan("copy", LOCAL, mine, ["public"])
+        self.assertEqual((public["values"]["egress"], public["values"]["servers"]), (["github.com:443"], plain["servers"]))
+        self.assertIn("WARNING: sbx holds a GitHub key", public["preview"])
+        self.assertNotIn("apt-get", public["preview"])
+        private = guided.plan("copy", LOCAL, mine, ["mine"])
+        self.assertEqual((private["values"]["egress"], private["values"]["servers"]), ([], [*plain["servers"], "github"]))
+        self.assertIn("github: asks you", private["preview"])
+
     def test_research_adds_its_tool_servers_asking_each_time(self):
         planned = guided.plan("research", LOCAL)
         self.assertIn("bibliography: asks you", planned["preview"])
@@ -414,6 +428,46 @@ class Screens(Guided):
             self.assertEqual(cwd, str((self.tmp / "Dr-Tako" / "demo").resolve()))
             self.assertIsInstance(app.screen, tui_guided.Home)
         self.drive(steps)
+
+    def test_a_copy_of_a_repository_downloaded_first(self):
+        folder, asked = (self.tmp / "downloaded").resolve(), []
+
+        def download(address, where):
+            asked.append((address, where))
+            if len(asked) == 1:
+                raise ValueError("no such repository")
+            (folder / ".git").mkdir(parents=True)
+            return str(folder), True
+
+        async def steps(app, pilot):
+            for _ in range(2):
+                await self.next(pilot)
+            wizard_ = app.screen
+            self.assertFalse(wizard_.query_one("#download").display)
+            wizard_.query_one("#task-copy").value = True
+            await pilot.pause()
+            self.assertTrue(wizard_.query_one("#download").display)
+            self.assertGreater(wizard_.query_one("#address").region.height, 0)
+            wizard_.query_one("#address").value = "me/project"
+            wizard_.query_one("#folder").value = str(folder)
+            await pilot.click("#next")
+            await until(pilot, lambda: asked and not wizard_.downloading and wizard_.query("#address"))
+            await pilot.pause()
+            self.assertEqual((wizard_.step, wizard_.query_one("#address").value), ("task", "me/project"))
+            self.assertFalse(wizard_.query_one("#next").disabled or wizard_.query_one("#back").disabled)
+            self.assertLessEqual(wizard_.query_one("#next").region.bottom, app.size.height)
+            await pilot.click("#next")
+            await until(pilot, lambda: wizard_.step == "preview")
+            self.assertEqual(asked, [("me/project", str(folder))] * 2)
+            self.assertIn("--clone", wizard_.planned["args"])
+            self.assertIn(f"separate copy of {folder}", wizard_.planned["preview"])
+        with patch.object(gitflow, "download", download):
+            for size in ((100, 44), (80, 24)):
+                asked.clear()
+                if folder.exists():
+                    (folder / ".git").rmdir()
+                    folder.rmdir()
+                self.drive(steps, size=size)
 
     def test_a_missing_requirement_stops_the_wizard(self):
         async def steps(app, pilot):
