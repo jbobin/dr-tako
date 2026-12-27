@@ -46,7 +46,7 @@ class Wizard(ModalScreen):
         super().__init__(classes="page")
         self.step, self.results, self.options, self.choice = "ready", None, None, None
         self.wanted, self.folder, self.planned = "try", os.getcwd(), None
-        self.github = []
+        self.github, self.address, self.downloading = [], "", False
 
     def compose(self):
         yield Static("Dr.Tako", classes="banner")
@@ -58,7 +58,7 @@ class Wizard(ModalScreen):
             yield Button("Quit (q)", id="quit")
             yield Button("Expert view (v)", id="expert")
             if self.step != "ready":
-                yield Button("Back", id="back")
+                yield Button("Back", id="back", disabled=self.downloading)
             else:
                 yield Button("Check again", id="again")
             yield Button("Start" if self.step == "preview" else "Next", id="next", variant="primary",
@@ -83,13 +83,23 @@ class Wizard(ModalScreen):
         yield Static("With an account, you sign in once inside the assistant's window.", markup=False)
 
     def show_task(self):
+        if self.downloading:
+            yield Static(clean(f"Downloading {self.address} into {self.folder}… this can take several minutes."),
+                         markup=False)
+            return
         with RadioSet(id="task"):
             for ident, (title, _, _) in guided.TASKS.items():
                 yield RadioButton(title, value=ident == self.wanted, id=f"task-{ident}")
         yield Static(guided.TASKS[self.wanted][1] + "\n", id="meaning", markup=False)
+        with Vertical(id="download") as download:
+            yield Static("GitHub repository to download first, when you press Next (optional). The folder below must "
+                         "then be new or empty:", markup=False)
+            yield Input(self.address, placeholder="https://github.com/owner/project", id="address")
+        download.styles.height = "auto"
+        download.display = self.wanted == "copy"
         yield Static("Folder, for your project or your data (the full path):", markup=False)
         yield Input(self.folder, id="folder")
-        yield Static("GitHub, for a Python or Rust project:", markup=False)
+        yield Static("GitHub, for a copy, Python or Rust project:", markup=False)
         yield Checkbox("Read public repositories (opens github.com)", "public" in self.github, id="public",
                        compact=True)
         yield Checkbox("My repositories, asking me each time (needs a token and Docker)", "mine" in self.github,
@@ -98,6 +108,7 @@ class Wizard(ModalScreen):
     def on_radio_set_changed(self, event):
         if event.radio_set.id == "task":
             self.query_one("#meaning", Static).update(list(guided.TASKS.values())[event.index][1] + "\n")
+            self.query_one("#download").display = list(guided.TASKS)[event.index] == "copy"
 
     def show_preview(self):
         yield Static(clean_lines(self.planned["preview"]), id="preview", markup=False)
@@ -110,7 +121,7 @@ class Wizard(ModalScreen):
     def can_go_on(self):
         if self.step == "ready":
             return self.results is not None and all(state != "fail" for state, _ in self.results)
-        return self.step != "ai" or self.options is not None
+        return not self.downloading and (self.step != "ai" or self.options is not None)
 
     def on_mount(self):
         self.check()
@@ -139,12 +150,53 @@ class Wizard(ModalScreen):
                 await self.redraw()
         self.app.in_background(guided.choices, found)
 
+    async def download(self):
+        """The repository first, in a thread, then the preview of it."""
+        address, folder = self.address, self.folder
+
+        def fetch():
+            try:
+                return gitflow.download(address, folder), None
+            except PROBLEMS as error:  # returned, so that the buttons come back
+                return None, error
+
+        async def done(result):
+            found, error = result
+            self.downloading = False
+            if not self.is_attached:
+                if found:
+                    self.app.say(f"{address} is in {found[0]}.")
+                return
+            if error:
+                self.app.say(error, "error")
+            else:
+                self.folder, new = found
+                self.app.say(f"Downloaded into {self.folder}." if new else
+                             f"{self.folder} already holds this repository: used as it is, not updated.")
+                if self.make_plan():
+                    self.step = "preview"
+            await self.redraw()
+        self.downloading = True
+        await self.redraw()
+        self.app.in_background(fetch, done)
+
+    def make_plan(self):
+        """What would start, for the preview. False if it cannot, which is said."""
+        try:
+            github = self.github if self.wanted in guided.GITHUB else []
+            self.planned = guided.plan(self.wanted, self.choice, self.folder, github)
+        except PROBLEMS as error:
+            self.app.say(error, "error")
+            return False
+        return True
+
     def keep_answers(self):
         if self.step == "ai" and self.options:
             self.choice = self.options[max(self.query_one("#ai", RadioSet).pressed_index, 0)]
         if self.step == "task":
             self.wanted = list(guided.TASKS)[max(self.query_one("#task", RadioSet).pressed_index, 0)]
             self.folder = self.query_one("#folder", Input).value.strip()
+            self.address = self.query_one("#address", Input).value.strip()
             self.github = [ident for ident in ("public", "mine") if self.query_one(f"#{ident}", Checkbox).value]
 
     async def on_button_pressed(self, event):
@@ -187,11 +239,10 @@ class Wizard(ModalScreen):
             return
         else:
             if self.step == "task":
-                try:
-                    github = self.github if self.wanted in guided.CODING else []
-                    self.planned = guided.plan(self.wanted, self.choice, self.folder, github)
-                except PROBLEMS as error:
-                    self.app.say(error, "error")
+                if self.wanted == "copy" and self.address:
+                    await self.download()
+                    return
+                if not self.make_plan():
                     return
             self.step = STEPS[index + 1]
             if self.step == "ai" and self.options is None:
