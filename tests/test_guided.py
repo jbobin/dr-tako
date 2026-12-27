@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from test_lab import LabCase, newest, until  # first: it puts the source folder on sys.path
 from dr_tako import configure, guided, lab, logo, sandboxes, session, settings, wizard
-from dr_tako import cli, gitflow, reconcile
+from dr_tako import cli, gitflow, paths, reconcile
 
 HAS_TEXTUAL = bool(importlib.util.find_spec("textual"))
 if HAS_TEXTUAL:
@@ -238,6 +238,60 @@ class Guided(LabCase):
         for choice in (CLAUDE, ("cloud", "opencode", "ollama", "big:cloud")):
             with self.assertRaises(ValueError):
                 guided.plan("data", choice, mine)
+
+    def test_work_on_a_project_with_the_access_you_choose(self):
+        (self.tmp / "mine").mkdir()
+        mine, work = (self.tmp / "mine").resolve(), (self.tmp / "tests-here").resolve()
+        plain = guided.plan("work", LOCAL, str(mine))
+        self.assertEqual(plain["args"], ["run", "opencode", "--ro", "--no-grafana"])
+        self.assertEqual((plain["values"]["egress"], plain["values"]["folders"]), ([], []))
+        self.assertNotIn("Tell it where", plain["preview"])
+        read = guided.plan("work", LOCAL, str(mine), (), {"change": False, "work": str(work), "packages": []})
+        self.assertTrue(work.is_dir())
+        for text in (f"can read {mine}", f"read AND CHANGE {work}", f"Copy the project into {work}"):
+            self.assertIn(text, read["preview"])
+        both = {"change": True, "work": str(work), "packages": ["python", "rust"]}
+        change = guided.plan("work", LOCAL, str(mine), ["public", "mine"], both)
+        self.assertEqual(change["args"][2], "--rw")
+        self.assertEqual(change["values"]["egress"],
+                         [*guided.SITES["python"], *guided.SITES["rust"][len(guided.DEBIAN):], "github.com:443"])
+        self.assertIn("github", change["values"]["servers"])
+        for text in (f"read AND CHANGE {mine}", f"Run the tests in {work}", "install -y python3-venv cargo"):
+            self.assertIn(text, change["preview"])
+        start_choice(guided.plan("work", LOCAL, str(mine), (), both))  # Start agrees with what was shown
+        self.assertEqual(settings.project_overrides(str(mine), "opencode")["folders"], [f"{work}:rw"])
+        start_choice(guided.plan("look", LOCAL, str(mine)))
+        saved = settings.project_overrides(str(mine), "opencode")
+        self.assertEqual((saved["folders"], saved["egress"]), ([], []))
+
+    def test_a_work_folder_that_would_open_the_project_is_refused(self):
+        mine = (self.tmp / "holder" / "mine").resolve()
+        mine.mkdir(parents=True)
+        paths.HOME.mkdir(parents=True, exist_ok=True)
+        for bad in (mine, mine.parent, "relative", self.tmp / "no" / "parent", paths.HOME / "inside"):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                guided.plan("work", LOCAL, str(mine), (), {"work": str(bad)})
+        self.assertFalse((paths.HOME / "inside").exists() or (self.tmp / "no").exists())
+        planned = guided.plan("work", LOCAL, str(mine), (), {"work": str(mine / "build")})  # inside it is fine
+        self.assertIn(f"read AND CHANGE {mine / 'build'}", planned["preview"])
+
+    def test_the_access_can_be_switched_with_a_work_folder(self):
+        self.fake.rules.append({"name": "kit:x", "resource_type": "network", "decision": "allow",
+                                "resources": ["api.anthropic.com:443"]})
+        (self.tmp / "mine").mkdir()
+        mine = (self.tmp / "mine").resolve()
+        for work in (mine / "build", mine.with_name("beside")):
+            for changes, other in ((False, "rw"), (True, "ro")):
+                with self.subTest(work=work, changes=changes):
+                    planned = guided.plan("work", CLAUDE, str(mine), (), {"change": changes, "work": str(work)})
+                    start_choice(planned)
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        session.start("claude", terminals=False, browser=False, project=str(mine),
+                                      share=planned["share"], monitoring=False)
+                        manifest = newest()
+                        self.assertIn(f"{work}:rw", manifest["resources"][0]["box"]["folders"])
+                        self.assertEqual(guided.switch(manifest, settings.load())[0], other)
+                        session.stop(session_id=manifest["id"])
 
     def test_a_copy_reaches_github_only_if_ticked(self):
         (self.tmp / "mine" / ".git").mkdir(parents=True)
@@ -468,6 +522,36 @@ class Screens(Guided):
                     (folder / ".git").rmdir()
                     folder.rmdir()
                 self.drive(steps, size=size)
+
+    def test_the_fields_of_work_on_a_project(self):
+        (self.tmp / "mine").mkdir()
+        mine, work = (self.tmp / "mine").resolve(), (self.tmp / "tests-here").resolve()
+
+        async def steps(app, pilot):
+            for _ in range(2):
+                await self.next(pilot)
+            wizard_ = app.screen
+            self.assertFalse(wizard_.query_one("#work-options").display)
+            wizard_.query_one("#task-work").value = True
+            await pilot.pause()
+            self.assertTrue(wizard_.query_one("#work-options").display)
+            self.assertGreater(wizard_.query_one("#work").region.height, 0)
+            wizard_.query_one("#folder").value = str(mine)
+            wizard_.query_one("#work").value = str(work)
+            wizard_.query_one("#change").value = True
+            wizard_.query_one("#packages-rust").value = True
+            for _ in range(2):  # the second time after Back, with the same answers
+                await self.next(pilot)
+                self.assertEqual(wizard_.step, "preview")
+                self.assertIn(f"read AND CHANGE {work}", wizard_.planned["preview"])
+                self.assertEqual((wizard_.planned["share"], "crates.io:443" in wizard_.planned["values"]["egress"]),
+                                 ("rw", True))
+                await pilot.click("#back")
+                await self.drawn(pilot)
+                self.assertTrue(wizard_.query_one("#work-options").display)
+                self.assertLessEqual(wizard_.query_one("#next").region.bottom, app.size.height)
+        for size in ((100, 44), (80, 24)):
+            self.drive(steps, size=size)
 
     def test_a_missing_requirement_stops_the_wizard(self):
         async def steps(app, pilot):

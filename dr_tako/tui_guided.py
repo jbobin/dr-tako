@@ -39,6 +39,8 @@ STEPS = ("ready", "ai", "task", "preview")
 TITLES = {"ready": "1 of 4 — Is everything ready?", "ai": "2 of 4 — Which AI should answer?",
           "task": "3 of 4 — What do you want to do?", "preview": "4 of 4 — What it will be able to do"}
 
+PACKAGES = {"python": "Python and its packages (Debian, PyPI)", "rust": "Rust and its crates (Debian, crates.io)"}
+
 class Wizard(ModalScreen):
     BINDINGS = [Binding("v", "dismiss('expert')", "Expert view"), Binding("q", "app.quit", "Quit")]
 
@@ -47,6 +49,7 @@ class Wizard(ModalScreen):
         self.step, self.results, self.options, self.choice = "ready", None, None, None
         self.wanted, self.folder, self.planned = "try", os.getcwd(), None
         self.github, self.address, self.downloading = [], "", False
+        self.extras = {"change": False, "work": "", "packages": []}  # of the task "work"
 
     def compose(self):
         yield Static("Dr.Tako", classes="banner")
@@ -99,7 +102,17 @@ class Wizard(ModalScreen):
         download.display = self.wanted == "copy"
         yield Static("Folder, for your project or your data (the full path):", markup=False)
         yield Input(self.folder, id="folder")
-        yield Static("GitHub, for a copy, Python or Rust project:", markup=False)
+        with Vertical(id="work-options") as options:
+            yield Checkbox("Let it change this folder (otherwise it only reads it)", self.extras["change"],
+                           id="change", compact=True)
+            yield Static("Work folder it can write in, for tests for instance (optional; the full path):", markup=False)
+            yield Input(self.extras["work"], id="work")
+            yield Static("It may download, to run the tests:", markup=False)
+            for language, label in PACKAGES.items():
+                yield Checkbox(label, language in self.extras["packages"], id=f"packages-{language}", compact=True)
+        options.styles.height = "auto"
+        options.display = self.wanted == "work"
+        yield Static("GitHub, for work on your project or a copy, Python or Rust:", markup=False)
         yield Checkbox("Read public repositories (opens github.com)", "public" in self.github, id="public",
                        compact=True)
         yield Checkbox("My repositories, asking me each time (needs a token and Docker)", "mine" in self.github,
@@ -109,6 +122,7 @@ class Wizard(ModalScreen):
         if event.radio_set.id == "task":
             self.query_one("#meaning", Static).update(list(guided.TASKS.values())[event.index][1] + "\n")
             self.query_one("#download").display = list(guided.TASKS)[event.index] == "copy"
+            self.query_one("#work-options").display = list(guided.TASKS)[event.index] == "work"
 
     def show_preview(self):
         yield Static(clean_lines(self.planned["preview"]), id="preview", markup=False)
@@ -184,7 +198,8 @@ class Wizard(ModalScreen):
         """What would start, for the preview. False if it cannot, which is said."""
         try:
             github = self.github if self.wanted in guided.GITHUB else []
-            self.planned = guided.plan(self.wanted, self.choice, self.folder, github)
+            self.planned = guided.plan(self.wanted, self.choice, self.folder, github,
+                                       self.extras if self.wanted == "work" else None)
         except PROBLEMS as error:
             self.app.say(error, "error")
             return False
@@ -197,6 +212,9 @@ class Wizard(ModalScreen):
             self.wanted = list(guided.TASKS)[max(self.query_one("#task", RadioSet).pressed_index, 0)]
             self.folder = self.query_one("#folder", Input).value.strip()
             self.address = self.query_one("#address", Input).value.strip()
+            self.extras = {"change": self.query_one("#change", Checkbox).value,
+                            "work": self.query_one("#work", Input).value.strip(),
+                            "packages": [p for p in PACKAGES if self.query_one(f"#packages-{p}", Checkbox).value]}
             self.github = [ident for ident in ("public", "mine") if self.query_one(f"#{ident}", Checkbox).value]
 
     async def on_button_pressed(self, event):
