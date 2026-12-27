@@ -1192,6 +1192,16 @@ class Housekeeping(Session):
         settings_changed = [c for c in self.fake.calls if c[:3] == ("sbx", "settings", "set")]
         self.assertEqual([c[3] for c in settings_changed], ["model.providers"])  # feature.model is left alone
 
+    def test_uninstall_names_the_installer_that_was_used(self):
+        for made_by, command in ((None, "pip uninstall"), ("uv-receipt.toml", "uv tool uninstall"),
+                                 ("pipx_metadata.json", "pipx uninstall")):
+            prefix = self.tmp / f"prefix-{made_by}"
+            prefix.mkdir()
+            if made_by:
+                (prefix / made_by).touch()
+            with self.subTest(made_by), patch.object(sys, "prefix", str(prefix)):
+                self.assertEqual(session.uninstall_command(), f"{command} dr-tako")
+
     def test_uninstall_asks_first(self):
         self.providers(**{"dr-tako-llamacpp-x": {"u": 1}})
         stale = self.stale()

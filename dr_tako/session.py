@@ -757,6 +757,13 @@ def prune(yes=False):
         if errors:
             sys.exit(1)
 
+def uninstall_command():
+    """How to remove the program itself: uv and pipx each leave a file of their own in the environment they make."""
+    for made_by, command in (("uv-receipt.toml", "uv tool uninstall"), ("pipx_metadata.json", "pipx uninstall")):
+        if (Path(sys.prefix) / made_by).is_file():
+            return f"{command} dr-tako"
+    return "pip uninstall dr-tako"
+
 def uninstall(yes=False):
     """Remove everything the lab put on this computer, except your data folder and the sbx settings other tools may use."""
     running, known = sessions(), known_sandboxes()
@@ -793,7 +800,7 @@ def uninstall(yes=False):
     print("\n".join(errors) or "Removed the lab's sandboxes, volumes and providers.")
     print("What is left for you, if nothing else uses it:\n"
           "  sbx settings unset feature.model && sbx settings unset model.server.enabled && sbx daemon restart\n"
-          f"  pip uninstall dr-tako\n  rm -r {shlex.quote(str(paths.HOME))}")
+          f"  {uninstall_command()}\n  rm -r {shlex.quote(str(paths.HOME))}")
     if errors:
         sys.exit(1)
 

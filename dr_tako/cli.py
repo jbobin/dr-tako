@@ -340,12 +340,12 @@ def git_command(args):
                 print("Nothing changed.")
 
 def screen_available():
-    """The TUI needs a terminal, and Textual, which is an optional dependency."""
+    """The TUI needs a terminal, and Textual, which an incomplete installation may lack."""
     if not all(getattr(stream, "isatty", lambda: False)() for stream in (sys.stdin, sys.stdout)):
         return False
     if importlib.util.find_spec("textual"):
         return True
-    print("For the full-screen interface: pip install '.[tui]', from the source folder\n")
+    print("The guided mode and full-screen interface need Textual, which is missing: install Dr.Tako again.\n")
     return False
 
 def main(argv=None):

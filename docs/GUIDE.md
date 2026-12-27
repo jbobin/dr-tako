@@ -17,7 +17,7 @@ How to do each task. Installing is in the [README](../README.md); every command 
 
 ## Start here: the guided mode
 
-Run `dr-tako` and choose **Guided** (it needs `pip install '.[tui]'`). Four steps:
+Run `dr-tako` and choose **Guided**. Four steps:
 
 1. **Is everything ready?** Each missing requirement says what to do. **Check again** afterwards.
 2. **Which AI?** A model on your computer, or your Claude or ChatGPT account.

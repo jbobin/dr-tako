@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/dr-tako-octopus.png" width="240"
+  <img src="https://raw.githubusercontent.com/jbobin/dr-tako/main/docs/dr-tako-octopus.png" width="240"
        alt="Dr.Tako's symbol: an octopus in a lab coat supervising a small robot in a sandbox">
 </p>
 
@@ -13,17 +13,21 @@ Linux (on Linux only the tests have run, not a real session).
 
 You need Python 3.10 or later, [Docker Sandboxes](https://docs.docker.com/sandboxes-cli/install/) (`sbx`, then
 `sbx login`), and a model: llama.cpp or Ollama on your computer, or a hosted account. Docker with Compose is needed for
-Grafana. Details: [installation](docs/DOCUMENTATION.md#2-installation).
+Grafana. Details: [installation](https://github.com/jbobin/dr-tako/blob/main/docs/DOCUMENTATION.md#2-installation).
 
 ```sh
-pip install '.[tui]'                                                       # from the source folder
+uv tool install dr-tako      # or: pipx install dr-tako
 sbx settings set ssh.agentForwardingEnabled false && sbx daemon restart    # once
 ```
+
+[uv](https://docs.astral.sh/uv/getting-started/installation/) installs Dr.Tako apart from your other Python programs, and
+fetches Python if you have none. To upgrade: `dr-tako stop --all`, then `uv tool upgrade dr-tako` (or
+`pipx upgrade dr-tako`).
 
 ## Start
 
 **New here:** type `dr-tako` and choose **Guided**. It checks what is missing, asks which AI and which task, shows what
-the assistant will be able to do, and starts it. See [Start here](docs/GUIDE.md#start-here-the-guided-mode).
+the assistant will be able to do, and starts it. See [Start here](https://github.com/jbobin/dr-tako/blob/main/docs/GUIDE.md#start-here-the-guided-mode).
 
 **From the command line:**
 
@@ -37,7 +41,7 @@ dr-tako stop             # from another terminal
 `run` opens Grafana and a terminal with the agent, and stays open to ask for your approvals. The first time, `sbx` asks
 in the agent's terminal whether the sandbox may reach `localhost:17434`, its model service: read it and answer.
 
-`dr-tako` alone also has a [full-screen interface](docs/GUIDE.md#the-full-screen-interface) that does all of this on
+`dr-tako` alone also has a [full-screen interface](https://github.com/jbobin/dr-tako/blob/main/docs/GUIDE.md#the-full-screen-interface) that does all of this on
 one screen.
 
 ## Before you use it on real work
@@ -48,7 +52,7 @@ one screen.
   including hooks and scripts.
 - Only tool calls are supervised and logged. Commands and file edits inside the sandbox are not.
 - With a hosted or gateway model, your prompts and what the agent reads leave your computer.
-- Only OpenCode with a local model is checked end to end. See [what is verified](docs/GUIDE.md#limits).
+- Only OpenCode with a local model is checked end to end. See [what is verified](https://github.com/jbobin/dr-tako/blob/main/docs/GUIDE.md#limits).
 - For local models, `run` turns on model routing in `sbx`, a setting for your whole computer.
 
 ## Commands
@@ -70,15 +74,15 @@ Settings and data are in `~/.dr-tako/` (`DR_TAKO_HOME` to change it). `dr-tako <
 
 ## Documentation
 
-- [Guide](docs/GUIDE.md): how to do each task.
-- [Reference](docs/DOCUMENTATION.md): every command and setting, security model, troubleshooting.
-- [Commented examples](dr_tako/examples/) of `lab.json` and project settings.
-- [Manual test plan](docs/MANUAL_TESTS.md), [Changelog](CHANGELOG.md), [Security](SECURITY.md),
-  [Contributing](CONTRIBUTING.md).
+- [Guide](https://github.com/jbobin/dr-tako/blob/main/docs/GUIDE.md): how to do each task.
+- [Reference](https://github.com/jbobin/dr-tako/blob/main/docs/DOCUMENTATION.md): every command and setting, security model, troubleshooting.
+- [Commented examples](https://github.com/jbobin/dr-tako/tree/main/dr_tako/examples/) of `lab.json` and project settings.
+- [Manual test plan](https://github.com/jbobin/dr-tako/blob/main/docs/MANUAL_TESTS.md), [Changelog](https://github.com/jbobin/dr-tako/blob/main/CHANGELOG.md), [Security](https://github.com/jbobin/dr-tako/blob/main/SECURITY.md),
+  [Contributing](https://github.com/jbobin/dr-tako/blob/main/CONTRIBUTING.md).
 
 ## License
 
-Copyright (c) 2026 <copyright holder>
+Copyright (c) 2026 the Dr.Tako authors
 
-Dr.Tako is free software under the [CeCILL 2.1](LICENSE) license (SPDX `CECILL-2.1`), which is compatible with the
+Dr.Tako is free software under the [CeCILL 2.1](https://github.com/jbobin/dr-tako/blob/main/LICENSE) license (SPDX `CECILL-2.1`), which is compatible with the
 GNU GPL.
