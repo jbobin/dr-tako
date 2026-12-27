@@ -23,6 +23,7 @@
 ### Fixed
 - `git apply` and `git push` could take the commit shown from a deleted sandbox, when a new one had the same settings.
 - A stuck `sbx` no longer blocks the other commands for ever, `prune` and `uninstall` no longer block them while asking, and a command that waits for another says so.
+- A start just after the computer woke up could fail, as `sbx` refused every folder until it had refreshed its policy. The lab now asks it to at each start, and a sandbox that cannot be created gives a short reason instead of the whole `sbx create` command.
 - The full-screen interface could fail when it closed while showing output.
 - `setup` said that a model Ollama runs on its own servers was "on this machine".
 - A tool server's code was not recognised in `--directory=/x`, `sh -c "cd /x && ..."`, `docker -v /x:/app` or a virtual environment, so its folder could be shared with an agent. Such a folder is now refused.

@@ -371,6 +371,19 @@ def update_image(agent):
             print(f"If the temporary sandbox is left over, delete it: sbx rm --force {name}")
         shutil.rmtree(scratch, ignore_errors=True)
 
+def refresh_policy():
+    """Have sbx fetch its policy again. After the computer slept, sbx can refuse every folder until it has. Returns
+    None, or why it failed: a start goes on without it, as sbx may still work offline."""
+    try:
+        done = cli("sbx", "policy", "refresh", capture=True, check=False, timeout=30)
+    except subprocess.TimeoutExpired:
+        return "no answer from sbx in 30 seconds"
+    except (OSError, ValueError) as error:
+        return str(error)
+    if done.returncode == 0:
+        return None
+    return " ".join((done.stderr.strip() or done.stdout.strip() or "no reason given").split())[-300:]
+
 def launch(agent, box, servers):
     check_sbx()
     check_host(box)
@@ -394,7 +407,7 @@ def launch(agent, box, servers):
     except subprocess.CalledProcessError:
         if pinned:
             print(f"This used the cached version of {agent}. To fetch the newest one: dr-tako update {agent}")
-        raise
+        raise ValueError("sbx could not create the sandbox. Its own message is in the output above.") from None
     if not pinned and not box["image"]:
         found = kit_reference(name, agent)
         if found:

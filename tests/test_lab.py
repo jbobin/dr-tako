@@ -760,6 +760,54 @@ class Session(LabCase):
         self.assertEqual(session.sessions(), [])
         self.assertIn(("compose", "down"), self.fake.calls)
 
+    def refreshing(self, outcome, creates=True):
+        """sbx whose policy refresh gives `outcome` (raised if an error), and whose create works or not."""
+        real = self.fake.cli
+
+        def fake(*args, **kwargs):
+            if args == ("sbx", "policy", "refresh"):
+                self.fake.calls.append(args)
+                if isinstance(outcome, Exception):
+                    raise outcome
+                return outcome
+            if args[:2] == ("sbx", "create") and not creates:
+                raise subprocess.CalledProcessError(1, args)
+            return real(*args, **kwargs)
+        return patch.object(sandboxes, "cli", fake)
+
+    def test_the_policy_is_refreshed_before_a_sandbox_is_made_or_reused(self):
+        refresh = ("sbx", "policy", "refresh")
+        self.start()
+        made = [c[:2] for c in self.fake.calls].index(("sbx", "create"))
+        self.assertLess(self.fake.calls.index(refresh), made)
+        session.stop()
+        self.fake.calls.clear()
+        self.start()
+        self.assertNotIn(("sbx", "create"), [c[:2] for c in self.fake.calls])
+        load = [c[:3] for c in self.fake.calls].index(("sbx", "mcp", "load"))
+        self.assertLess(self.fake.calls.index(refresh), load)
+
+    def test_a_failed_refresh_does_not_stop_a_start_that_works(self):
+        for outcome in (SimpleNamespace(stdout="", stderr="offline", returncode=1),
+                        subprocess.TimeoutExpired("sbx", 30), OSError("gone")):
+            with self.subTest(outcome=outcome), self.refreshing(outcome):
+                self.start()
+                self.assertEqual(newest()["state"], "running")
+                session.stop(remove=True)
+
+    def test_a_refused_sandbox_says_why_in_a_few_words(self):
+        failed = SimpleNamespace(stdout="", stderr="login service\n unavailable\n", returncode=1)
+        for outcome, advised in ((failed, True), (result(), False)):
+            with self.subTest(advised=advised), self.refreshing(outcome, creates=False):
+                with self.assertRaises(ValueError) as caught:
+                    self.start()
+                text = str(caught.exception)
+                self.assertIn("could not create the sandbox", text)
+                self.assertNotIn("--static-mcp", text)
+                self.assertEqual("login service unavailable" in text, advised)
+                self.assertEqual("sbx login" in text, advised)
+                self.assertIsNone(newest())
+
     def test_start_opens_grafana_and_the_agent_window(self):
         with patch.object(desktop.sys, "platform", "darwin"), patch.object(desktop.subprocess, "run") as run:
             session.start(terminals=True, browser=True)

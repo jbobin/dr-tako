@@ -264,6 +264,17 @@ def report_git_files(manifest):
         lab.runtime_event("git_files_changed", {"session_id": manifest["id"], "folders": found})
 
 def create_sandbox(agent, box, servers, manifest, origin):
+    """Make the sandbox, or reuse it. Returns whether it was made."""
+    stale = sandboxes.refresh_policy()  # a reused sandbox mounts its folders again too
+    try:
+        return _create_sandbox(agent, box, servers, manifest, origin)
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        if not stale:
+            raise
+        raise ValueError(f"{error} Before that, sbx could not refresh its policy: {stale}. If the computer has just "
+                         "woken up, wait a minute and try again; otherwise run `sbx login`.") from error
+
+def _create_sandbox(agent, box, servers, manifest, origin):
     name = sandboxes.resource_name(agent, box)
     exists = name in sandboxes.states()
     # Recorded before creation so a failed launch can still be stopped.
