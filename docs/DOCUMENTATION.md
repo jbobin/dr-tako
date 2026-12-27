@@ -48,19 +48,21 @@ The reference: every command and setting, and how the lab behaves. For step-by-s
 
 | Requirement | Notes |
 |---|---|
-| Python 3.10 or later | Standard library only; the full-screen and guided screens need Textual (the `[tui]` extra) |
+| Python 3.10 or later | uv can fetch it for you. Textual, for the full-screen and guided screens, is installed with Dr.Tako |
 | [Docker Sandboxes](https://docs.docker.com/sandboxes-cli/install/) (`sbx`) | Run `sbx login` once. Tested with 0.57 |
 | Docker with Compose | For Grafana, and for a tool server that runs in Docker. Without it, `run` starts without Grafana and says so |
 | A model | llama.cpp on port 8080 or Ollama on port 11434, serving the model named in `lab.json`; or a hosted account or gateway |
 | Claude Code CLI (optional) | Only for `config ask --claude` and `config chat --claude` |
 
-Install from the source folder: it is not published on PyPI.
 
 ```sh
-pip install '.[tui]'     # from the source folder; `-e` to work on the code
+uv tool install dr-tako     # or: pipx install dr-tako
 sbx settings set ssh.agentForwardingEnabled false     # once: the lab refuses to start otherwise
 sbx daemon restart
 ```
+
+To upgrade, stop your sessions (`dr-tako stop --all`), then `uv tool upgrade dr-tako` or `pipx upgrade dr-tako`. To install
+from a source folder instead: `uv tool install .`, or `pip install -e .` in a virtual environment to work on the code.
 
 The first command creates `~/.dr-tako/` (or `DR_TAKO_HOME`) for your settings and data; `lab.json` in this document
 is the one there.
@@ -609,7 +611,7 @@ It does not touch settings that other tools may use, nor your data folder. It pr
 sbx settings unset feature.model
 sbx settings unset model.server.enabled
 sbx daemon restart
-pip uninstall dr-tako
+uv tool uninstall dr-tako     # or pipx, or pip: it names the one you installed with
 rm -r ~/.dr-tako         # settings, logs, secrets, audit database
 ```
 
@@ -655,11 +657,18 @@ rm -r ~/.dr-tako         # settings, logs, secrets, audit database
 python3 -m unittest discover tests
 ```
 
-The tests of the full-screen interface (`tests/test_tui.py`) are mostly skipped without Textual: install with `pip install -e '.[tui]'` to run them all.
+The tests of the full-screen interface (`tests/test_tui.py`) are mostly skipped without Textual: install with `pip install -e .` to run them all.
 
 `python3 tests/live_smoke.py` runs a live check in a temporary `shell` sandbox: network refusal, tool reload and approvals. It uses a copy of the lab and removes the sandbox afterwards.
 
 `.github/workflows/tests.yml` runs `ruff check .` (real errors only: syntax, unused and undefined names; the rules are in `pyproject.toml`) and the unit tests on Ubuntu and macOS once the repository is on GitHub. See also [CONTRIBUTING](../CONTRIBUTING.md) and [SECURITY](../SECURITY.md). The version number is in `dr_tako/__init__.py` only.
+
+**Releasing.** `.github/workflows/release.yml` builds the package, checks it (`tests/check_package.py`) and publishes it with
+PyPI's Trusted Publishing, so no token is stored.
+
+1. Set the version, and the date in `CHANGELOG.md`, and merge.
+2. Rehearse: run the **release** workflow by hand on `main`. It publishes to TestPyPI.
+3. Push the tag `v` + version, for example `v0.8.0`: it publishes to PyPI. A version number can never be used twice.
 
 **Changing things**
 

@@ -10,9 +10,33 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = "CECILL-2.1"
 license-files = ["LICENSE"]
+authors = [{name = "The Dr.Tako authors"}]
+keywords = ["ai-agents", "claude-code", "codex", "docker-sandboxes", "mcp", "opencode", "sandbox"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+    "Topic :: Software Development",
+]
+dependencies = ["textual>=8.2"]  # for the guided and full-screen screens; the other commands run without it
+
+[project.urls]
+Homepage = "https://github.com/jbobin/dr-tako"
+Documentation = "https://github.com/jbobin/dr-tako/blob/main/docs/GUIDE.md"
+Changelog = "https://github.com/jbobin/dr-tako/blob/main/CHANGELOG.md"
+Issues = "https://github.com/jbobin/dr-tako/issues"
 
 [project.optional-dependencies]
-tui = ["textual>=8.2"]
+tui = []  # Textual was optional before 0.8.0: `dr-tako[tui]` still installs
 
 [project.scripts]
 dr-tako = "dr_tako.cli:main"

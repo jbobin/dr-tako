@@ -1,13 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 (unreleased)
 
 ### Added
+- Dr.Tako is a package on PyPI: `uv tool install dr-tako`, or `pipx install dr-tako`.
 - `run --skills FOLDER` and the `skills` setting: your skills, copied into Claude Code, Codex or OpenCode at each start.
 - `stop` lists the Git configuration and hooks that changed in a folder shared read and write: Git may run what they name.
 - `dr-tako git` also marks every changed program, build files such as `Dockerfile`, and files that instruct or start a coding agent (`CLAUDE.md`, `AGENTS.md`, `.mcp.json`...).
 
 ### Changed
+- Textual is installed with Dr.Tako, so the guided mode always works. `dr-tako[tui]` is still accepted.
+- `uninstall` names the command that removes the program: uv, pipx or pip.
 - Without Docker, `run` starts without Grafana and says so, instead of failing.
 - `doctor` only warns about the model of an agent never used, and says when the company gateway has no key.
 - The limit of 5 waiting approvals is counted for each sandbox, not for all those of one agent.
