@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.8.0 (unreleased)
+## 0.8.0 (2027-01-02)
 
 ### Added
 - Guided mode, a task *Work on my project*: you choose whether the assistant only reads your folder or also changes it, a second folder it can write in, for tests for instance, and what it may download.

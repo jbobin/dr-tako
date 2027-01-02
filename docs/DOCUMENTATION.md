@@ -666,6 +666,13 @@ The tests of the full-screen interface (`tests/test_tui.py`) are mostly skipped 
 **Releasing.** `.github/workflows/release.yml` builds the package, checks it (`tests/check_package.py`) and publishes it with
 PyPI's Trusted Publishing, so no token is stored.
 
+Once, before the first release: add a *pending publisher* on [PyPI](https://pypi.org/manage/account/publishing/) and on
+[TestPyPI](https://test.pypi.org/manage/account/publishing/), which are separate accounts. Project `dr-tako`, owner `jbobin`,
+repository `dr-tako`, workflow `release.yml`, environment `pypi` on PyPI and `testpypi` on TestPyPI. If one differs, the
+workflow fails with `invalid-publisher`.
+
+Then, for each release:
+
 1. Set the version, and the date in `CHANGELOG.md`, and merge.
 2. Rehearse: run the **release** workflow by hand on `main`. It publishes to TestPyPI.
 3. Push the tag `v` + version, for example `v0.8.0`: it publishes to PyPI. A version number can never be used twice.
